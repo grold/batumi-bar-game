@@ -340,3 +340,66 @@ export const SOBER_TOASTS = [
   'Crisp Batumi evening pint.',
   'Respect around the bar.',
 ];
+
+export const PUNCH_REACTIONS = {
+  npc_bartender: {
+    stars: 2.5,
+    respectDelta: -30,
+    oofPitch: 0.92,
+    range: 2.55,
+    toast: "PUNCHED MIKHAIL 'GROLD'! BORIS!!",
+    lines: [
+      "OH, NO YOU DON'T, VALEKO! BORIS!!",
+      'My own bar?! You are cut off for LIFE!',
+      'Easy, Tyson! Back off the taps!',
+    ],
+  },
+  npc_regular: {
+    stars: 1.25,
+    respectDelta: -12,
+    oofPitch: 1.0,
+    range: 1.95,
+    toast: 'SMACKED IGOR! +1 STAR',
+    lines: [
+      'Whoa! What was that for, Valeko?!',
+      'Bro, my jaw! I thought we were friends!',
+      'Hey! Keep your hands on your pint!',
+    ],
+  },
+  npc_buddy: {
+    stars: 1.25,
+    respectDelta: -15,
+    oofPitch: 1.05,
+    range: 1.95,
+    toast: 'HIT ALEXEY! +1 STAR',
+    lines: [
+      "HEY! Don't knock over the khachapuri!",
+      'Valeko, seriously?! We shared a flight!',
+      'Ow! Watch the tasting board!',
+    ],
+  },
+  npc_jukebox: {
+    stars: 1.5,
+    respectDelta: -20,
+    oofPitch: 1.28,
+    range: 1.95,
+    toast: 'HIT LENA! JUKEBOX SKIPPED',
+    lines: [
+      "OI! Don't touch the DJ!",
+      'Rude! Changing the vibe right now!',
+      'Boris, throw this maniac into the sea!',
+    ],
+  },
+  npc_bouncer: {
+    stars: 3.0,
+    respectDelta: -25,
+    oofPitch: 0.72,
+    range: 2.0,
+    toast: 'BIG MISTAKE! BORIS ENRAGED',
+    lines: [
+      'BIG MISTAKE, VALEKO!!',
+      'Cute punch. My turn.',
+      'Straight through the boulevard door!',
+    ],
+  },
+};

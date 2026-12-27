@@ -5,6 +5,7 @@ import {
   JUKEBOX_TRACKS,
   NPC_LINES,
   NPC_PATROLS,
+  PUNCH_REACTIONS,
   SLURRED_TOASTS,
   SOBER_TOASTS,
 } from './config.js';
@@ -24,6 +25,10 @@ export class GameSimulation {
     for (const npc of this.npcs) {
       if (npc.patrolIndex === undefined) npc.patrolIndex = 0;
       if (npc.patrolPause === undefined) npc.patrolPause = 0.8 + Math.random() * 2.2;
+      npc.knockVel = new THREE.Vector2(0, 0);
+      npc.recoilTimer = 0;
+      npc.angryTimer = 0;
+      npc.counterTimer = 0;
     }
     this.sound = sound;
     this.hud = hud;
@@ -53,6 +58,11 @@ export class GameSimulation {
     this.heldDrink = null; // { id, name, sipsLeft, maxSips, buzzPerSip, respectPerSip, liquidColor, starsDelta, isWater, instance }
     this.drinkTimer = 0; // >0 during sip animation
     this.waveTimer = 0;
+    this.punchTimer = 0;
+    this.punchCooldown = 0;
+    this.punchHitPending = false;
+    this.hitStopTimer = 0;
+    this.cameraShake = 0;
     this.stepTimer = 0;
     this.burpTimer = 11;
     this.stumblePhase = Math.random() * 10;
@@ -148,6 +158,17 @@ export class GameSimulation {
     this.legendReached = false;
     this.drinkTimer = 0;
     this.waveTimer = 0;
+    this.punchTimer = 0;
+    this.punchCooldown = 0;
+    this.punchHitPending = false;
+    this.hitStopTimer = 0;
+    this.cameraShake = 0;
+    for (const npc of this.npcs) {
+      if (npc.knockVel) npc.knockVel.set(0, 0);
+      npc.recoilTimer = 0;
+      npc.angryTimer = 0;
+      npc.counterTimer = 0;
+    }
     this.bouncerChasing = false;
     this.focusOverride = null;
     this.bubbles = [];
@@ -251,6 +272,83 @@ export class GameSimulation {
     } else if (code === 'KeyH' && !e.repeat) {
       this.waveTimer = 1.4;
       this.spawnPlayerBubble(this.buzz > 45 ? 'Heyyy legend!' : 'Cheers, folks!');
+    } else if (code === 'KeyG' && !e.repeat) {
+      this.triggerPunch();
+    }
+  }
+
+  triggerPunch() {
+    if (this.phase !== 'playing' || this.punchCooldown > 0) return;
+    if (this.isCrawling) {
+      this.punchCooldown = 0.7;
+      this.cameraShake = 0.08;
+      this.sound.playPunchSwing();
+      this.spawnPlayerBubble('Too drunk to throw a punch...', 2.0);
+      this.hud.pushToast('TOO DRUNK TO PUNCH!', 'warning', 1.6);
+      return;
+    }
+    this.punchTimer = 0.50;
+    this.punchCooldown = 0.58;
+    this.punchHitPending = true;
+    this.sound.playPunchSwing();
+  }
+
+  _resolvePunchImpact() {
+    this.punchHitPending = false;
+    const fwdX = -Math.sin(this.playerYaw);
+    const fwdZ = -Math.cos(this.playerYaw);
+    let hitNpc = null;
+    let bestDist = Infinity;
+
+    for (const npc of this.npcs) {
+      const rx = PUNCH_REACTIONS[npc.id] || { range: 1.95 };
+      const dx = npc.pos.x - this.playerPos.x;
+      const dz = npc.pos.z - this.playerPos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > rx.range || d < 1e-4) continue;
+      const dot = (dx * fwdX + dz * fwdZ) / d;
+      // Generous front cone (plus close point-blank hits)
+      if (dot >= 0.25 || d < 1.05) {
+        if (d < bestDist) {
+          bestDist = d;
+          hitNpc = npc;
+        }
+      }
+    }
+
+    if (!hitNpc) {
+      return;
+    }
+
+    const rx = PUNCH_REACTIONS[hitNpc.id] || PUNCH_REACTIONS.npc_regular;
+    this.hitStopTimer = 0.055;
+    this.cameraShake = 0.28;
+    this.sound.playPunchHit();
+    this.sound.playNpcOof(rx.oofPitch);
+
+    // Knockback impulse away from Valeko (resolved cleanly against colliders in _updateNpcs)
+    const kx = hitNpc.pos.x - this.playerPos.x;
+    const kz = hitNpc.pos.z - this.playerPos.z;
+    const kd = Math.hypot(kx, kz) || 1;
+    const kb = hitNpc.id === 'npc_bouncer' ? 2.4 : 4.2;
+    hitNpc.knockVel.set((kx / kd) * kb, (kz / kd) * kb);
+    hitNpc.recoilTimer = 0.65;
+    hitNpc.angryTimer = 7.5;
+    hitNpc.talkingTimer = 2.0;
+    hitNpc.patrolPause = 3.2;
+    hitNpc.yaw = Math.atan2(kx, kz); // snap face toward attacker
+
+    // Respect penalty + Trouble Stars + personalized NPC reaction
+    this.respect = Math.max(0, this.respect + rx.respectDelta);
+    const line = rx.lines[Math.floor(Math.random() * rx.lines.length)];
+    this.spawnBubble(hitNpc, hitNpc.name, line, hitNpc.id === 'npc_bouncer' ? 'bouncer' : 'npc', 3.4);
+    this.addHeat(rx.stars, rx.toast);
+
+    // Bonus outrage behaviors
+    if (hitNpc.id === 'npc_jukebox') {
+      this.sound.nextTrack();
+    } else if (hitNpc.id === 'npc_bouncer') {
+      hitNpc.counterTimer = 0.45;
     }
   }
 
@@ -1015,6 +1113,14 @@ export class GameSimulation {
   }
 
   _updatePlaying(dt) {
+    // Brief juicy impact freeze-frame on punch connect
+    if (this.hitStopTimer > 0) {
+      this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
+      if (this.cameraShake > 0) this.cameraShake = Math.max(0, this.cameraShake - dt * 1.4);
+      return;
+    }
+    if (this.cameraShake > 0) this.cameraShake = Math.max(0, this.cameraShake - dt * 1.6);
+
     // Keyboard camera turn fallback (Q / C)
     const camTurnSpeed = 2.15;
     if (this.keys.has('KeyQ')) this.cameraYaw += camTurnSpeed * dt;
@@ -1144,14 +1250,25 @@ export class GameSimulation {
       }
     }
 
-    // Drink & wave timers
+    // Drink, wave & punch timers
     if (this.drinkTimer > 0) this.drinkTimer = Math.max(0, this.drinkTimer - dt);
     if (this.waveTimer > 0) this.waveTimer = Math.max(0, this.waveTimer - dt);
+    if (this.punchCooldown > 0) this.punchCooldown = Math.max(0, this.punchCooldown - dt);
+    if (this.punchTimer > 0) {
+      this.punchTimer = Math.max(0, this.punchTimer - dt);
+      // Connect punch impact right as the right cross whips forward (~0.21s into 0.50s clip)
+      if (this.punchHitPending && this.punchTimer <= 0.30) {
+        this._resolvePunchImpact();
+      }
+    }
 
     // Player animation selection with smooth crossfading
     let animName = 'Idle';
     let animSpeed = 1.0;
-    if (this.isCrawling && this.player.anim.has('Crawl')) {
+    if (this.punchTimer > 0.04 && this.player.anim.has('Punch')) {
+      animName = 'Punch';
+      animSpeed = 1.05;
+    } else if (this.isCrawling && this.player.anim.has('Crawl')) {
       animName = 'Crawl';
       animSpeed = moving ? (sprinting ? 1.45 : 1.0) : 0.06;
     } else if (this.drinkTimer > 0.05 && this.player.anim.has('Drink')) {
@@ -1259,6 +1376,33 @@ export class GameSimulation {
         npc.yaw = angleLerp(npc.yaw, Math.atan2(-tx, -tz), Math.min(1, dt * 6));
       }
 
+      if (npc.recoilTimer > 0) npc.recoilTimer = Math.max(0, npc.recoilTimer - dt);
+      if (npc.angryTimer > 0) npc.angryTimer = Math.max(0, npc.angryTimer - dt);
+      // Apply knockback impulse with smooth friction
+      if (npc.knockVel && npc.knockVel.lengthSq() > 0.01) {
+        npc.pos.x += npc.knockVel.x * dt;
+        npc.pos.z += npc.knockVel.y * dt;
+        this._resolveCollisions(npc.pos, GAME_TUNING.npcRadius);
+        npc.knockVel.multiplyScalar(Math.max(0, 1 - dt * 8.5));
+      }
+      // Boris counter-shove if you punched the bouncer!
+      if (npc.counterTimer > 0) {
+        npc.counterTimer -= dt;
+        if (npc.counterTimer <= 0 && npc === this.bouncer) {
+          const cdx = this.playerPos.x - npc.pos.x;
+          const cdz = this.playerPos.z - npc.pos.z;
+          const cd = Math.hypot(cdx, cdz) || 1;
+          if (cd < 2.2) {
+            this.playerPos.x += (cdx / cd) * 0.55;
+            this.playerPos.z += (cdz / cd) * 0.55;
+            this._resolveCollisions(this.playerPos, GAME_TUNING.playerRadius);
+            this.cameraShake = 0.36;
+            this.sound.playPunchHit();
+            this.spawnPlayerBubble('OOF!!', 1.4);
+          }
+        }
+      }
+
       if (npc.talkingTimer > 0) npc.talkingTimer -= dt;
       const distToPlayer = Math.hypot(this.playerPos.x - npc.pos.x, this.playerPos.z - npc.pos.z);
 
@@ -1289,6 +1433,11 @@ export class GameSimulation {
     for (const npc of this.npcs) {
       npc.actor.root.position.set(npc.pos.x, 0, npc.pos.z);
       npc.actor.root.rotation.y = npc.yaw + (npc.actor.modelOffset ?? 0);
+      // Dramatic recoil tilt when punched!
+      const recoilK = npc.recoilTimer > 0 ? Math.sin((npc.recoilTimer / 0.65) * Math.PI) : 0;
+      const offsetSign = (npc.actor.modelOffset ?? 0) === 0 ? -1 : 1;
+      npc.actor.root.rotation.x = recoilK * 0.36 * offsetSign;
+      npc.actor.root.rotation.z = recoilK * Math.sin(this.time * 28) * 0.10;
     }
 
     // Keep held beer glass upright while holding/walking, and tilt naturally when sipping!
@@ -1365,6 +1514,13 @@ export class GameSimulation {
       desired.x += Math.sin(this.time * 1.7) * k * 0.22;
       desired.y += Math.cos(this.time * 2.3) * k * 0.12;
       roll = Math.sin(this.time * 1.45) * k * 0.13;
+    }
+
+    // Punch / counter-hit screen shake
+    if (this.cameraShake > 0.005) {
+      desired.x += (Math.random() - 0.5) * this.cameraShake * 0.45;
+      desired.y += (Math.random() - 0.5) * this.cameraShake * 0.35;
+      roll += (Math.random() - 0.5) * this.cameraShake * 0.06;
     }
 
     const smooth = Math.min(1, dt * 8.5);
