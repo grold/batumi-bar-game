@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PINTA BAR — ПИНТА БАР • ბათუმი</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='6' y='8' width='16' height='20' rx='3' fill='%233d1b0c' stroke='%23f2be60' stroke-width='2'/%3E%3Cpath d='M22 12h4a3 3 0 010 6h-4' fill='none' stroke='%23f2be60' stroke-width='2'/%3E%3Crect x='6' y='6' width='16' height='5' rx='2' fill='%23fff3dd'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <div id="game-root">
+      <canvas id="scene-canvas" aria-label="Pinta Bar 3D Scene"></canvas>
+
+      <!-- CSS Drunk Post-Effect Layer (scales with Buzz 0 -> 100%) -->
+      <div id="drunk-overlay" aria-hidden="true">
+        <div class="drunk-vignette"></div>
+        <div class="drunk-haze"></div>
+        <div class="drunk-ghost"></div>
+      </div>
+
+      <!-- Subtle Bouncer Alert Flash Border -->
+      <div id="alert-overlay" aria-hidden="true"></div>
+
+      <!-- World-Projected Speech Bubbles -->
+      <div id="bubbles-layer" aria-hidden="true"></div>
+
+      <!-- Playing HUD -->
+      <div id="hud" class="hidden">
+        <!-- Top-Left Location & Track Badge -->
+        <div id="location-pill">
+          <span class="loc-dot"></span>
+          <span id="location-text">ПИНТА БАР • ბათუმი / BATUMI</span>
+          <span id="track-badge">♪ WARM BAR JAZZ</span>
+        </div>
+
+        <!-- Top-Right GTA Stats Cluster -->
+        <div id="stats-panel">
+          <div class="stat-row">
+            <span class="stat-label">CASH</span>
+            <span id="hud-cash" class="stat-value cash">120₾</span>
+          </div>
+          <div class="stat-row">
+            <span class="stat-label">TROUBLE</span>
+            <div id="hud-stars" class="stars-row" aria-label="Wanted level">
+              <span class="star" data-idx="1">★</span>
+              <span class="star" data-idx="2">★</span>
+              <span class="star" data-idx="3">★</span>
+              <span class="star" data-idx="4">★</span>
+              <span class="star" data-idx="5">★</span>
+            </div>
+          </div>
+          <div class="stat-row">
+            <span class="stat-label">RESPECT</span>
+            <span id="hud-respect" class="stat-value respect">0</span>
+          </div>
+
+          <div class="meter-block">
+            <div class="meter-header">
+              <span>BUZZ</span>
+              <span id="hud-buzz-pct">0%</span>
+            </div>
+            <div class="meter-track">
+              <div id="hud-buzz-fill" class="meter-fill buzz"></div>
+            </div>
+          </div>
+
+          <div id="hud-drink-card" class="drink-card hidden">
+            <div class="drink-glass-icon" aria-hidden="true">
+              <div id="hud-drink-liquid" class="drink-glass-liquid"></div>
+              <div class="drink-glass-foam"></div>
+            </div>
+            <div class="drink-card-info">
+              <div id="hud-drink-name" class="drink-name">Пинта Тёмное</div>
+              <div id="hud-drink-sips" class="drink-sips">4/4 sips • [F] Drink</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom-Left Circular GTA Radar / Minimap -->
+        <div id="radar-wrap">
+          <canvas id="radar-canvas" width="220" height="220"></canvas>
+          <div class="radar-ring"></div>
+          <div id="radar-alert-tag" class="hidden">BORIS</div>
+        </div>
+
+        <!-- Bottom-Center Banner Toast, Interact Prompt, Controls Hint -->
+        <div id="bottom-center">
+          <div id="toast-area"></div>
+          <button id="interact-prompt" class="hidden" type="button">
+            <span class="keycap">E</span>
+            <span id="interact-text">Talk to Mikhail 'grold'</span>
+          </button>
+          <div id="controls-hint">
+            <span><kbd>WASD</kbd> Move</span>
+            <span><kbd>Shift</kbd> Sprint</span>
+            <span><kbd>Q</kbd>/<kbd>C</kbd> or Drag: Camera</span>
+            <span><kbd>E</kbd> Interact</span>
+            <span><kbd>F</kbd>/<kbd>Space</kbd> Drink</span>
+            <span><kbd>M</kbd> Audio</span>
+            <span><kbd>Esc</kbd> Pause</span>
+          </div>
+        </div>
+
+        <!-- Quick Audio Pill -->
+        <button id="mute-btn" type="button" title="Toggle Audio (M)">🔊</button>
+      </div>
+
+      <!-- Contextual Menu / Dialogue Panel -->
+      <div id="menu-backdrop" class="hidden">
+        <div id="menu-panel" role="dialog" aria-modal="true" aria-labelledby="menu-title">
+          <div class="menu-header">
+            <div>
+              <div id="menu-kicker" class="menu-kicker">BARTENDER</div>
+              <h2 id="menu-title">Mikhail aka 'grold' — ბათუმი</h2>
+            </div>
+            <button id="menu-close" type="button" aria-label="Close menu (Esc)">✕</button>
+          </div>
+          <p id="menu-quote" class="menu-quote"></p>
+          <div id="menu-options" class="menu-options"></div>
+          <div id="menu-footer" class="menu-footer">
+            <span>Keys <kbd>1</kbd>-<kbd>6</kbd> or Click</span>
+            <span id="menu-cash">Cash: 120₾</span>
+            <span><kbd>Esc</kbd> Close</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Title Screen Overlay -->
+      <div id="title-screen">
+        <div class="title-card">
+          <div class="title-eyebrow">BATUMI, GEORGIA • ბათუმი • GRAND THEFT PINT</div>
+          <h1 class="title-main">
+            <span class="title-en">PINTA BAR</span>
+            <span class="title-ru">ПИНТА БАР • ბათუმი</span>
+          </h1>
+          <p class="title-sub">
+            Valeko's night out in Batumi! Order a dark stout from Mikhail aka 'grold',
+            inspect the legendary flight, chat up Igor &amp; Alexey, switch the jukebox,
+            and don't let Boris kick you out.
+          </p>
+          <div class="title-actions">
+            <button id="play-btn" type="button" class="btn-primary">PLAY</button>
+          </div>
+          <div class="title-keys">
+            <span><kbd>WASD</kbd> Walk</span>
+            <span><kbd>E</kbd> Order &amp; Talk</span>
+            <span><kbd>F</kbd> Sip Beer</span>
+            <span><kbd>Q/C</kbd> or Drag Orbit</span>
+            <span><kbd>M</kbd> Mute</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Pause Overlay -->
+      <div id="pause-screen" class="hidden">
+        <div class="pause-card">
+          <div class="title-eyebrow">PAUSED</div>
+          <h2 class="pause-title">Catch Your Breath</h2>
+          <div class="pause-stats">
+            <div><span>Cash</span><strong id="pause-cash">120₾</strong></div>
+            <div><span>Respect</span><strong id="pause-respect">0</strong></div>
+            <div><span>Buzz</span><strong id="pause-buzz">0%</strong></div>
+            <div><span>Stars</span><strong id="pause-stars">0</strong></div>
+          </div>
+          <div class="pause-actions">
+            <button id="resume-btn" type="button" class="btn-primary">RESUME</button>
+            <button id="pause-restart-btn" type="button" class="btn-secondary">RESTART</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- GTA WASTED / BUSTED End Screen -->
+      <div id="end-screen" class="hidden">
+        <div class="end-backdrop"></div>
+        <div class="end-banner">
+          <div id="end-headline" class="end-headline wasted">WASTED</div>
+          <div id="end-subline" class="end-subline">CUT OFF AT 100% BUZZ</div>
+          <div id="end-flavor" class="end-flavor">
+            Mikhail 'grold' hands Valeko a bottle of Borjomi and calls a cab down Batumi Boulevard.
+          </div>
+          <div class="end-stats">
+            <div><span>Respect</span><strong id="end-respect">0</strong></div>
+            <div><span>Pints Had</span><strong id="end-pints">0</strong></div>
+            <div><span>Peak Stars</span><strong id="end-stars">0</strong></div>
+            <div><span>Cash Left</span><strong id="end-cash">0₾</strong></div>
+          </div>
+          <button id="restart-btn" type="button" class="btn-primary">ONE MORE ROUND (R)</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>

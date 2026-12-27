@@ -1,0 +1,210 @@
+{
+  "source_photo": "/home/grold/Work/tries/2026-12-27-blender-game/assets/reference_photo.jpg",
+  "source_dimensions": [
+    1125,
+    2000
+  ],
+  "palette": {
+    "skin": "#d89a78",
+    "hair": "#967258",
+    "hoodie_yellow": "#dbc37c",
+    "jeans": "#232a37",
+    "wood_panel": "#633b1f",
+    "wood_floor": "#563621",
+    "bar_top": "#613b25",
+    "flight_wood": "#d8ad62",
+    "brick_wall": "#a2724d",
+    "booth_cushion": "#5c1f2c",
+    "twilight_sky": "#0b6ab0"
+  },
+  "face_landmarks": {
+    "eye_y": 0.4423,
+    "eye_v": 0.5577,
+    "eyebrow_y": 0.3959,
+    "eyebrow_v": 0.6041,
+    "nose_y": 0.5713,
+    "nose_v": 0.4287,
+    "nose_bridge_y": 0.5,
+    "nose_bridge_v": 0.5,
+    "mouth_y": 0.6768,
+    "mouth_v": 0.3232,
+    "hairline_y": 0.2205,
+    "hairline_v": 0.7795,
+    "bangs_tip_y": 0.2747,
+    "bangs_tip_v": 0.7253,
+    "chin_y": 0.8051,
+    "chin_v": 0.1949,
+    "face_width_ratio": 0.4448,
+    "left_eye_u": 0.3966,
+    "right_eye_u": 0.6034,
+    "face_center_u": 0.5,
+    "uv_origin_note": "v_img_topdown is 0 at top edge (PIL/image y); v_uv_bottomup = 1 - v_img_topdown is Blender/glTF UV V where (0.5, 0.5) is centered on nose_bridge.",
+    "face_bounds_u": [
+      0.2726,
+      0.7174
+    ],
+    "face_bounds_v": [
+      0.1949,
+      0.7795
+    ]
+  },
+  "textures": {
+    "face_player.png": {
+      "path": "/home/grold/Work/tries/2026-12-27-blender-game/assets/textures/face_player.png",
+      "width": 1024,
+      "height": 1024,
+      "avg_hex": "#c99071",
+      "description": "Front-facing humanoid head portrait UV map (nose bridge at UV 0.5, 0.5), feathered to exact skin_player base."
+    },
+    "face_player_crop.png": {
+      "path": "/home/grold/Work/tries/2026-12-27-blender-game/assets/textures/face_player_crop.png",
+      "width": 512,
+      "height": 512,
+      "avg_hex": "#8b6b55",
+      "description": "Tight clean square face crop for backup / frontal projection."
+    },
+    "skin_player.png": {
+      "path": "/home/grold/Work/tries/2026-12-27-blender-game/assets/textures/skin_player.png",
+      "width": 256,
+      "height": 256,
+      "avg_hex": "#d89a78",
+      "description": "Seamless fair warm skin base matching face_player.png outer borders."
+    },
+    "hoodie_player.png": {
+      "path": "/home/grold/Work/tries/2026-12-27-blender-game/assets/textures/hoodie_player.png",
+      "width": 1024,
+      "height": 1024,
+      "avg_hex": "#c0ab6e",
+      "description": "Pale-yellow cotton knit hoodie front with extracted 'MIRROR' logo & restored clean chest graphic (glass & hand removed)."
+    },
+    "hoodie_yellow.png": {
+      "path": "/home/grold/Work/tries/2026-12-27-blender-game/assets/textures/hoodie_yellow.png",
+      "width": 512,
+      "height": 512,
+      "avg_hex": "#dbc37c",
+      "description": "Seamless pale-yellow cotton knit fabric for sleeves, hood, back."
+    },
+    "denim_dark.png": {
+      "path": "/home/grold/Work/tries/2026-12-27-blender-game/assets/textures/denim_dark.png",
+      "width": 512,
+      "height": 512,
+      "avg_hex": "#232a37",
+      "description": "Seamless dark charcoal-indigo diagonal twill denim weave."
+    },
+    "coaster_pinta.png": {
+      "path": "/home/grold/Work/tries/2026-12-27-blender-game/assets/textures/coaster_pinta.png",
+      "width": 512,
+      "height": 512,
+      "avg_hex": "#333330",
+      "description": "Round black pub coaster reading ПИНТА / ТЕМНОЕ and BATUMI • ბათუმი."
+    },
+    "menu_board.png": {
+      "path": "/home/grold/Work/tries/2026-12-27-blender-game/assets/textures/menu_board.png",
+      "width": 1024,
+      "height": 640,
+      "avg_hex": "#34322d",
+      "description": "Chalkboard menu for ПИНТА БАР • ბათუმი with Georgian Lari (₾) prices & Mikhail 'grold' footer."
+    },
+    "tv_screen.png": {
+      "path": "/home/grold/Work/tries/2026-12-27-blender-game/assets/textures/tv_screen.png",
+      "width": 640,
+      "height": 360,
+      "avg_hex": "#3f6b89",
+      "description": "ბათუმი TV sports broadcast: DINAMO BATUMI 2-1 LIVE with Batumi weather & Lari promo ticker."
+    },
+    "neon_pinta.png": {
+      "path": "/home/grold/Work/tries/2026-12-27-blender-game/assets/textures/neon_pinta.png",
+      "width": 1024,
+      "height": 384,
+      "avg_hex": "#6f7561",
+      "description": "Glowing amber ПИНТА | teal BATUMI neon sign with ბათუმი • GEORGIA neon tube sub-line."
+    },
+    "wood_panel.png": {
+      "path": "/home/grold/Work/tries/2026-12-27-blender-game/assets/textures/wood_panel.png",
+      "width": 512,
+      "height": 512,
+      "avg_hex": "#633b1f",
+      "description": "Seamless warm dark vertical wainscoting wood paneling."
+    },
+    "wood_floor.png": {
+      "path": "/home/grold/Work/tries/2026-12-27-blender-game/assets/textures/wood_floor.png",
+      "width": 1024,
+      "height": 1024,
+      "avg_hex": "#563621",
+      "description": "Seamless rich dark pub wood floorboards."
+    },
+    "bar_top.png": {
+      "path": "/home/grold/Work/tries/2026-12-27-blender-game/assets/textures/bar_top.png",
+      "width": 1024,
+      "height": 1024,
+      "avg_hex": "#613b25",
+      "description": "Polished dark walnut bar counter wood grain."
+    },
+    "flight_wood.png": {
+      "path": "/home/grold/Work/tries/2026-12-27-blender-game/assets/textures/flight_wood.png",
+      "width": 512,
+      "height": 512,
+      "avg_hex": "#d8ad62",
+      "description": "Seamless pale honey-pine wood grain for tasting flight board."
+    },
+    "brick_wall.png": {
+      "path": "/home/grold/Work/tries/2026-12-27-blender-game/assets/textures/brick_wall.png",
+      "width": 512,
+      "height": 512,
+      "avg_hex": "#a2724d",
+      "description": "Seamless warm reddish-tan running-bond brick pillar texture."
+    },
+    "backbar_bottles.png": {
+      "path": "/home/grold/Work/tries/2026-12-27-blender-game/assets/textures/backbar_bottles.png",
+      "width": 1024,
+      "height": 512,
+      "avg_hex": "#735534",
+      "description": "Stylized backlit amber/emerald/ruby craft bar bottle strip."
+    },
+    "georgian_flag.png": {
+      "path": "/home/grold/Work/tries/2026-12-27-blender-game/assets/textures/georgian_flag.png",
+      "width": 1024,
+      "height": 640,
+      "avg_hex": "#e09c9b",
+      "description": "Georgian Five-Crosses Flag with fabric weave and gentle hanging folds."
+    },
+    "borjgali_emblem.png": {
+      "path": "/home/grold/Work/tries/2026-12-27-blender-game/assets/textures/borjgali_emblem.png",
+      "width": 512,
+      "height": 512,
+      "avg_hex": "#5b391d",
+      "description": "Carved walnut & brass plaque featuring traditional 7-rayed Borjgali sun emblem and საქართველო • BATUMI ribbon."
+    },
+    "batumi_window.png": {
+      "path": "/home/grold/Work/tries/2026-12-27-blender-game/assets/textures/batumi_window.png",
+      "width": 2048,
+      "height": 768,
+      "avg_hex": "#1c3c67",
+      "description": "Evening Black Sea twilight skyline with Batumi Alphabet Tower, Ferris Wheel, Batumi Tower, Ali & Nino, and palms."
+    },
+    "poster_batumi_ali.png": {
+      "path": "/home/grold/Work/tries/2026-12-27-blender-game/assets/textures/poster_batumi_ali.png",
+      "width": 640,
+      "height": 860,
+      "avg_hex": "#747373",
+      "description": "Vintage Batumi travel poster of Ali & Nino steel silhouettes over Black Sea sunset."
+    },
+    "poster_khachapuri.png": {
+      "path": "/home/grold/Work/tries/2026-12-27-blender-game/assets/textures/poster_khachapuri.png",
+      "width": 640,
+      "height": 860,
+      "avg_hex": "#795740",
+      "description": "Warm craft pub poster of Adjarian Khachapuri & dark stout reading გაუმარჯოს!"
+    },
+    "poster_wine_beer.png": {
+      "path": "/home/grold/Work/tries/2026-12-27-blender-game/assets/textures/poster_wine_beer.png",
+      "width": 640,
+      "height": 860,
+      "avg_hex": "#727255",
+      "description": "Heritage Georgian Qvevri clay amphora, wheat/hops & Caucasus mountains poster."
+    }
+  },
+  "location": "Batumi, Georgia",
+  "player_name": "Valeko",
+  "bartender_name": "Mikhail aka 'grold'"
+}

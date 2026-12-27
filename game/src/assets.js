@@ -1,0 +1,1010 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { DEFAULT_LAYOUT } from './config.js';
+
+const loader = new GLTFLoader();
+
+// Per-model forward yaw correction once verified against exported GLBs.
+// If Blender front (-Y) exports to Three.js +Z while our movement yaw=0 faces -Z,
+// we adjust via auto/configured offset. Updated after inspecting @blender exports.
+export const MODEL_FORWARD_OFFSET = {
+  player: Math.PI, // default guess: Blender front (-Y) -> glTF +Z -> flip to -Z
+  npc_bartender: Math.PI,
+  npc_regular: Math.PI,
+  npc_buddy: Math.PI,
+  npc_jukebox: Math.PI,
+  npc_bouncer: Math.PI,
+};
+
+function asNum(v, fallback) {
+  return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+}
+
+function normalizePos(p, fallback = [0, 0, 0]) {
+  if (Array.isArray(p) && p.length >= 3) {
+    return [asNum(p[0], fallback[0]), asNum(p[1], fallback[1]), asNum(p[2], fallback[2])];
+  }
+  if (p && typeof p === 'object') {
+    return [asNum(p.x, fallback[0]), asNum(p.y, fallback[1]), asNum(p.z, fallback[2])];
+  }
+  return fallback.slice();
+}
+
+export function normalizeLayout(raw) {
+  if (!raw || typeof raw !== 'object') return structuredClone(DEFAULT_LAYOUT);
+
+  const out = structuredClone(DEFAULT_LAYOUT);
+
+  if (raw.room) {
+    const r = raw.room;
+    if (Array.isArray(r.min) && Array.isArray(r.max)) {
+      out.room.minX = asNum(r.min[0], out.room.minX);
+      out.room.minZ = asNum(r.min[2], out.room.minZ);
+      out.room.maxX = asNum(r.max[0], out.room.maxX);
+      out.room.maxZ = asNum(r.max[2], out.room.maxZ);
+      out.room.floorY = asNum(r.min[1], out.room.floorY);
+      out.room.ceilingY = asNum(r.max[1], out.room.ceilingY);
+    } else {
+      out.room.minX = asNum(r.minX ?? r.min_x, out.room.minX);
+      out.room.maxX = asNum(r.maxX ?? r.max_x, out.room.maxX);
+      out.room.minZ = asNum(r.minZ ?? r.min_z, out.room.minZ);
+      out.room.maxZ = asNum(r.maxZ ?? r.max_z, out.room.maxZ);
+      out.room.floorY = asNum(r.floorY ?? r.floor_y, out.room.floorY);
+      out.room.ceilingY = asNum(r.ceilingY ?? r.ceiling_y ?? r.height, out.room.ceilingY);
+    }
+  }
+
+  if (raw.spawn) {
+    // bar_layout.json uses glTF +Z-forward yaw (yaw=PI faces -Z toward bar);
+    // our simulation uses -Z-forward yaw (yaw=0 faces -Z toward bar).
+    const rawSpawnYaw = asNum(raw.spawn.yaw ?? raw.spawn.rotationY, Math.PI);
+    out.spawn = {
+      pos: normalizePos(raw.spawn.pos ?? raw.spawn.position ?? raw.spawn, out.spawn.pos),
+      yaw: rawSpawnYaw - Math.PI,
+    };
+  }
+
+  if (Array.isArray(raw.colliders) && raw.colliders.length > 0) {
+    const parsed = [];
+    for (const c of raw.colliders) {
+      if (!c || typeof c !== 'object') continue;
+      const type = String(c.type || c.shape || '').toLowerCase();
+      if (type === 'circle' || type === 'cylinder') {
+        const cx = asNum(c.x ?? (Array.isArray(c.pos) ? c.pos[0] : c.center?.[0]), NaN);
+        const cz = asNum(c.z ?? (Array.isArray(c.pos) ? c.pos[2] : c.center?.[2]), NaN);
+        const r = asNum(c.r ?? c.radius, NaN);
+        if (Number.isFinite(cx) && Number.isFinite(cz) && Number.isFinite(r) && r > 0) {
+          parsed.push({ id: c.id || c.name || 'circle', type: 'circle', x: cx, z: cz, r });
+        }
+      } else {
+        const minArr = Array.isArray(c.min) ? c.min : null;
+        const maxArr = Array.isArray(c.max) ? c.max : null;
+        let minX = asNum(c.minX ?? c.min_x ?? minArr?.[0], NaN);
+        let maxX = asNum(c.maxX ?? c.max_x ?? maxArr?.[0], NaN);
+        let minZ = asNum(c.minZ ?? c.min_z ?? (minArr && minArr.length === 2 ? minArr[1] : minArr?.[2]), NaN);
+        let maxZ = asNum(c.maxZ ?? c.max_z ?? (maxArr && maxArr.length === 2 ? maxArr[1] : maxArr?.[2]), NaN);
+        if (!Number.isFinite(minX) && (c.center || c.pos) && (c.size || c.halfExtents)) {
+          const cp = normalizePos(c.center ?? c.pos);
+          const sz = c.size || c.halfExtents;
+          const mult = c.halfExtents ? 1 : 0.5;
+          const hx = asNum(Array.isArray(sz) ? sz[0] : sz.x, 0.5) * mult;
+          const hz = asNum(Array.isArray(sz) ? sz[2] : sz.z, 0.5) * mult;
+          minX = cp[0] - hx;
+          maxX = cp[0] + hx;
+          minZ = cp[2] - hz;
+          maxZ = cp[2] + hz;
+        }
+        if (
+          Number.isFinite(minX) &&
+          Number.isFinite(maxX) &&
+          Number.isFinite(minZ) &&
+          Number.isFinite(maxZ)
+        ) {
+          parsed.push({
+            id: c.id || c.name || 'box',
+            type: 'box',
+            minX: Math.min(minX, maxX),
+            maxX: Math.max(minX, maxX),
+            minZ: Math.min(minZ, maxZ),
+            maxZ: Math.max(minZ, maxZ),
+          });
+        }
+      }
+    }
+    if (parsed.length > 0) out.colliders = parsed;
+  }
+
+  if (Array.isArray(raw.npcs) && raw.npcs.length > 0) {
+    out.npcs = raw.npcs.map((n, idx) => {
+      const def = DEFAULT_LAYOUT.npcs.find((d) => d.id === n.id) || DEFAULT_LAYOUT.npcs[idx] || DEFAULT_LAYOUT.npcs[0];
+      const rawYaw = asNum(n.yaw ?? n.rotationY, def.yaw + Math.PI);
+      return {
+        id: n.id || def.id,
+        name: n.name || def.name,
+        role: n.role || def.role,
+        pos: normalizePos(n.pos ?? n.position, def.pos),
+        yaw: rawYaw - Math.PI, // match simulation -Z-forward convention
+        seated: !!n.seated,
+        model: n.model ? (n.model.startsWith('./') || n.model.startsWith('/') ? n.model : `./models/${n.model}`) : def.model,
+      };
+    });
+  }
+
+  if (Array.isArray(raw.interactables) && raw.interactables.length > 0) {
+    const merged = [...out.interactables];
+    for (const item of raw.interactables) {
+      if (!item || !item.id) continue;
+      const existing = merged.find((m) => m.id === item.id);
+      const pos = normalizePos(item.pos ?? item.position, existing ? existing.pos : [0, 0, 0]);
+      if (existing) {
+        existing.pos = pos;
+        if (item.label) existing.label = item.label;
+        if (Number.isFinite(item.radius)) existing.radius = item.radius;
+      } else if (!String(item.id).startsWith('npc_')) {
+        merged.push({
+          id: item.id,
+          type: item.type || item.id,
+          label: item.label || item.name || item.id,
+          pos,
+          radius: asNum(item.radius, 2.1),
+        });
+      }
+    }
+    out.interactables = merged;
+  }
+
+  if (Array.isArray(raw.lights) && raw.lights.length > 0) {
+    out.lights = raw.lights
+      .map((l) => ({
+        pos: normalizePos(l.pos ?? l.position, [0, 2.8, 0]),
+        color: l.color || '#ffbe6b',
+        intensity: asNum(l.intensity, 1.5),
+      }))
+      .slice(0, 12);
+  }
+
+  return out;
+}
+
+export async function fetchBarLayout() {
+  try {
+    const res = await fetch(`./bar_layout.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) return { layout: structuredClone(DEFAULT_LAYOUT), fromFile: false };
+    const json = await res.json();
+    return { layout: normalizeLayout(json), fromFile: true };
+  } catch {
+    return { layout: structuredClone(DEFAULT_LAYOUT), fromFile: false };
+  }
+}
+
+function loadGLTF(url) {
+  return new Promise((resolve, reject) => {
+    loader.load(url, resolve, undefined, reject);
+  });
+}
+
+function enableShadows(root, cast = true, receive = true) {
+  root.traverse((obj) => {
+    if (obj.isMesh) {
+      obj.castShadow = cast;
+      obj.receiveShadow = receive;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      mats.forEach((m) => {
+        if (m && m.map) {
+          m.map.anisotropy = 4;
+        }
+      });
+    }
+  });
+}
+
+function findHandSocket(root) {
+  let exact = null;
+  let fallback = null;
+  root.traverse((obj) => {
+    const n = (obj.name || '').toLowerCase();
+    if (n === 'drinksocket' || n === 'drink_socket') exact = obj;
+    else if (n === 'hand.r' || n === 'hand_r' || n === 'righthand' || n === 'handr') {
+      if (!fallback) fallback = obj;
+    } else if (!fallback && n.includes('hand') && (n.endsWith('.r') || n.endsWith('_r') || n.includes('right'))) {
+      fallback = obj;
+    }
+  });
+  return exact || fallback || null;
+}
+
+function groundAndMeasure(root) {
+  root.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(root);
+  if (!box.isEmpty()) {
+    const shiftY = -box.min.y;
+    root.position.y += shiftY;
+  }
+  root.updateMatrixWorld(true);
+  const finalBox = new THREE.Box3().setFromObject(root);
+  const size = new THREE.Vector3();
+  finalBox.getSize(size);
+  return { height: size.y || 1.78, box: finalBox };
+}
+
+function createAnimController(root, gltfAnimations, isFallback = false) {
+  const actions = {};
+  let mixer = null;
+  let currentName = null;
+
+  if (!isFallback && gltfAnimations && gltfAnimations.length > 0) {
+    mixer = new THREE.AnimationMixer(root);
+    for (const clip of gltfAnimations) {
+      const action = mixer.clipAction(clip);
+      const rawName = clip.name || '';
+      const key = rawName.toLowerCase();
+      actions[rawName] = action;
+      actions[key] = action;
+      // Alias strips like "Player|Walk" or "Armature|Drink"
+      const short = key.split('|').pop().split('.').pop().trim();
+      if (short && !actions[short]) actions[short] = action;
+    }
+  }
+
+  function findAction(wanted) {
+    const w = wanted.toLowerCase();
+    if (actions[w]) return actions[w];
+    for (const key of Object.keys(actions)) {
+      if (key.includes(w)) return actions[key];
+    }
+    return null;
+  }
+
+  return {
+    mixer,
+    actions,
+    isFallback,
+    get current() {
+      return currentName;
+    },
+    play(name, { fade = 0.22, loop = true, timeScale = 1.0 } = {}) {
+      if (isFallback) {
+        currentName = name.toLowerCase();
+        return;
+      }
+      const next = findAction(name);
+      if (!next) return;
+      const targetKey = next.getClip().name;
+      next.timeScale = timeScale;
+      next.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1);
+      next.clampWhenFinished = !loop;
+
+      if (currentName === targetKey && next.isRunning()) {
+        return;
+      }
+
+      const prev = currentName ? actions[currentName] : null;
+      next.reset();
+      next.fadeIn(fade);
+      next.play();
+      if (prev && prev !== next) {
+        prev.fadeOut(fade);
+      }
+      currentName = targetKey;
+    },
+    has(name) {
+      return isFallback || !!findAction(name);
+    },
+    update(dt) {
+      if (mixer) mixer.update(dt);
+    },
+  };
+}
+
+// ---------- Fallback stylized humanoid (only used if a .glb is missing) ----------
+function makeFallbackCharacter({
+  torsoColor = '#e8d77a',
+  sleeveColor = '#e5d477',
+  pantsColor = '#212630',
+  hairColor = '#8f724d',
+  skinColor = '#efc8ad',
+  scale = 1.0,
+  broad = false,
+  apron = false,
+  sunglasses = false,
+  headphones = false,
+  isPlayer = false,
+}) {
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  root.add(body);
+
+  const skinMat = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.65 });
+  const torsoMat = new THREE.MeshStandardMaterial({ color: torsoColor, roughness: 0.8 });
+  const sleeveMat = new THREE.MeshStandardMaterial({ color: sleeveColor, roughness: 0.82 });
+  const pantsMat = new THREE.MeshStandardMaterial({ color: pantsColor, roughness: 0.86 });
+  const shoeMat = new THREE.MeshStandardMaterial({ color: '#222222', roughness: 0.72 });
+  const hairMat = new THREE.MeshStandardMaterial({ color: hairColor, roughness: 0.9 });
+
+  const wMult = broad ? 1.18 : 1.0;
+
+  // Legs
+  const leftLeg = new THREE.Group();
+  leftLeg.position.set(-0.11, 0.78, 0);
+  const legGeo = new THREE.CapsuleGeometry(0.085, 0.48, 6, 12);
+  const llMesh = new THREE.Mesh(legGeo, pantsMat);
+  llMesh.position.y = -0.34;
+  leftLeg.add(llMesh);
+  const lShoe = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.09, 0.26), shoeMat);
+  lShoe.position.set(0, -0.73, -0.05);
+  leftLeg.add(lShoe);
+  body.add(leftLeg);
+
+  const rightLeg = new THREE.Group();
+  rightLeg.position.set(0.11, 0.78, 0);
+  const rlMesh = new THREE.Mesh(legGeo, pantsMat);
+  rlMesh.position.y = -0.34;
+  rightLeg.add(rlMesh);
+  const rShoe = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.09, 0.26), shoeMat);
+  rShoe.position.set(0, -0.73, -0.05);
+  rightLeg.add(rShoe);
+  body.add(rightLeg);
+
+  // Torso
+  const torso = new THREE.Mesh(
+    new THREE.CapsuleGeometry(0.2 * wMult, 0.36, 8, 16),
+    torsoMat
+  );
+  torso.position.y = 1.14;
+  torso.scale.set(1.06, 1.0, 0.7);
+  body.add(torso);
+
+  if (isPlayer) {
+    // Signature dark graphic print stripe across front (-Z)
+    const print = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.28, 0.24),
+      new THREE.MeshStandardMaterial({ color: '#2b2420', roughness: 0.88 })
+    );
+    print.position.set(0, 1.18, -0.145);
+    print.rotation.y = Math.PI;
+    body.add(print);
+    const hood = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 8), sleeveMat);
+    hood.position.set(0, 1.38, 0.1);
+    hood.scale.set(1.2, 0.65, 0.75);
+    body.add(hood);
+  }
+
+  if (apron) {
+    const apronMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.58, 0.04),
+      new THREE.MeshStandardMaterial({ color: '#1b1a18', roughness: 0.9 })
+    );
+    apronMesh.position.set(0, 0.9, -0.15);
+    body.add(apronMesh);
+  }
+
+  // Arms
+  const armGeo = new THREE.CapsuleGeometry(0.062, 0.36, 6, 10);
+  const leftArm = new THREE.Group();
+  leftArm.position.set(-0.27 * wMult, 1.34, 0);
+  const laMesh = new THREE.Mesh(armGeo, sleeveMat);
+  laMesh.position.y = -0.22;
+  leftArm.add(laMesh);
+  const lHand = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), skinMat);
+  lHand.position.y = -0.46;
+  leftArm.add(lHand);
+  body.add(leftArm);
+
+  const rightArm = new THREE.Group();
+  rightArm.position.set(0.27 * wMult, 1.34, 0);
+  const raMesh = new THREE.Mesh(armGeo, sleeveMat);
+  raMesh.position.y = -0.22;
+  rightArm.add(raMesh);
+  const rHand = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), skinMat);
+  rHand.position.y = -0.46;
+  rightArm.add(rHand);
+  const drinkSocket = new THREE.Group();
+  drinkSocket.name = 'DrinkSocket';
+  drinkSocket.position.set(0, -0.48, -0.09);
+  rightArm.add(drinkSocket);
+  body.add(rightArm);
+
+  // Head
+  const headGroup = new THREE.Group();
+  headGroup.position.set(0, 1.56, 0);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.145, 16, 14), skinMat);
+  head.scale.set(0.92, 1.06, 0.95);
+  headGroup.add(head);
+
+  // Eyes facing -Z
+  const eyeMat = new THREE.MeshBasicMaterial({ color: '#222b36' });
+  const lEye = new THREE.Mesh(new THREE.SphereGeometry(0.017, 6, 6), eyeMat);
+  lEye.position.set(-0.045, 0.02, -0.128);
+  const rEye = lEye.clone();
+  rEye.position.x = 0.045;
+  headGroup.add(lEye, rEye);
+
+  if (sunglasses) {
+    const shade = new THREE.Mesh(
+      new THREE.BoxGeometry(0.19, 0.055, 0.04),
+      new THREE.MeshStandardMaterial({ color: '#111111', metalness: 0.7, roughness: 0.2 })
+    );
+    shade.position.set(0, 0.022, -0.135);
+    headGroup.add(shade);
+  }
+
+  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.148, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.56), hairMat);
+  hair.position.set(0, 0.015, 0.01);
+  headGroup.add(hair);
+
+  if (headphones) {
+    const band = new THREE.Mesh(
+      new THREE.TorusGeometry(0.12, 0.018, 6, 18, Math.PI),
+      new THREE.MeshStandardMaterial({ color: '#1e2024', roughness: 0.5 })
+    );
+    band.rotation.x = Math.PI * 0.55;
+    band.position.set(0, -0.12, 0.0);
+    headGroup.add(band);
+  }
+
+  body.add(headGroup);
+  root.scale.setScalar(scale);
+  enableShadows(root, true, true);
+
+  return {
+    root,
+    handSocket: drinkSocket,
+    parts: { body, leftLeg, rightLeg, leftArm, rightArm, headGroup },
+    height: 1.72 * scale,
+    anim: createAnimController(root, [], true),
+    isFallback: true,
+    animTime: Math.random() * 10,
+  };
+}
+
+export function updateFallbackPose(actor, dt, drinkAlpha = 0) {
+  if (!actor || !actor.isFallback || !actor.parts) return;
+  actor.animTime += dt;
+  const t = actor.animTime;
+  const { body, leftLeg, rightLeg, leftArm, rightArm, headGroup } = actor.parts;
+  const mode = actor.anim.current || 'idle';
+
+  // Smooth reset
+  leftLeg.rotation.x *= 0.82;
+  rightLeg.rotation.x *= 0.82;
+  leftArm.rotation.x *= 0.82;
+  rightArm.rotation.x *= 0.82;
+  body.rotation.z *= 0.82;
+  body.position.y = Math.sin(t * 2.2) * 0.012;
+  headGroup.rotation.x *= 0.85;
+  headGroup.rotation.y *= 0.85;
+
+  if (mode === 'walk' || mode === 'stagger') {
+    const speed = mode === 'stagger' ? 5.6 : 8.5;
+    const amp = mode === 'stagger' ? 0.58 : 0.45;
+    leftLeg.rotation.x = Math.sin(t * speed) * amp;
+    rightLeg.rotation.x = -Math.sin(t * speed) * amp;
+    leftArm.rotation.x = -Math.sin(t * speed) * amp * 0.7;
+    if (drinkAlpha < 0.05) {
+      rightArm.rotation.x = Math.sin(t * speed) * amp * 0.7;
+    }
+    if (mode === 'stagger') {
+      body.rotation.z = Math.sin(t * 2.9) * 0.14;
+      headGroup.rotation.z = Math.cos(t * 2.3) * 0.1;
+    }
+  } else if (mode === 'talk') {
+    leftArm.rotation.x = -0.35 + Math.sin(t * 4.5) * 0.18;
+    rightArm.rotation.x = -0.42 + Math.cos(t * 5.2) * 0.2;
+    headGroup.rotation.y = Math.sin(t * 2.4) * 0.18;
+  } else if (mode === 'wave') {
+    rightArm.rotation.x = -2.4;
+    rightArm.rotation.z = Math.sin(t * 10) * 0.35;
+  }
+
+  if (drinkAlpha > 0.02) {
+    rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, -2.05, drinkAlpha);
+    headGroup.rotation.x = THREE.MathUtils.lerp(headGroup.rotation.x, -0.36, drinkAlpha);
+  }
+}
+
+export async function loadCharacterAsset(url, id, fallbackOpts) {
+  try {
+    const gltf = await loadGLTF(url);
+    const root = gltf.scene;
+    enableShadows(root, true, true);
+    const { height } = groundAndMeasure(root);
+    const handSocket = findHandSocket(root);
+    const anim = createAnimController(root, gltf.animations, false);
+    console.info(`[assets] Loaded ${id} (${url}) — clips:`, gltf.animations.map((a) => a.name));
+    return {
+      root,
+      handSocket,
+      height,
+      anim,
+      isFallback: false,
+      animTime: 0,
+      modelOffset: MODEL_FORWARD_OFFSET[id] ?? Math.PI,
+      hasDrinkSocket: !!handSocket,
+    };
+  } catch (err) {
+    console.info(`[assets] Using stylized fallback for ${id} (${url} unavailable)`);
+    const fb = makeFallbackCharacter(fallbackOpts);
+    fb.modelOffset = 0; // fallback faces -Z natively
+    fb.hasDrinkSocket = true;
+    return fb;
+  }
+}
+
+// ---------- Fallback Cozy Pub Interior (until @blender exports bar_interior.glb) ----------
+function buildFallbackBarInterior(layout) {
+  const group = new THREE.Group();
+  const { minX, maxX, minZ, maxZ, ceilingY } = layout.room;
+  const W = maxX - minX;
+  const D = maxZ - minZ;
+
+  const floorMat = new THREE.MeshStandardMaterial({ color: '#3b2416', roughness: 0.72, metalness: 0.05 });
+  const woodWallMat = new THREE.MeshStandardMaterial({ color: '#462917', roughness: 0.76 });
+  const upperWallMat = new THREE.MeshStandardMaterial({ color: '#2b2019', roughness: 0.9 });
+  const barTopMat = new THREE.MeshStandardMaterial({ color: '#2d1a0f', roughness: 0.34, metalness: 0.12 });
+  const brassMat = new THREE.MeshStandardMaterial({ color: '#d8a64d', metalness: 0.85, roughness: 0.25 });
+  const brickMat = new THREE.MeshStandardMaterial({ color: '#8b4e38', roughness: 0.88 });
+  const leatherMat = new THREE.MeshStandardMaterial({ color: '#5c1f29', roughness: 0.65 });
+  const pineMat = new THREE.MeshStandardMaterial({ color: '#c8a66e', roughness: 0.74 });
+
+  // Floor & Ceiling
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), floorMat);
+  floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
+  group.add(floor);
+
+  const ceiling = new THREE.Mesh(
+    new THREE.PlaneGeometry(W, D),
+    new THREE.MeshStandardMaterial({ color: '#1b1410', roughness: 0.95 })
+  );
+  ceiling.rotation.x = Math.PI / 2;
+  ceiling.position.y = ceilingY;
+  group.add(ceiling);
+
+  // Walls
+  const addWall = (w, x, z, rotY, isEast = false) => {
+    const lower = new THREE.Mesh(new THREE.BoxGeometry(w, 1.35, 0.2), woodWallMat);
+    lower.position.set(x, 0.675, z);
+    lower.rotation.y = rotY;
+    lower.receiveShadow = true;
+    group.add(lower);
+
+    if (isEast) {
+      // Twilight blue windows on East wall (+X)
+      const winGlass = new THREE.Mesh(
+        new THREE.PlaneGeometry(w - 1.2, 2.0),
+        new THREE.MeshBasicMaterial({ color: '#164b8a' })
+      );
+      winGlass.position.set(x - 0.05, 2.45, z);
+      winGlass.rotation.y = -Math.PI / 2;
+      group.add(winGlass);
+    } else {
+      const upper = new THREE.Mesh(new THREE.BoxGeometry(w, ceilingY - 1.35, 0.2), upperWallMat);
+      upper.position.set(x, 1.35 + (ceilingY - 1.35) / 2, z);
+      upper.rotation.y = rotY;
+      upper.receiveShadow = true;
+      group.add(upper);
+    }
+  };
+  addWall(W, 0, minZ - 0.1, 0);
+  addWall(W, 0, maxZ + 0.1, 0);
+  addWall(D, minX - 0.1, 0, Math.PI / 2);
+  addWall(D, maxX + 0.1, 0, Math.PI / 2, true);
+
+  // Bar Counter
+  const barBase = new THREE.Mesh(new THREE.BoxGeometry(8.4, 1.02, 0.9), woodWallMat);
+  barBase.position.set(-0.5, 0.51, -2.875);
+  barBase.castShadow = true;
+  barBase.receiveShadow = true;
+  group.add(barBase);
+  const barTop = new THREE.Mesh(new THREE.BoxGeometry(8.6, 0.08, 1.04), barTopMat);
+  barTop.position.set(-0.5, 1.06, -2.875);
+  barTop.castShadow = true;
+  barTop.receiveShadow = true;
+  group.add(barTop);
+
+  // Brass Footrail
+  const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 8.2, 10), brassMat);
+  rail.rotation.z = Math.PI / 2;
+  rail.position.set(-0.5, 0.2, -2.3);
+  group.add(rail);
+
+  // Beer tap towers
+  for (let i = 0; i < 4; i++) {
+    const tap = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.07, 0.42, 10), brassMat);
+    tap.position.set(-2.2 + i * 1.1, 1.29, -2.95);
+    group.add(tap);
+  }
+
+  // Backbar shelf + bottles
+  const backbar = new THREE.Mesh(new THREE.BoxGeometry(8.6, 2.3, 0.5), woodWallMat);
+  backbar.position.set(-0.5, 1.15, -5.25);
+  group.add(backbar);
+
+  const bottleColors = ['#d9822b', '#2f9e44', '#c92a2a', '#e9c46a'];
+  for (let i = 0; i < 16; i++) {
+    const b = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.045, 0.05, 0.28, 8),
+      new THREE.MeshStandardMaterial({
+        color: bottleColors[i % bottleColors.length],
+        emissive: bottleColors[i % bottleColors.length],
+        emissiveIntensity: 0.45,
+        roughness: 0.2,
+      })
+    );
+    b.position.set(-3.9 + i * 0.45, 1.9 + (i % 2) * 0.45, -5.0);
+    group.add(b);
+  }
+
+  // Brick Pillar + TV
+  const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.68, ceilingY, 0.68), brickMat);
+  pillar.position.set(3.8, ceilingY / 2, 0.0);
+  pillar.castShadow = true;
+  pillar.receiveShadow = true;
+  group.add(pillar);
+
+  const tv = new THREE.Mesh(
+    new THREE.BoxGeometry(0.88, 0.52, 0.06),
+    new THREE.MeshStandardMaterial({ color: '#1b3556', emissive: '#3588e8', emissiveIntensity: 0.85 })
+  );
+  tv.position.set(3.42, 2.35, 0.0);
+  tv.rotation.y = -Math.PI / 2;
+  group.add(tv);
+
+  // West Booths & Hero Flight Table at z=1.8
+  [-0.5, 1.8, 4.0].forEach((bz, idx) => {
+    const table = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.78, 0.88), barTopMat);
+    table.position.set(-5.7, 0.39, bz);
+    table.castShadow = true;
+    table.receiveShadow = true;
+    group.add(table);
+
+    [-0.65, 0.65].forEach((oz) => {
+      const bench = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.48, 0.46), leatherMat);
+      bench.position.set(-5.75, 0.24, bz + oz);
+      bench.castShadow = true;
+      group.add(bench);
+    });
+
+    if (idx === 1) {
+      // Hero pale-pine tasting flight board + 4 glasses
+      const board = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.03, 0.34), pineMat);
+      board.position.set(-5.45, 0.8, bz);
+      group.add(board);
+      const cols = ['#2c1208', '#b95516', '#e2b53b', '#f1c944'];
+      const offs = [[-0.12, -0.09], [0.12, -0.09], [-0.12, 0.09], [0.12, 0.09]];
+      offs.forEach(([ox, oz], gi) => {
+        const g = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.04, 0.032, 0.13, 10),
+          new THREE.MeshStandardMaterial({ color: cols[gi], roughness: 0.2, metalness: 0.05 })
+        );
+        g.position.set(-5.45 + ox, 0.88, bz + oz);
+        group.add(g);
+      });
+    }
+  });
+
+  // High-top tables
+  [[1.8, 1.6], [4.2, 2.8], [4.8, -2.6]].forEach(([hx, hz]) => {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.25, 1.0, 12), brassMat);
+    leg.position.set(hx, 0.5, hz);
+    group.add(leg);
+    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.48, 0.06, 18), barTopMat);
+    top.position.set(hx, 1.03, hz);
+    top.castShadow = true;
+    top.receiveShadow = true;
+    group.add(top);
+  });
+
+  // Jukebox
+  const jukebox = new THREE.Mesh(
+    new THREE.BoxGeometry(0.95, 1.55, 0.68),
+    new THREE.MeshStandardMaterial({ color: '#45231b', emissive: '#ff8a26', emissiveIntensity: 0.25 })
+  );
+  jukebox.position.set(5.8, 0.78, -4.3);
+  jukebox.rotation.y = -Math.PI * 0.25;
+  jukebox.castShadow = true;
+  group.add(jukebox);
+
+  // Pendant lamps
+  layout.lights.forEach((l) => {
+    const shade = new THREE.Mesh(
+      new THREE.ConeGeometry(0.26, 0.22, 12, 1, true),
+      new THREE.MeshStandardMaterial({ color: '#241f1a', side: THREE.DoubleSide, metalness: 0.6, roughness: 0.4 })
+    );
+    shade.position.set(l.pos[0], l.pos[1] + 0.14, l.pos[2]);
+    group.add(shade);
+    const bulb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.06, 8, 8),
+      new THREE.MeshBasicMaterial({ color: '#ffe1a1' })
+    );
+    bulb.position.set(l.pos[0], l.pos[1] + 0.04, l.pos[2]);
+    group.add(bulb);
+  });
+
+  // Entrance door panel
+  const door = new THREE.Mesh(
+    new THREE.BoxGeometry(1.15, 2.25, 0.12),
+    new THREE.MeshStandardMaterial({ color: '#331d11', roughness: 0.6 })
+  );
+  door.position.set(-0.2, 1.125, 5.45);
+  group.add(door);
+
+  return group;
+}
+
+export async function loadBarInterior(layout) {
+  try {
+    const gltf = await loadGLTF('./models/bar_interior.glb');
+    const root = gltf.scene;
+    enableShadows(root, true, true);
+    console.info('[assets] Loaded bar_interior.glb');
+    return { root, isFallback: false };
+  } catch {
+    console.info('[assets] Using cozy fallback bar interior (bar_interior.glb pending)');
+    return { root: buildFallbackBarInterior(layout), isFallback: true };
+  }
+}
+
+// ---------- Beer Glass Props Cache & Hand Attachment ----------
+const beerCache = new Map();
+
+export async function preloadBeerModels(menu) {
+  await Promise.all(
+    menu
+      .filter((b) => b.model)
+      .map(async (b) => {
+        if (beerCache.has(b.model)) return;
+        try {
+          const gltf = await loadGLTF(b.model);
+          beerCache.set(b.model, gltf.scene);
+        } catch {
+          // Graceful fallback handled in createBeerInstance
+        }
+      })
+  );
+}
+
+function buildFallbackBeerMesh(beer) {
+  const g = new THREE.Group();
+  const isFlight = beer.id === 'flight';
+  if (isFlight) {
+    const board = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.02, 0.2),
+      new THREE.MeshStandardMaterial({ color: '#c8a66e', roughness: 0.72 })
+    );
+    g.add(board);
+    const colors = ['#2c1208', '#b95516', '#e2b53b', '#f1c944'];
+    const liquidGroup = new THREE.Group();
+    liquidGroup.name = 'LiquidMesh';
+    [-0.1, -0.035, 0.035, 0.1].forEach((ox, idx) => {
+      const glass = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.028, 0.022, 0.09, 10),
+        new THREE.MeshPhysicalMaterial({ color: '#ffffff', transparent: true, opacity: 0.34, roughness: 0.08 })
+      );
+      glass.position.set(ox, 0.055, 0);
+      g.add(glass);
+
+      const liq = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.024, 0.019, 0.068, 10),
+        new THREE.MeshStandardMaterial({ color: colors[idx], roughness: 0.18 })
+      );
+      liq.position.set(ox, 0.044, 0);
+      liquidGroup.add(liq);
+    });
+    g.add(liquidGroup);
+    return g;
+  }
+
+  const glass = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.05, 0.038, 0.155, 14),
+    new THREE.MeshPhysicalMaterial({ color: '#eef7ff', transparent: true, opacity: 0.32, roughness: 0.08 })
+  );
+  glass.position.y = 0.078;
+  g.add(glass);
+
+  const liquid = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.044, 0.034, 0.12, 14),
+    new THREE.MeshStandardMaterial({ color: beer.liquidColor, roughness: 0.16, metalness: 0.04 })
+  );
+  liquid.name = 'LiquidMesh';
+  liquid.position.y = 0.068;
+  g.add(liquid);
+
+  const foam = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.045, 0.044, 0.024, 14),
+    new THREE.MeshStandardMaterial({ color: beer.foamColor, roughness: 0.85 })
+  );
+  foam.name = 'FoamMesh';
+  foam.position.y = 0.132;
+  g.add(foam);
+
+  return g;
+}
+
+export async function createBeerInstance(beer) {
+  let baseObj = null;
+  if (beer.model) {
+    if (beerCache.has(beer.model)) {
+      baseObj = beerCache.get(beer.model).clone(true);
+    } else {
+      try {
+        const gltf = await loadGLTF(beer.model);
+        beerCache.set(beer.model, gltf.scene);
+        baseObj = gltf.scene.clone(true);
+      } catch {
+        baseObj = null;
+      }
+    }
+  }
+  if (!baseObj) {
+    baseObj = buildFallbackBeerMesh(beer);
+  }
+
+  // Normalize held glass size cleanly (around 0.18m tall for pints, 0.32m wide for flight)
+  baseObj.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(baseObj);
+  const size = new THREE.Vector3();
+  box.getSize(size);
+  if (beer.id === 'flight') {
+    const targetW = 0.34;
+    const s = size.x > 0.01 ? targetW / Math.max(size.x, size.z) : 1.0;
+    baseObj.scale.multiplyScalar(s);
+  } else {
+    const targetH = 0.18;
+    const s = size.y > 0.01 ? targetH / size.y : 1.0;
+    baseObj.scale.multiplyScalar(s);
+  }
+
+  // Find liquid & foam meshes so each sip visually drains the glass!
+  const liquids = [];
+  const foams = [];
+  baseObj.traverse((obj) => {
+    if (!obj.isMesh && !obj.isGroup) return;
+    const n = (obj.name || '').toLowerCase();
+    if (n.includes('foam') || n.includes('head')) {
+      foams.push({ obj, baseY: obj.position.y, baseScaleY: obj.scale.y || 1 });
+    } else if (
+      n.includes('liquid') ||
+      n.includes('fluid') ||
+      n.includes('beer_fill') ||
+      n.includes('fill') ||
+      ((n.includes('stout') || n.includes('amber') || n.includes('wheat') || n.includes('lager')) &&
+        !n.includes('glass') &&
+        !n.includes('board') &&
+        !n.includes('coaster') &&
+        !n.includes('cup'))
+    ) {
+      if (obj.isMesh || n === 'liquidmesh') {
+        liquids.push({ obj, baseY: obj.position.y, baseScaleY: obj.scale.y || 1 });
+      }
+    }
+  });
+
+  enableShadows(baseObj, true, false);
+
+  return {
+    mesh: baseObj,
+    setFillRatio(ratio) {
+      const r = THREE.MathUtils.clamp(ratio, 0.04, 1.0);
+      for (const l of liquids) {
+        l.obj.scale.y = l.baseScaleY * r;
+        l.obj.position.y = l.baseY * (0.28 + 0.72 * r);
+      }
+      for (const f of foams) {
+        f.obj.visible = ratio > 0.06;
+        f.obj.position.y = f.baseY * (0.28 + 0.72 * r);
+      }
+    },
+  };
+}
+
+// ---------- Atmospheric Scene Extras (Dust Motes, Twilight Window Glow, TV Flicker) ----------
+export function buildAtmosphere(scene, layout) {
+  // Floating warm dust motes under pendant lamps
+  const count = 140;
+  const positions = new Float32Array(count * 3);
+  const speeds = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    positions[i * 3] = (Math.random() - 0.5) * 12.6;
+    positions[i * 3 + 1] = 0.6 + Math.random() * 2.9;
+    positions[i * 3 + 2] = (Math.random() - 0.5) * 9.8;
+    speeds[i] = 0.15 + Math.random() * 0.35;
+  }
+  const dustGeo = new THREE.BufferGeometry();
+  dustGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const moteCanvas = document.createElement('canvas');
+  moteCanvas.width = 32;
+  moteCanvas.height = 32;
+  const mctx = moteCanvas.getContext('2d');
+  const mg = mctx.createRadialGradient(16, 16, 1, 16, 16, 15);
+  mg.addColorStop(0, 'rgba(255, 232, 178, 1)');
+  mg.addColorStop(0.45, 'rgba(255, 206, 128, 0.55)');
+  mg.addColorStop(1, 'rgba(255, 190, 96, 0)');
+  mctx.fillStyle = mg;
+  mctx.fillRect(0, 0, 32, 32);
+  const moteTex = new THREE.CanvasTexture(moteCanvas);
+  const dustMat = new THREE.PointsMaterial({
+    map: moteTex,
+    color: '#ffd996',
+    size: 0.055,
+    transparent: true,
+    opacity: 0.55,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const dust = new THREE.Points(dustGeo, dustMat);
+  scene.add(dust);
+
+  // Warm ambient + twilight sky fill
+  const hemi = new THREE.HemisphereLight('#ffd59a', '#243a5c', 0.92);
+  scene.add(hemi);
+
+  // Twilight blue light streaming in from East windows (+X)
+  const twilightDir = new THREE.DirectionalLight('#6da8ff', 1.45);
+  twilightDir.position.set(11.5, 4.6, 1.5);
+  twilightDir.target.position.set(-1.5, 0.8, 0.2);
+  twilightDir.castShadow = true;
+  twilightDir.shadow.mapSize.set(1024, 1024);
+  twilightDir.shadow.camera.near = 1;
+  twilightDir.shadow.camera.far = 26;
+  twilightDir.shadow.camera.left = -8;
+  twilightDir.shadow.camera.right = 8;
+  twilightDir.shadow.camera.top = 7;
+  twilightDir.shadow.camera.bottom = -7;
+  twilightDir.shadow.bias = -0.0005;
+  scene.add(twilightDir, twilightDir.target);
+
+  // Subtle warm key light from bar center so avatars always read crisply
+  const warmKey = new THREE.DirectionalLight('#ffc980', 0.8);
+  warmKey.position.set(-3.0, 5.2, -1.0);
+  scene.add(warmKey);
+
+  // Key pendant point lights (picked evenly so WebGL stays silky smooth everywhere)
+  const sortedLights = [...layout.lights].sort((a, b) => (b.intensity || 0) - (a.intensity || 0));
+  const picked = sortedLights.slice(0, 6);
+  const pendantLights = [];
+  picked.forEach((l) => {
+    const intensity = l.intensity > 2.5 ? l.intensity * 1.85 : l.intensity * 5.2;
+    const pt = new THREE.PointLight(l.color, intensity, 10.5, 1.7);
+    pt.position.set(l.pos[0], l.pos[1] - 0.14, l.pos[2]);
+    scene.add(pt);
+    pendantLights.push(pt);
+  });
+
+  // Cool twilight blue rim glow at east windows
+  const wLight = new THREE.PointLight('#4c9aff', 6.5, 10.5, 1.5);
+  wLight.position.set(6.35, 2.25, 0.2);
+  scene.add(wLight);
+
+  // Animated TV screen glow near brick pillar
+  const tvLight = new THREE.PointLight('#55a8ff', 3.4, 5.5, 1.8);
+  tvLight.position.set(3.05, 2.35, 0.0);
+  scene.add(tvLight);
+
+  // Jukebox beat-pulse glow light
+  const jukeboxLight = new THREE.PointLight('#ff8f32', 4.0, 5.0, 1.7);
+  jukeboxLight.position.set(5.2, 1.35, -3.7);
+  scene.add(jukeboxLight);
+
+  return {
+    update(t, beatEnergy, trackIndex) {
+      // Gentle dust float
+      const posAttr = dustGeo.getAttribute('position');
+      for (let i = 0; i < count; i++) {
+        let y = posAttr.getY(i) + speeds[i] * 0.006;
+        if (y > 3.55) y = 0.65;
+        const x = posAttr.getX(i) + Math.sin(t * 0.4 + i) * 0.0016;
+        posAttr.setXY(i, x, y);
+      }
+      posAttr.needsUpdate = true;
+
+      // Subtle TV broadcast flicker
+      tvLight.intensity = 2.6 + Math.sin(t * 9.5) * 0.35 + Math.cos(t * 21.0) * 0.25;
+
+      // Jukebox color pulse synced to track mood
+      const trackColors = [0xffa142, 0x45d6e0, 0xff4b4b];
+      jukeboxLight.color.setHex(trackColors[trackIndex] || 0xffa142);
+      jukeboxLight.intensity = 3.2 + beatEnergy * 4.5;
+    },
+  };
+}

@@ -1,0 +1,488 @@
+{
+  "location": "Batumi, Georgia",
+  "playerName": "Valeko",
+  "room": {
+    "minX": -7.0,
+    "maxX": 7.0,
+    "minZ": -5.5,
+    "maxZ": 5.5,
+    "height": 3.8
+  },
+  "spawn": {
+    "pos": [
+      0.0,
+      0.0,
+      1.5
+    ],
+    "yaw": 3.1416
+  },
+  "flightIncludedInBarInterior": true,
+  "colliders": [
+    {
+      "id": "bar_counter",
+      "type": "box",
+      "min": [
+        -4.81,
+        -3.455
+      ],
+      "max": [
+        3.81,
+        -2.305
+      ],
+      "yMax": 1.08
+    },
+    {
+      "id": "backbar",
+      "type": "box",
+      "min": [
+        -4.7,
+        -5.47
+      ],
+      "max": [
+        3.7,
+        -4.85
+      ],
+      "yMax": 0.94
+    },
+    {
+      "id": "brick_pillar",
+      "type": "box",
+      "min": [
+        3.475,
+        -0.325
+      ],
+      "max": [
+        4.125,
+        0.325
+      ],
+      "yMax": 3.8
+    },
+    {
+      "id": "booth_0",
+      "type": "box",
+      "min": [
+        -6.93,
+        -1.59
+      ],
+      "max": [
+        -5.07,
+        0.59
+      ],
+      "yMax": 0.76
+    },
+    {
+      "id": "booth_1",
+      "type": "box",
+      "min": [
+        -6.93,
+        0.71
+      ],
+      "max": [
+        -5.07,
+        2.89
+      ],
+      "yMax": 0.76
+    },
+    {
+      "id": "booth_2",
+      "type": "box",
+      "min": [
+        -6.93,
+        3.01
+      ],
+      "max": [
+        -5.07,
+        4.99
+      ],
+      "yMax": 0.76
+    },
+    {
+      "id": "jukebox",
+      "type": "box",
+      "min": [
+        5.2485,
+        -4.8515
+      ],
+      "max": [
+        6.3515,
+        -3.7485
+      ],
+      "yMax": 1.18
+    },
+    {
+      "id": "hightop_0",
+      "type": "circle",
+      "x": 1.8,
+      "z": 1.6,
+      "radius": 0.48
+    },
+    {
+      "id": "hightop_1",
+      "type": "circle",
+      "x": 4.2,
+      "z": 2.8,
+      "radius": 0.48
+    },
+    {
+      "id": "hightop_2",
+      "type": "circle",
+      "x": 4.8,
+      "z": -2.6,
+      "radius": 0.48
+    },
+    {
+      "id": "bar_stool_0",
+      "type": "circle",
+      "x": -3.7,
+      "z": -1.66,
+      "radius": 0.24
+    },
+    {
+      "id": "bar_stool_1",
+      "type": "circle",
+      "x": -2.2,
+      "z": -1.66,
+      "radius": 0.24
+    },
+    {
+      "id": "bar_stool_2",
+      "type": "circle",
+      "x": 1.0,
+      "z": -1.66,
+      "radius": 0.24
+    },
+    {
+      "id": "bar_stool_3",
+      "type": "circle",
+      "x": 2.5,
+      "z": -1.66,
+      "radius": 0.24
+    }
+  ],
+  "interactables": [
+    {
+      "id": "bartender",
+      "kind": "bartender",
+      "label": "Order Beer (Mikhail 'grold')",
+      "pos": [
+        -0.5,
+        1.1,
+        -2.55
+      ],
+      "radius": 2.1
+    },
+    {
+      "id": "flight_table",
+      "kind": "flight_table",
+      "label": "Inspect Tasting Flight",
+      "pos": [
+        -5.15,
+        0.85,
+        1.8
+      ],
+      "radius": 1.9
+    },
+    {
+      "id": "jukebox",
+      "kind": "jukebox",
+      "label": "Switch Jukebox Track",
+      "pos": [
+        5.45,
+        1.1,
+        -3.95
+      ],
+      "radius": 2.0
+    },
+    {
+      "id": "door",
+      "kind": "door",
+      "label": "Exit Bar",
+      "pos": [
+        -0.2,
+        1.1,
+        5.25
+      ],
+      "radius": 1.6
+    },
+    {
+      "id": "npc_bartender",
+      "kind": "npc",
+      "label": "Talk to Mikhail 'grold'",
+      "pos": [
+        -0.5,
+        0.0,
+        -4.15
+      ],
+      "radius": 2.4
+    },
+    {
+      "id": "npc_regular",
+      "kind": "npc",
+      "label": "Talk to Igor",
+      "pos": [
+        -2.2,
+        0.0,
+        -1.32
+      ],
+      "radius": 1.8
+    },
+    {
+      "id": "npc_buddy",
+      "kind": "npc",
+      "label": "Talk to Alexey",
+      "pos": [
+        -4.4,
+        0.0,
+        1.8
+      ],
+      "radius": 2.0
+    },
+    {
+      "id": "npc_jukebox",
+      "kind": "npc",
+      "label": "Talk to Lena",
+      "pos": [
+        4.7,
+        0.0,
+        -3.8
+      ],
+      "radius": 1.9
+    },
+    {
+      "id": "npc_bouncer",
+      "kind": "npc",
+      "label": "Talk to Boris",
+      "pos": [
+        1.2,
+        0.0,
+        4.4
+      ],
+      "radius": 2.1
+    }
+  ],
+  "npcs": [
+    {
+      "id": "npc_bartender",
+      "name": "Mikhail 'grold'",
+      "alias": "grold",
+      "fullName": "Mikhail aka 'grold'",
+      "role": "bartender",
+      "model": "./models/npc_bartender.glb",
+      "pos": [
+        -0.5,
+        0.0,
+        -4.15
+      ],
+      "yaw": 0.0,
+      "interactRadius": 2.4
+    },
+    {
+      "id": "npc_regular",
+      "name": "Igor",
+      "role": "regular",
+      "model": "./models/npc_regular.glb",
+      "pos": [
+        -2.2,
+        0.0,
+        -1.32
+      ],
+      "yaw": 3.1416,
+      "interactRadius": 1.8,
+      "seated": false
+    },
+    {
+      "id": "npc_buddy",
+      "name": "Alexey",
+      "role": "buddy",
+      "model": "./models/npc_buddy.glb",
+      "pos": [
+        -4.4,
+        0.0,
+        1.8
+      ],
+      "yaw": -0.7854,
+      "interactRadius": 2.0
+    },
+    {
+      "id": "npc_jukebox",
+      "name": "Lena",
+      "role": "music_fan",
+      "model": "./models/npc_jukebox.glb",
+      "pos": [
+        4.7,
+        0.0,
+        -3.8
+      ],
+      "yaw": -0.9273,
+      "interactRadius": 1.9
+    },
+    {
+      "id": "npc_bouncer",
+      "name": "Boris",
+      "role": "bouncer",
+      "model": "./models/npc_bouncer.glb",
+      "pos": [
+        1.2,
+        0.0,
+        4.4
+      ],
+      "yaw": -2.9442,
+      "interactRadius": 2.1
+    }
+  ],
+  "lights": [
+    {
+      "pos": [
+        -3.2,
+        2.26,
+        -2.9
+      ],
+      "color": "#ffb85c",
+      "intensity": 4.33
+    },
+    {
+      "pos": [
+        -1.4,
+        2.26,
+        -2.9
+      ],
+      "color": "#ffb85c",
+      "intensity": 4.83
+    },
+    {
+      "pos": [
+        0.4,
+        2.26,
+        -2.9
+      ],
+      "color": "#ffb85c",
+      "intensity": 4.83
+    },
+    {
+      "pos": [
+        2.2,
+        2.26,
+        -2.9
+      ],
+      "color": "#ffb85c",
+      "intensity": 4.33
+    },
+    {
+      "pos": [
+        -5.65,
+        2.14,
+        -0.5
+      ],
+      "color": "#ffb85c",
+      "intensity": 3.17
+    },
+    {
+      "pos": [
+        -5.65,
+        2.14,
+        1.8
+      ],
+      "color": "#ffb85c",
+      "intensity": 4.17
+    },
+    {
+      "pos": [
+        -5.65,
+        2.14,
+        4.0
+      ],
+      "color": "#ffb85c",
+      "intensity": 3.17
+    },
+    {
+      "pos": [
+        1.8,
+        2.28,
+        1.6
+      ],
+      "color": "#ffb85c",
+      "intensity": 3.33
+    },
+    {
+      "pos": [
+        4.2,
+        2.28,
+        2.8
+      ],
+      "color": "#ffb85c",
+      "intensity": 3.17
+    },
+    {
+      "pos": [
+        4.8,
+        2.28,
+        -2.6
+      ],
+      "color": "#ffb85c",
+      "intensity": 3.17
+    },
+    {
+      "pos": [
+        -0.2,
+        2.5,
+        1.2
+      ],
+      "color": "#ffb85c",
+      "intensity": 4.67
+    },
+    {
+      "pos": [
+        -0.2,
+        2.4,
+        4.3
+      ],
+      "color": "#ffb85c",
+      "intensity": 3.5
+    }
+  ],
+  "windows": [
+    {
+      "pos": [
+        7.0,
+        2.22,
+        3.6
+      ],
+      "color": "#3d8cff"
+    },
+    {
+      "pos": [
+        7.0,
+        2.22,
+        1.2
+      ],
+      "color": "#3d8cff"
+    },
+    {
+      "pos": [
+        7.0,
+        2.22,
+        -1.2
+      ],
+      "color": "#3d8cff"
+    },
+    {
+      "pos": [
+        7.0,
+        2.22,
+        -3.6
+      ],
+      "color": "#3d8cff"
+    }
+  ],
+  "models": {
+    "barInterior": "./models/bar_interior.glb",
+    "player": "./models/player.glb",
+    "beers": {
+      "stout": "./models/beer_stout.glb",
+      "amber": "./models/beer_amber.glb",
+      "wheat": "./models/beer_wheat.glb",
+      "lager": "./models/beer_lager.glb",
+      "flight": "./models/beer_flight.glb"
+    }
+  }
+}

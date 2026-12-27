@@ -1,0 +1,439 @@
+import * as THREE from 'three';
+
+const _proj = new THREE.Vector3();
+
+export class HudController {
+  constructor({ onCloseMenu, onRestart, onPlay, onResume, onToggleMute, onInteractClick }) {
+    this.root = document.getElementById('game-root');
+    this.hud = document.getElementById('hud');
+    this.titleScreen = document.getElementById('title-screen');
+    this.pauseScreen = document.getElementById('pause-screen');
+    this.endScreen = document.getElementById('end-screen');
+
+    this.cashEl = document.getElementById('hud-cash');
+    this.respectEl = document.getElementById('hud-respect');
+    this.starsRow = document.getElementById('hud-stars');
+    this.starEls = [...document.querySelectorAll('#hud-stars .star')];
+    this.buzzPctEl = document.getElementById('hud-buzz-pct');
+    this.buzzFillEl = document.getElementById('hud-buzz-fill');
+    this.drinkCard = document.getElementById('hud-drink-card');
+    this.drinkLiquid = document.getElementById('hud-drink-liquid');
+    this.drinkName = document.getElementById('hud-drink-name');
+    this.drinkSips = document.getElementById('hud-drink-sips');
+    this.locationText = document.getElementById('location-text');
+    this.trackBadge = document.getElementById('track-badge');
+    this.muteBtn = document.getElementById('mute-btn');
+
+    this.drunkOverlay = document.getElementById('drunk-overlay');
+    this.alertOverlay = document.getElementById('alert-overlay');
+    this.bubblesLayer = document.getElementById('bubbles-layer');
+
+    this.toastArea = document.getElementById('toast-area');
+    this.interactPrompt = document.getElementById('interact-prompt');
+    this.interactText = document.getElementById('interact-text');
+
+    this.menuBackdrop = document.getElementById('menu-backdrop');
+    this.menuKicker = document.getElementById('menu-kicker');
+    this.menuTitle = document.getElementById('menu-title');
+    this.menuQuote = document.getElementById('menu-quote');
+    this.menuOptions = document.getElementById('menu-options');
+    this.menuCash = document.getElementById('menu-cash');
+    this.menuCloseBtn = document.getElementById('menu-close');
+
+    this.radarCanvas = document.getElementById('radar-canvas');
+    this.radarCtx = this.radarCanvas.getContext('2d');
+    this.radarAlertTag = document.getElementById('radar-alert-tag');
+
+    this.pauseCash = document.getElementById('pause-cash');
+    this.pauseRespect = document.getElementById('pause-respect');
+    this.pauseBuzz = document.getElementById('pause-buzz');
+    this.pauseStars = document.getElementById('pause-stars');
+
+    this.endHeadline = document.getElementById('end-headline');
+    this.endSubline = document.getElementById('end-subline');
+    this.endFlavor = document.getElementById('end-flavor');
+    this.endRespect = document.getElementById('end-respect');
+    this.endPints = document.getElementById('end-pints');
+    this.endStars = document.getElementById('end-stars');
+    this.endCash = document.getElementById('end-cash');
+
+    this.activeMenuHandlers = [];
+    this.bubbleEls = new Map();
+    this.toasts = [];
+
+    document.getElementById('play-btn').addEventListener('click', () => onPlay?.());
+    document.getElementById('resume-btn').addEventListener('click', () => onResume?.());
+    document.getElementById('pause-restart-btn').addEventListener('click', () => onRestart?.());
+    document.getElementById('restart-btn').addEventListener('click', () => onRestart?.());
+    this.menuCloseBtn.addEventListener('click', () => onCloseMenu?.());
+    this.menuBackdrop.addEventListener('click', (e) => {
+      if (e.target === this.menuBackdrop) onCloseMenu?.();
+    });
+    this.muteBtn.addEventListener('click', () => onToggleMute?.());
+    this.interactPrompt.addEventListener('click', () => onInteractClick?.());
+  }
+
+  setPhase(phase, stats = {}) {
+    this.root.classList.remove('state-title', 'state-playing', 'state-menu', 'state-paused', 'state-wasted', 'state-busted');
+    this.root.classList.add(`state-${phase}`);
+
+    this.titleScreen.classList.toggle('hidden', phase !== 'title');
+    this.hud.classList.toggle('hidden', phase === 'title');
+    this.pauseScreen.classList.toggle('hidden', phase !== 'paused');
+    this.endScreen.classList.toggle('hidden', phase !== 'wasted' && phase !== 'busted');
+    if (phase !== 'menu') {
+      this.menuBackdrop.classList.add('hidden');
+      this.activeMenuHandlers = [];
+    }
+
+    if (phase === 'paused') {
+      this.pauseCash.textContent = `${stats.cash ?? 0}₾`;
+      this.pauseRespect.textContent = `${stats.respect ?? 0}`;
+      this.pauseBuzz.textContent = `${Math.round(stats.buzz ?? 0)}%`;
+      this.pauseStars.textContent = `${stats.starsInt ?? 0}`;
+    }
+
+    if (phase === 'wasted' || phase === 'busted') {
+      this.clearToasts();
+      const isBusted = phase === 'busted';
+      this.endHeadline.textContent = isBusted ? 'BUSTED' : 'WASTED';
+      this.endHeadline.className = `end-headline ${isBusted ? 'busted' : 'wasted'}`;
+      this.endSubline.textContent = isBusted ? 'KICKED OUT BY BORIS • BATUMI' : 'CUT OFF AT 100% BUZZ';
+      this.endFlavor.textContent = isBusted
+        ? "Boris politely folds Valeko's MIRROR hoodie onto Batumi Boulevard."
+        : "Mikhail 'grold' hands Valeko a cold Borjomi and calls a cab past the Alphabet Tower.";
+      this.endRespect.textContent = `${stats.respect ?? 0}`;
+      this.endPints.textContent = `${stats.pintsOrdered ?? 0}`;
+      this.endStars.textContent = `${stats.peakStars ?? 0}`;
+      this.endCash.textContent = `${stats.cash ?? 0}₾`;
+    }
+  }
+
+  setMuteIcon(muted) {
+    this.muteBtn.textContent = muted ? '🔇' : '🔊';
+  }
+
+  pushToast(text, kind = 'default', duration = 2.6) {
+    const el = document.createElement('div');
+    el.className = `gta-toast ${kind}`;
+    el.textContent = text;
+    this.toastArea.appendChild(el);
+    this.toasts.push({ el, ttl: duration });
+    while (this.toasts.length > 3) {
+      const old = this.toasts.shift();
+      old.el.remove();
+    }
+  }
+
+  clearToasts() {
+    this.toasts.forEach((t) => t.el.remove());
+    this.toasts = [];
+  }
+
+  openMenu({ kicker, title, quote, options, cash }) {
+    this.menuKicker.textContent = kicker;
+    this.menuTitle.textContent = title;
+    this.menuQuote.textContent = quote;
+    this.menuCash.textContent = `Cash: ${cash}₾`;
+    this.menuOptions.innerHTML = '';
+    this.activeMenuHandlers = [];
+
+    options.forEach((opt, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'menu-option-btn';
+      btn.disabled = !!opt.disabled;
+      const keyNum = idx + 1;
+      btn.innerHTML = `
+        <span class="opt-num">${keyNum}</span>
+        ${opt.swatch ? `<span class="opt-swatch" style="background:${opt.swatch}"></span>` : ''}
+        <span class="opt-body">
+          <div class="opt-title">${opt.title}</div>
+          <div class="opt-sub">${opt.subtitle || ''}</div>
+        </span>
+        <span class="opt-price ${opt.badgeClass || ''}">${opt.badge || ''}</span>
+      `;
+      const run = () => {
+        if (!opt.disabled) opt.onSelect?.();
+      };
+      btn.addEventListener('click', run);
+      this.activeMenuHandlers.push(run);
+      this.menuOptions.appendChild(btn);
+    });
+
+    this.menuBackdrop.classList.remove('hidden');
+  }
+
+  triggerMenuOption(index) {
+    const fn = this.activeMenuHandlers[index];
+    if (fn) fn();
+  }
+
+  updateStats(state, trackName, zoneLabel) {
+    this.cashEl.textContent = `${state.cash}₾`;
+    this.respectEl.textContent = `${Math.round(state.respect)}`;
+    const buzzPct = Math.round(state.buzz);
+    this.buzzPctEl.textContent = `${buzzPct}%`;
+    this.buzzFillEl.style.width = `${Math.min(100, Math.max(0, state.buzz))}%`;
+    this.locationText.textContent = `ПИНТА БАР • ბათუმი / ${zoneLabel}`;
+    this.trackBadge.textContent = `♪ ${trackName.toUpperCase()}`;
+
+    const starsInt = Math.floor(state.heat);
+    this.starEls.forEach((el, i) => {
+      el.classList.toggle('active', i < starsInt);
+    });
+    const chased = state.bouncerChasing;
+    this.starsRow.classList.toggle('chased', chased);
+    this.alertOverlay.classList.toggle('active', chased && state.phase === 'playing');
+    this.radarAlertTag.classList.toggle('hidden', !chased);
+
+    // Drunk overlay CSS variable scaling 0 -> 1
+    const buzzNorm = Math.min(1, Math.max(0, state.buzz / 100));
+    this.drunkOverlay.style.setProperty('--buzz', buzzNorm.toFixed(3));
+    if (state.phase === 'playing' && buzzNorm > 0.25) {
+      const wobbleX = Math.sin(state.time * 1.9) * (buzzNorm - 0.22) * 5.0;
+      const wobbleY = Math.cos(state.time * 2.4) * (buzzNorm - 0.22) * 3.0;
+      this.drunkOverlay.style.transform = `translate(${wobbleX.toFixed(1)}px, ${wobbleY.toFixed(1)}px)`;
+    } else {
+      this.drunkOverlay.style.transform = 'none';
+    }
+
+    // Held drink card
+    if (state.heldDrink) {
+      this.drinkCard.classList.remove('hidden');
+      this.drinkName.textContent = state.heldDrink.name;
+      this.drinkSips.textContent = `${state.heldDrink.sipsLeft}/${state.heldDrink.maxSips} sips • [F] Drink`;
+      const ratio = state.heldDrink.sipsLeft / state.heldDrink.maxSips;
+      this.drinkLiquid.style.height = `${Math.round(ratio * 88)}%`;
+      this.drinkLiquid.style.background = state.heldDrink.liquidColor;
+    } else {
+      this.drinkCard.classList.add('hidden');
+    }
+
+    // Contextual interact prompt
+    if (state.activePrompt && state.phase === 'playing') {
+      this.interactPrompt.classList.remove('hidden');
+      this.interactText.textContent = state.activePrompt.label;
+    } else {
+      this.interactPrompt.classList.add('hidden');
+    }
+  }
+
+  updateToasts(dt) {
+    for (let i = this.toasts.length - 1; i >= 0; i--) {
+      this.toasts[i].ttl -= dt;
+      if (this.toasts[i].ttl <= 0) {
+        this.toasts[i].el.remove();
+        this.toasts.splice(i, 1);
+      }
+    }
+  }
+
+  updateBubbles(bubbles, camera, viewportW, viewportH) {
+    const aliveIds = new Set();
+    for (const b of bubbles) {
+      aliveIds.add(b.id);
+      let el = this.bubbleEls.get(b.id);
+      if (!el) {
+        el = document.createElement('div');
+        el.className = `speech-bubble ${b.kind || ''}`;
+        el.innerHTML = `<span class="speaker-tag">${b.speaker}</span><span class="bubble-text"></span>`;
+        this.bubblesLayer.appendChild(el);
+        this.bubbleEls.set(b.id, el);
+      }
+      el.querySelector('.bubble-text').textContent = b.text;
+
+      _proj.set(b.x, b.y, b.z);
+      _proj.project(camera);
+      if (_proj.z > 1 || _proj.z < -1) {
+        el.style.display = 'none';
+        continue;
+      }
+      const sx = (_proj.x * 0.5 + 0.5) * viewportW;
+      const sy = (-_proj.y * 0.5 + 0.5) * viewportH;
+      if (sx < -60 || sx > viewportW + 60 || sy < -60 || sy > viewportH + 60) {
+        el.style.display = 'none';
+        continue;
+      }
+      const clampedY = Math.max(76, Math.min(viewportH - 120, sy));
+      // Keep floating speech bubbles strictly clear of the top-right stats card
+      const inTopRight = clampedY < 320 && sx > viewportW - 410;
+      const clampedX = Math.max(120, Math.min(inTopRight ? viewportW - 410 : viewportW - 120, sx));
+      el.style.display = 'block';
+      el.style.left = `${clampedX}px`;
+      el.style.top = `${clampedY}px`;
+      el.style.opacity = b.ttl < 0.45 ? String(Math.max(0, b.ttl / 0.45)) : '1';
+    }
+
+    for (const [id, el] of this.bubbleEls.entries()) {
+      if (!aliveIds.has(id)) {
+        el.remove();
+        this.bubbleEls.delete(id);
+      }
+    }
+  }
+
+  drawRadar(layout, state, npcs) {
+    const ctx = this.radarCtx;
+    const w = this.radarCanvas.width;
+    const h = this.radarCanvas.height;
+    const cx = w / 2;
+    const cy = h / 2;
+    const radius = w / 2 - 4;
+    const scale = 12.6; // px per meter
+
+    ctx.save();
+    ctx.clearRect(0, 0, w, h);
+
+    // Circular clip
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.clip();
+
+    // Pub radar dark amber-slate base
+    const grad = ctx.createRadialGradient(cx, cy, 8, cx, cy, radius);
+    grad.addColorStop(0, '#2a2018');
+    grad.addColorStop(1, '#120e0a');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Transform into player-up camera space
+    const px = state.playerPos.x;
+    const pz = state.playerPos.z;
+    const cosY = Math.cos(state.cameraYaw);
+    const sinY = Math.sin(state.cameraYaw);
+
+    const toRadar = (wx, wz) => {
+      const dx = wx - px;
+      const dz = wz - pz;
+      const rx = dx * cosY - dz * sinY;
+      const ry = dx * sinY + dz * cosY;
+      return [cx + rx * scale, cy + ry * scale];
+    };
+
+    const drawPolyBox = (minX, maxX, minZ, maxZ, fill, stroke = null) => {
+      const pts = [
+        toRadar(minX, minZ),
+        toRadar(maxX, minZ),
+        toRadar(maxX, maxZ),
+        toRadar(minX, maxZ),
+      ];
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+      if (stroke) {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+    };
+
+    // Room floor
+    drawPolyBox(layout.room.minX, layout.room.maxX, layout.room.minZ, layout.room.maxZ, '#352519', '#f2be60');
+
+    // East twilight windows highlight
+    const w1 = toRadar(layout.room.maxX, layout.room.minZ + 0.5);
+    const w2 = toRadar(layout.room.maxX, layout.room.maxZ - 0.5);
+    ctx.strokeStyle = '#53a8ff';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(w1[0], w1[1]);
+    ctx.lineTo(w2[0], w2[1]);
+    ctx.stroke();
+
+    // Colliders (bar, booths, tables, pillar, jukebox)
+    for (const c of layout.colliders) {
+      if (c.type === 'box') {
+        const isBar = c.id.includes('bar') && !c.id.includes('back');
+        const isPillar = c.id.includes('pillar');
+        const isJuke = c.id.includes('juke');
+        const color = isBar ? '#7c4c26' : isPillar ? '#b05d40' : isJuke ? '#d88934' : '#4f2c22';
+        drawPolyBox(c.minX, c.maxX, c.minZ, c.maxZ, color, isBar ? '#f2be60' : 'rgba(255,220,160,0.2)');
+      } else if (c.type === 'circle') {
+        const [tx, ty] = toRadar(c.x, c.z);
+        ctx.beginPath();
+        ctx.arc(tx, ty, c.r * scale, 0, Math.PI * 2);
+        ctx.fillStyle = '#5c3820';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(242,190,96,0.4)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+    }
+
+    // Beer tap / flight / jukebox POI icons
+    const [tapX, tapY] = toRadar(-0.5, -2.85);
+    ctx.fillStyle = '#ffd35a';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('🍺', tapX, tapY);
+
+    const [flX, flY] = toRadar(-5.45, 1.8);
+    ctx.fillStyle = '#ffdf8c';
+    ctx.beginPath();
+    ctx.arc(flX, flY, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    const [jkX, jkY] = toRadar(5.8, -4.3);
+    ctx.fillStyle = '#48d6e0';
+    ctx.fillText('♪', jkX, jkY);
+
+    // NPC Blips
+    const blinkRed = Math.floor(state.time * 7) % 2 === 0;
+    for (const npc of npcs) {
+      const [nx, ny] = toRadar(npc.pos.x, npc.pos.z);
+      const isBoris = npc.id === 'npc_bouncer';
+      ctx.beginPath();
+      ctx.arc(nx, ny, isBoris && state.bouncerChasing ? 7 : 5, 0, Math.PI * 2);
+      if (isBoris) {
+        ctx.fillStyle = state.bouncerChasing ? (blinkRed ? '#ff2f2f' : '#3d9bff') : '#ff5e5e';
+      } else if (npc.id === 'npc_bartender') {
+        ctx.fillStyle = '#ffd24d';
+      } else if (npc.id === 'npc_jukebox') {
+        ctx.fillStyle = '#4cc2c9';
+      } else {
+        ctx.fillStyle = '#8ce08e';
+      }
+      ctx.fill();
+      ctx.strokeStyle = '#111';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+
+    // Player Directional Arrow at center
+    ctx.save();
+    ctx.translate(cx, cy);
+    const relYaw = state.cameraYaw - state.playerYaw;
+    ctx.rotate(relYaw);
+    ctx.beginPath();
+    ctx.moveTo(0, -9);
+    ctx.lineTo(6.5, 7);
+    ctx.lineTo(0, 3.5);
+    ctx.lineTo(-6.5, 7);
+    ctx.closePath();
+    ctx.fillStyle = '#ffe96e';
+    ctx.fill();
+    ctx.strokeStyle = '#1c1208';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.restore();
+
+    // North Compass Badge on rim
+    const northAngle = state.cameraYaw - Math.PI / 2;
+    const nx = cx + Math.cos(northAngle) * (radius - 11);
+    const ny = cy + Math.sin(northAngle) * (radius - 11);
+    ctx.fillStyle = '#0e0b09';
+    ctx.beginPath();
+    ctx.arc(nx, ny, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f2be60';
+    ctx.font = 'bold 10px monospace';
+    ctx.fillText('N', nx, ny + 0.5);
+
+    ctx.restore();
+  }
+}

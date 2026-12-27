@@ -1,0 +1,20 @@
+# Dependencies & build output
+game/node_modules/
+game/dist/
+.playwright-cli/
+
+# Blender runtime & backup artifacts
+blender/*.blend1
+blender/*.blend2
+blender/queue/
+blender/done/
+blender/bridge.pid
+blender/bridge_status.json
+blender/last_running.py
+__pycache__/
+*.pyc
+
+# Router backups & logs (never commit configs or transcripts)
+backups/
+*.log
+*.tmp

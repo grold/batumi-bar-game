@@ -1,0 +1,1292 @@
+import * as THREE from 'three';
+import {
+  BEER_MENU,
+  GAME_TUNING,
+  JUKEBOX_TRACKS,
+  NPC_LINES,
+  SLURRED_TOASTS,
+  SOBER_TOASTS,
+} from './config.js';
+import { createBeerInstance, updateFallbackPose } from './assets.js';
+
+function angleLerp(current, target, alpha) {
+  let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * alpha;
+}
+
+export class GameSimulation {
+  constructor({ layout, player, npcs, sound, hud, camera }) {
+    this.layout = layout;
+    this.player = player; // { root, handSocket, height, anim, isFallback, modelOffset }
+    this.npcs = npcs; // array of { id, name, role, pos: Vector3, homePos: Vector3, yaw, homeYaw, actor, bubbleCooldown, talkingTimer }
+    this.sound = sound;
+    this.hud = hud;
+    this.camera = camera;
+
+    this.keys = new Set();
+    this.phase = 'title'; // 'title' | 'playing' | 'menu' | 'paused' | 'wasted' | 'busted'
+    this.time = 0;
+
+    // Player runtime state
+    this.playerPos = new THREE.Vector3(...layout.spawn.pos);
+    this.playerYaw = layout.spawn.yaw || 0;
+    this.cameraYaw = layout.spawn.yaw || 0;
+    this.cameraPitch = 0.13; // cozy indoor over-shoulder angle beneath pendant lamps
+    this.titleOrbitAngle = 0.35;
+
+    this.cash = GAME_TUNING.startCash;
+    this.respect = 0;
+    this.buzz = 0; // 0..100
+    this.heat = 0; // 0..5.0 (Wanted/Trouble stars)
+    this.peakStars = 0;
+    this.pintsOrdered = 0;
+    this.legendReached = false;
+    this.lastCoolTime = 0;
+
+    // Held beer state
+    this.heldDrink = null; // { id, name, sipsLeft, maxSips, buzzPerSip, respectPerSip, liquidColor, starsDelta, isWater, instance }
+    this.drinkTimer = 0; // >0 during sip animation
+    this.waveTimer = 0;
+    this.stepTimer = 0;
+    this.burpTimer = 11;
+    this.stumblePhase = Math.random() * 10;
+
+    // Bouncer AI
+    this.bouncerChasing = false;
+    this.bouncerWarnCooldown = 0;
+    this.bouncer = this.npcs.find((n) => n.id === 'npc_bouncer') || null;
+    this.bartender = this.npcs.find((n) => n.id === 'npc_bartender') || null;
+
+    // Speech bubbles
+    this.bubbles = [];
+    this.nextBubbleId = 1;
+    this.activePrompt = null;
+    this.focusOverride = null; // temporary camera focus target (e.g. flight inspection)
+    this.bumpCooldown = new Map();
+
+    // Pointer camera drag / lock state
+    this.isDragging = false;
+    this.lastPointerX = 0;
+    this.lastPointerY = 0;
+
+    this._syncTransforms(0);
+    this.hud.setPhase('title');
+  }
+
+  // Expose minimal read-only state for testing & verification
+  getSnapshot() {
+    return {
+      phase: this.phase,
+      cash: this.cash,
+      respect: Math.round(this.respect),
+      buzz: Number(this.buzz.toFixed(1)),
+      heat: Number(this.heat.toFixed(2)),
+      stars: Math.floor(this.heat),
+      pintsOrdered: this.pintsOrdered,
+      legendReached: this.legendReached,
+      bouncerChasing: this.bouncerChasing,
+      track: JUKEBOX_TRACKS[this.sound.trackIndex].name,
+      heldDrink: this.heldDrink
+        ? {
+            id: this.heldDrink.id,
+            name: this.heldDrink.name,
+            sipsLeft: this.heldDrink.sipsLeft,
+            maxSips: this.heldDrink.maxSips,
+          }
+        : null,
+      playerPos: { x: Number(this.playerPos.x.toFixed(2)), z: Number(this.playerPos.z.toFixed(2)) },
+      playerYaw: Number(this.playerYaw.toFixed(2)),
+      cameraYaw: Number(this.cameraYaw.toFixed(2)),
+      activePrompt: this.activePrompt ? this.activePrompt.id : null,
+      bouncerPos: this.bouncer
+        ? { x: Number(this.bouncer.pos.x.toFixed(2)), z: Number(this.bouncer.pos.z.toFixed(2)) }
+        : null,
+      npcs: this.npcs.map((n) => ({
+        id: n.id,
+        name: n.name,
+        x: Number(n.pos.x.toFixed(2)),
+        z: Number(n.pos.z.toFixed(2)),
+      })),
+    };
+  }
+
+  startGame() {
+    this.sound.unlock();
+    this.sound.playUiTick();
+    this.phase = 'playing';
+    this.hud.setPhase('playing');
+    this.hud.pushToast('გაუმარჯოს! WELCOME TO BATUMI', 'default', 2.8);
+    if (this.bartender) {
+      this.spawnBubble(this.bartender, "Mikhail 'grold'", NPC_LINES.npc_bartender.greeting, 'npc', 4.0);
+    }
+  }
+
+  restartGame() {
+    this.sound.unlock();
+    this.sound.restoreMusic();
+    this.clearHeldDrink();
+    this.playerPos.set(...this.layout.spawn.pos);
+    this.playerYaw = this.layout.spawn.yaw || 0;
+    this.cameraYaw = this.layout.spawn.yaw || 0;
+    this.cameraPitch = 0.13;
+    this.cash = GAME_TUNING.startCash;
+    this.respect = 0;
+    this.buzz = 0;
+    this.heat = 0;
+    this.peakStars = 0;
+    this.pintsOrdered = 0;
+    this.legendReached = false;
+    this.drinkTimer = 0;
+    this.waveTimer = 0;
+    this.bouncerChasing = false;
+    this.focusOverride = null;
+    this.bubbles = [];
+    this.bumpCooldown.clear();
+    this.hud.clearToasts();
+
+    for (const npc of this.npcs) {
+      npc.pos.copy(npc.homePos);
+      npc.yaw = npc.homeYaw;
+      npc.talkingTimer = 0;
+    }
+
+    this.phase = 'playing';
+    this.hud.setPhase('playing');
+    this.hud.pushToast('FRESH TAB • ROUND TWO', 'success', 2.4);
+  }
+
+  pauseGame() {
+    if (this.phase !== 'playing') return;
+    if (document.pointerLockElement) document.exitPointerLock?.();
+    this.keys.clear();
+    this.phase = 'paused';
+    this.hud.setPhase('paused', {
+      cash: this.cash,
+      respect: Math.round(this.respect),
+      buzz: this.buzz,
+      starsInt: Math.floor(this.heat),
+    });
+  }
+
+  resumeGame() {
+    if (this.phase !== 'paused') return;
+    this.phase = 'playing';
+    this.hud.setPhase('playing');
+  }
+
+  closeMenu() {
+    if (this.phase !== 'menu') return;
+    this.focusOverride = null;
+    this.phase = 'playing';
+    this.hud.setPhase('playing');
+    this.sound.playUiTick();
+  }
+
+  toggleMute() {
+    this.sound.unlock();
+    const muted = this.sound.toggleMute();
+    this.hud.setMuteIcon(muted);
+  }
+
+  // ---------- Input ----------
+  handleKeyDown(e) {
+    const code = e.code;
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(code)) {
+      e.preventDefault();
+    }
+    this.sound.unlock();
+
+    if (code === 'KeyM') {
+      this.toggleMute();
+      return;
+    }
+
+    if (this.phase === 'title') {
+      if (code === 'Enter' || code === 'Space') this.startGame();
+      return;
+    }
+
+    if (this.phase === 'wasted' || this.phase === 'busted') {
+      if (code === 'KeyR' || code === 'Enter' || code === 'Space') this.restartGame();
+      return;
+    }
+
+    if (code === 'Escape') {
+      if (this.phase === 'menu') this.closeMenu();
+      else if (this.phase === 'playing') this.pauseGame();
+      else if (this.phase === 'paused') this.resumeGame();
+      return;
+    }
+
+    if (this.phase === 'menu') {
+      if (code.startsWith('Digit')) {
+        const n = Number(code.slice(5));
+        if (n >= 1 && n <= 6) {
+          this.hud.triggerMenuOption(n - 1);
+        }
+      } else if (code === 'KeyE') {
+        this.closeMenu();
+      }
+      return;
+    }
+
+    if (this.phase !== 'playing') return;
+
+    this.keys.add(code);
+
+    if (code === 'KeyE' && !e.repeat) {
+      this.triggerInteract();
+    } else if ((code === 'KeyF' || code === 'Space') && !e.repeat) {
+      this.drinkSip();
+    } else if (code === 'KeyH' && !e.repeat) {
+      this.waveTimer = 1.4;
+      this.spawnPlayerBubble(this.buzz > 45 ? 'Heyyy legend!' : 'Cheers, folks!');
+    }
+  }
+
+  handleKeyUp(e) {
+    this.keys.delete(e.code);
+  }
+
+  handleMouseMove(dx, dy) {
+    if (this.phase !== 'playing') return;
+    const sens = 0.0046;
+    this.cameraYaw -= dx * sens;
+    this.cameraPitch = THREE.MathUtils.clamp(this.cameraPitch + dy * sens * 0.65, 0.04, 0.42);
+  }
+
+  // ---------- Collisions ----------
+  _resolveCollisions(pos, radius) {
+    const { minX, maxX, minZ, maxZ } = this.layout.room;
+    pos.x = THREE.MathUtils.clamp(pos.x, minX + radius + 0.14, maxX - radius - 0.14);
+    pos.z = THREE.MathUtils.clamp(pos.z, minZ + radius + 0.14, maxZ - radius - 0.14);
+
+    for (const c of this.layout.colliders) {
+      if (c.type === 'box') {
+        const cx = THREE.MathUtils.clamp(pos.x, c.minX, c.maxX);
+        const cz = THREE.MathUtils.clamp(pos.z, c.minZ, c.maxZ);
+        const dx = pos.x - cx;
+        const dz = pos.z - cz;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < radius * radius) {
+          if (dSq > 1e-6) {
+            const d = Math.sqrt(dSq);
+            const push = radius - d;
+            pos.x += (dx / d) * push;
+            pos.z += (dz / d) * push;
+          } else {
+            // Inside box center fallback: eject to nearest edge
+            const left = Math.abs(pos.x - c.minX);
+            const right = Math.abs(c.maxX - pos.x);
+            const top = Math.abs(pos.z - c.minZ);
+            const bot = Math.abs(c.maxZ - pos.z);
+            const m = Math.min(left, right, top, bot);
+            if (m === left) pos.x = c.minX - radius;
+            else if (m === right) pos.x = c.maxX + radius;
+            else if (m === top) pos.z = c.minZ - radius;
+            else pos.z = c.maxZ + radius;
+          }
+        }
+      } else if (c.type === 'circle') {
+        const dx = pos.x - c.x;
+        const dz = pos.z - c.z;
+        const minDist = radius + c.r;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < minDist * minDist) {
+          const d = Math.max(1e-4, Math.sqrt(dSq));
+          const push = minDist - d;
+          pos.x += (dx / d) * push;
+          pos.z += (dz / d) * push;
+        }
+      }
+    }
+  }
+
+  // ---------- Drinking & Beer Attachment ----------
+  _orientGlassUprightInSocket(mesh) {
+    // Keep the beer glass world-upright while riding smoothly inside DrinkSocket / Hand.R
+    if (!this.player.handSocket) return;
+    this.player.root.updateMatrixWorld(true);
+    const sock = this.player.handSocket;
+    const sockWorldQ = new THREE.Quaternion();
+    sock.getWorldQuaternion(sockWorldQ);
+    const sockScale = new THREE.Vector3();
+    sock.getWorldScale(sockScale);
+    const desiredWorldQ = new THREE.Quaternion().setFromEuler(
+      new THREE.Euler(0, this.playerYaw, 0)
+    );
+    mesh.quaternion.copy(sockWorldQ).invert().multiply(desiredWorldQ);
+    // Cancel any non-uniform bone scale so glass keeps crisp proportions
+    const avgS = Math.max(0.01, (Math.abs(sockScale.x) + Math.abs(sockScale.y) + Math.abs(sockScale.z)) / 3);
+    if (Math.abs(avgS - 1) > 0.05) {
+      mesh.scale.divideScalar(avgS);
+    }
+    // Slight vertical drop so palm grips near middle of glass
+    mesh.position.set(0, 0, 0);
+    const upInSock = new THREE.Vector3(0, -0.05, 0).applyQuaternion(mesh.quaternion);
+    mesh.position.copy(upInSock);
+  }
+
+  equipDrink(beer) {
+    this.clearHeldDrink();
+    const token = (this._drinkSeq = (this._drinkSeq || 0) + 1);
+
+    // Assign heldDrink synchronously immediately so pressing [F] right after ordering never races!
+    const drinkState = {
+      id: beer.id,
+      name: beer.name,
+      sipsLeft: beer.sips,
+      maxSips: beer.sips,
+      buzzPerSip: beer.buzzPerSip,
+      respectPerSip: beer.respectPerSip,
+      liquidColor: beer.liquidColor,
+      starsDelta: beer.starsDelta,
+      isWater: !!beer.isWater,
+      instance: null,
+      needsAlign: true,
+    };
+    this.heldDrink = drinkState;
+
+    createBeerInstance(beer).then((inst) => {
+      if (this._drinkSeq !== token || this.heldDrink !== drinkState) return;
+      const parent = this.player.handSocket || this.player.root;
+      if (this.player.handSocket) {
+        parent.add(inst.mesh);
+        this._orientGlassUprightInSocket(inst.mesh);
+      } else {
+        inst.mesh.position.set(0.28, 1.05, -0.22);
+        parent.add(inst.mesh);
+      }
+      inst.setFillRatio(drinkState.sipsLeft / drinkState.maxSips);
+      drinkState.instance = inst;
+      drinkState.needsAlign = false;
+    });
+  }
+
+  clearHeldDrink() {
+    this._drinkSeq = (this._drinkSeq || 0) + 1;
+    if (this.heldDrink && this.heldDrink.instance && this.heldDrink.instance.mesh) {
+      this.heldDrink.instance.mesh.parent?.remove(this.heldDrink.instance.mesh);
+    }
+    this.heldDrink = null;
+  }
+
+  drinkSip() {
+    if (this.phase !== 'playing') return;
+    if (!this.heldDrink) {
+      this.hud.pushToast("ORDER A PINT FROM MIKHAIL 'GROLD' FIRST", 'default', 2.0);
+      this.sound.playUiTick();
+      return;
+    }
+    if (this.drinkTimer > 0.15) return;
+
+    this.sound.playGulp();
+    this.drinkTimer = 1.05;
+    this.heldDrink.sipsLeft -= 1;
+    const ratio = this.heldDrink.sipsLeft / this.heldDrink.maxSips;
+    if (this.heldDrink.instance) {
+      this.heldDrink.instance.setFillRatio(Math.max(0.05, ratio));
+    }
+
+    this.buzz = THREE.MathUtils.clamp(this.buzz + this.heldDrink.buzzPerSip, 0, 100);
+    this.addRespect(this.heldDrink.respectPerSip);
+    if (this.heldDrink.starsDelta < 0) {
+      this.heat = Math.max(0, this.heat + this.heldDrink.starsDelta);
+    }
+
+    if (this.heldDrink.isWater) {
+      this.spawnPlayerBubble('Borjomi & hot khachapuri — feeling steadier!');
+      if (this.heldDrink.sipsLeft <= 0) {
+        this.hud.pushToast('SOBERED UP! გაუმარჯოს', 'success', 2.2);
+        this.clearHeldDrink();
+      }
+      return;
+    }
+
+    // Play funny cheers/burp flavor
+    if (this.buzz > 48 && Math.random() < 0.45) {
+      setTimeout(() => this.sound.playBurp(), 320);
+    }
+    const linePool = this.buzz >= 32 ? SLURRED_TOASTS : SOBER_TOASTS;
+    if (this.heldDrink.sipsLeft === 0 || Math.random() < 0.6) {
+      this.spawnPlayerBubble(linePool[Math.floor(Math.random() * linePool.length)]);
+    }
+
+    if (this.heldDrink.sipsLeft <= 0) {
+      this.sound.playCheers();
+      this.hud.pushToast(`FINISHED ${this.heldDrink.name.toUpperCase()}!`, 'success', 2.4);
+      this.clearHeldDrink();
+    } else {
+      this.hud.pushToast(
+        `${this.heldDrink.buzzPerSip > 0 ? `+${Math.round(this.heldDrink.buzzPerSip)}%` : ''} BUZZ • +${Math.round(this.heldDrink.respectPerSip)} RESPECT`,
+        'default',
+        1.5
+      );
+    }
+
+    if (this.buzz >= GAME_TUNING.wastedBuzz) {
+      this.triggerEnd('wasted');
+    }
+  }
+
+  addRespect(amount) {
+    this.respect += amount;
+    if (!this.legendReached && this.respect >= GAME_TUNING.legendRespect) {
+      this.legendReached = true;
+      this.cash += 50;
+      this.sound.playCheers();
+      this.hud.pushToast('BATUMI LEGEND! +50₾ BAR CREDIT', 'legend', 4.5);
+    }
+  }
+
+  addHeat(amount, reasonToast = null) {
+    const prevStars = Math.floor(this.heat);
+    this.heat = THREE.MathUtils.clamp(this.heat + amount, 0, 5);
+    this.lastCoolTime = this.time;
+    const newStars = Math.floor(this.heat);
+    if (newStars > this.peakStars) this.peakStars = newStars;
+
+    if (reasonToast) {
+      this.hud.pushToast(reasonToast, newStars >= 2 ? 'danger' : 'default', 2.4);
+    }
+    if (newStars >= 2 && prevStars < 2) {
+      this.sound.playBouncerAlert();
+      this.hud.pushToast('BOUNCER ALERT! BORIS IS COMING!', 'danger', 3.4);
+      if (this.bouncer) {
+        this.spawnBubble(this.bouncer, 'Boris', NPC_LINES.npc_bouncer.chaseLines[0], 'bouncer', 3.0);
+      }
+    } else if (newStars >= 4 && prevStars < 4) {
+      this.sound.playBouncerAlert();
+      this.hud.pushToast('FULL RAGE! RUN OR BRIBE BORIS!', 'danger', 3.0);
+    }
+  }
+
+  triggerEnd(kind) {
+    if (this.phase === 'wasted' || this.phase === 'busted') return;
+    if (document.pointerLockElement) document.exitPointerLock?.();
+    this.phase = kind;
+    this.keys.clear();
+    this.sound.playEndDrop(kind);
+    this.hud.setPhase(kind, {
+      respect: Math.round(this.respect),
+      pintsOrdered: this.pintsOrdered,
+      peakStars: this.peakStars,
+      cash: this.cash,
+    });
+  }
+
+  // ---------- Interactions ----------
+  _findClosestPrompt() {
+    let best = null;
+    let bestDist = Infinity;
+
+    // Static interactables (bar counter, jukebox, flight table, door)
+    for (const item of this.layout.interactables) {
+      const dx = this.playerPos.x - item.pos[0];
+      const dz = this.playerPos.z - item.pos[2];
+      const d = Math.hypot(dx, dz);
+      const r = item.radius || GAME_TUNING.interactDistance;
+      if (d <= r && d < bestDist) {
+        best = { ...item, dist: d };
+        bestDist = d;
+      }
+    }
+
+    // Special wide bar-ordering zone along front of bar counter (x in [-4.5, 3.5], z in [-2.35, -1.0])
+    if (
+      this.playerPos.x >= -4.5 &&
+      this.playerPos.x <= 3.5 &&
+      this.playerPos.z >= -2.4 &&
+      this.playerPos.z <= -0.85
+    ) {
+      const barDist = Math.abs(this.playerPos.z - -2.0);
+      if (barDist < bestDist + 0.35) {
+        best = { id: 'bartender', type: 'bartender', label: "Order Beer (Mikhail 'grold')", dist: barDist };
+        bestDist = barDist;
+      }
+    }
+
+    // NPCs
+    for (const npc of this.npcs) {
+      if (npc.id === 'npc_bartender') continue; // reached via bar counter zone
+      const d = Math.hypot(this.playerPos.x - npc.pos.x, this.playerPos.z - npc.pos.z);
+      const r = npc.id === 'npc_bouncer' ? 2.5 : 2.15;
+      if (d <= r && d < bestDist) {
+        const prettyRole = String(npc.role || '')
+          .replace(/_/g, ' ')
+          .replace(/\b\w/g, (c) => c.toUpperCase());
+        best = {
+          id: npc.id,
+          type: 'npc',
+          npc,
+          label: `Talk to ${npc.name} (${prettyRole})`,
+          dist: d,
+        };
+        bestDist = d;
+      }
+    }
+
+    return best;
+  }
+
+  triggerInteract() {
+    if (this.phase !== 'playing') return;
+    const p = this.activePrompt;
+    if (!p) return;
+    if (document.pointerLockElement) document.exitPointerLock?.();
+    this.keys.clear();
+    this.sound.playUiTick();
+
+    if (p.type === 'bartender') {
+      this._openBartenderMenu();
+    } else if (p.type === 'jukebox') {
+      this._openJukeboxMenu();
+    } else if (p.type === 'flight_table') {
+      this._openFlightMenu();
+    } else if (p.type === 'door') {
+      this._openDoorMenu();
+    } else if (p.type === 'npc' && p.npc) {
+      this._openNpcMenu(p.npc);
+    }
+  }
+
+  _openBartenderMenu() {
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    const quote =
+      this.heat >= 2
+        ? NPC_LINES.npc_bartender.wantedGreeting
+        : this.buzz >= 45
+          ? NPC_LINES.npc_bartender.drunkGreeting
+          : NPC_LINES.npc_bartender.greeting;
+
+    const options = BEER_MENU.map((beer) => ({
+      title: beer.name,
+      subtitle: beer.subtitle,
+      swatch: beer.liquidColor,
+      badge: `${beer.price}₾`,
+      disabled: this.cash < beer.price,
+      onSelect: () => {
+        if (this.cash < beer.price) return;
+        this.cash -= beer.price;
+        this.pintsOrdered += beer.isWater ? 0 : 1;
+        this.sound.playCashDing();
+        setTimeout(() => this.sound.playBeerPour(), 90);
+        this.equipDrink(beer);
+        this.addRespect(beer.isWater ? 4 : 8);
+        if (beer.starsDelta < 0) {
+          this.heat = Math.max(0, this.heat + beer.starsDelta);
+        }
+        this.hud.pushToast(`ORDER PLACED: ${beer.name.toUpperCase()}`, 'success', 2.4);
+        if (this.bartender) {
+          this.bartender.talkingTimer = 2.0;
+          this.spawnBubble(
+            this.bartender,
+            "Mikhail 'grold'",
+            beer.isWater
+              ? 'Smart call, Valeko! Cold Borjomi & Adjarian khachapuri.'
+              : beer.id === 'stout'
+                ? 'One Пинта Тёмное — გაუმარჯოს, Valeko!'
+                : `Here is your ${beer.name}, Valeko. გაუმარჯოს!`,
+            'npc',
+            3.2
+          );
+        }
+        this.closeMenu();
+      },
+    }));
+
+    this.hud.openMenu({
+      kicker: 'BARTENDER • DRAFT MENU (GEL)',
+      title: "Mikhail aka 'grold' — ბათუმი",
+      quote,
+      options,
+      cash: this.cash,
+    });
+  }
+
+  _openJukeboxMenu() {
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    const options = JUKEBOX_TRACKS.map((t) => ({
+      title: `${t.name}${this.sound.trackIndex === t.id && this.sound.musicPlaying ? ' • PLAYING' : ''}`,
+      subtitle: `${t.desc} (${t.bpm} BPM)`,
+      swatch: t.id === 0 ? '#f2be60' : t.id === 1 ? '#4cc2c9' : '#e05344',
+      badge: 'PLAY',
+      badgeClass: 'gold',
+      onSelect: () => {
+        this.sound.setTrack(t.id, true);
+        this.addRespect(4);
+        this.hud.pushToast(`NOW PLAYING: ${t.name.toUpperCase()}`, 'default', 2.5);
+        const lena = this.npcs.find((n) => n.id === 'npc_jukebox');
+        if (lena) {
+          lena.talkingTimer = 2.2;
+          this.spawnBubble(lena, 'Lena', `Yes!! ${t.name} hits different!`, 'npc', 2.8);
+        }
+        this.closeMenu();
+      },
+    }));
+    options.push({
+      title: this.sound.musicPlaying ? 'Pause Music' : 'Resume Music',
+      subtitle: 'Let the cozy bar murmur breathe',
+      badge: this.sound.musicPlaying ? 'OFF' : 'ON',
+      onSelect: () => {
+        this.sound.setTrack(this.sound.trackIndex, !this.sound.musicPlaying);
+        this.closeMenu();
+      },
+    });
+
+    this.hud.openMenu({
+      kicker: 'VINTAGE JUKEBOX',
+      title: 'Pick the Pub Soundtrack',
+      quote: 'Warm brass glows against the walnut paneling. What plays next?',
+      options,
+      cash: this.cash,
+    });
+  }
+
+  _openFlightMenu() {
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    this.focusOverride = new THREE.Vector3(-5.45, 0.9, 1.8);
+    const options = [
+      {
+        title: 'Admire the ПИНТА ТЕМНОЕ Flight',
+        subtitle: 'Pale-pine board, 4 faceted glasses & the iconic black coaster',
+        swatch: '#c8a66e',
+        badge: '+10 REP',
+        badgeClass: 'gold',
+        onSelect: () => {
+          this.addRespect(10);
+          this.sound.playCheers();
+          this.spawnPlayerBubble('Just like the photo... absolute masterpiece.');
+          this.hud.pushToast('ICONIC FLIGHT INSPECTED!', 'success', 2.4);
+          this.closeMenu();
+        },
+      },
+      {
+        title: 'Sneak a Cheeky Sip',
+        subtitle: "Free taste of Alexey's dark stout (+8% Buzz, Risk +1 Star!)",
+        swatch: '#2c1208',
+        badge: 'RISK',
+        badgeClass: 'danger',
+        onSelect: () => {
+          this.sound.playGulp();
+          this.buzz = THREE.MathUtils.clamp(this.buzz + 8, 0, 100);
+          this.addRespect(12);
+          this.addHeat(1.0, 'HEY! HANDS OFF THE FLIGHT!');
+          this.spawnPlayerBubble('*sip* Mmm... roasted perfection.');
+          this.closeMenu();
+          if (this.buzz >= GAME_TUNING.wastedBuzz) this.triggerEnd('wasted');
+        },
+      },
+      {
+        title: 'Order Your Own Flight (32₾)',
+        subtitle: 'Carry all four glasses like a Batumi legend!',
+        swatch: '#b95516',
+        badge: '32₾',
+        disabled: this.cash < 32,
+        onSelect: () => {
+          const flight = BEER_MENU.find((b) => b.id === 'flight');
+          this.cash -= flight.price;
+          this.pintsOrdered += 1;
+          this.sound.playCashDing();
+          this.equipDrink(flight);
+          this.addRespect(16);
+          this.hud.pushToast('TASTING FLIGHT EQUIPPED!', 'success', 2.6);
+          this.closeMenu();
+        },
+      },
+    ];
+    this.hud.openMenu({
+      kicker: 'BOOTH #2 • HERO TABLE',
+      title: 'ПИНТА ТЕМНОЕ Flight Board',
+      quote: 'Four glowing tasting pours sit on pale pine beside a round black "ПИНТА ТЕМНОЕ • ბათუმი" coaster.',
+      options,
+      cash: this.cash,
+    });
+  }
+
+  _openDoorMenu() {
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    this.hud.openMenu({
+      kicker: 'BATUMI BOULEVARD DOOR',
+      title: 'Black Sea Evening Breeze',
+      quote: 'Palms sway outside under the Alphabet Tower — or stay inside for one more pint!',
+      options: [
+        {
+          title: 'Step Out Toward the Black Sea',
+          subtitle: 'Fresh Batumi breeze: -14% Buzz and -1 Trouble Star',
+          badge: 'CHILL',
+          badgeClass: 'gold',
+          onSelect: () => {
+            this.buzz = Math.max(0, this.buzz - 14);
+            this.heat = Math.max(0, this.heat - 1.0);
+            this.hud.pushToast('BLACK SEA BREEZE! -14% BUZZ', 'success', 2.4);
+            this.spawnPlayerBubble('Whoa, crisp Batumi sea air helps.');
+            this.closeMenu();
+          },
+        },
+        {
+          title: 'Stay Inside & Keep Vibing',
+          subtitle: 'Not leaving before closing time!',
+          badge: 'STAY',
+          onSelect: () => this.closeMenu(),
+        },
+      ],
+      cash: this.cash,
+    });
+  }
+
+  _openNpcMenu(npc) {
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    npc.talkingTimer = 4.0;
+    const data = NPC_LINES[npc.id] || { name: npc.name, kicker: npc.role, greeting: 'Good evening!' };
+    const options = [];
+
+    if (npc.id === 'npc_bouncer') {
+      options.push(
+        {
+          title: 'Salute Politely',
+          subtitle: 'Keep things friendly (-0.8 Trouble Stars, +5 Respect)',
+          badge: 'PEACE',
+          badgeClass: 'gold',
+          onSelect: () => {
+            this.heat = Math.max(0, this.heat - 0.8);
+            this.addRespect(5);
+            this.spawnBubble(npc, 'Boris', 'Respect. Enjoy your stout.', 'bouncer', 2.8);
+            this.closeMenu();
+          },
+        },
+        {
+          title: 'Slip Boris a Tip (30₾)',
+          subtitle: 'Instantly clears 2.5 Trouble Stars & calls off chase!',
+          badge: '30₾',
+          disabled: this.cash < 30,
+          onSelect: () => {
+            this.cash -= 30;
+            this.heat = Math.max(0, this.heat - 2.5);
+            this.bouncerChasing = false;
+            this.sound.playCashDing();
+            this.hud.pushToast('BOUNCER COOLED OFF', 'success', 2.4);
+            this.spawnBubble(npc, 'Boris', 'Alright, Valeko... stay out of trouble.', 'bouncer', 3.0);
+            this.closeMenu();
+          },
+        },
+        {
+          title: 'Trash Talk Boris',
+          subtitle: 'Call his sunglasses fake (+2 Stars — CHASE!)',
+          badge: '+2 ★',
+          badgeClass: 'danger',
+          onSelect: () => {
+            this.addRespect(15);
+            this.spawnPlayerBubble('Nice indoor shades, Terminator!');
+            this.addHeat(2.1, 'YOU MADE A HUGE MISTAKE');
+            this.closeMenu();
+          },
+        }
+      );
+    } else {
+      options.push(
+        {
+          title: 'Friendly Chat & Toast',
+          subtitle: 'Good vibes around the pub (+12 Respect)',
+          badge: '+12 REP',
+          badgeClass: 'gold',
+          onSelect: () => {
+            this.sound.playCheers();
+            this.addRespect(12);
+            this.heat = Math.max(0, this.heat - 0.25);
+            this.waveTimer = 1.1;
+            const pool = data.ambient || ['Cheers!'];
+            this.spawnBubble(npc, npc.name, pool[Math.floor(Math.random() * pool.length)], 'npc', 3.2);
+            this.closeMenu();
+          },
+        },
+        {
+          title: `Buy ${npc.name} a Round (20₾)`,
+          subtitle: 'Huge Respect boost (+30) & cools 1.2 Trouble Stars!',
+          badge: '20₾',
+          disabled: this.cash < 20,
+          onSelect: () => {
+            this.cash -= 20;
+            this.sound.playCashDing();
+            this.sound.playCheers();
+            this.addRespect(30);
+            this.heat = Math.max(0, this.heat - 1.2);
+            this.hud.pushToast(`ROUND FOR ${npc.name.toUpperCase()}! +30 REP`, 'success', 2.6);
+            this.spawnBubble(npc, npc.name, 'გაუმარჯოს, Valeko! Next one is on me!', 'npc', 3.4);
+            this.closeMenu();
+          },
+        }
+      );
+
+      if (npc.id === 'npc_jukebox') {
+        options.push({
+          title: 'Switch Jukebox Track',
+          subtitle: 'Let Lena spin the next pub anthem',
+          badge: '♪ NEXT',
+          onSelect: () => {
+            const idx = this.sound.nextTrack();
+            const tr = JUKEBOX_TRACKS[idx];
+            this.hud.pushToast(`♪ ${tr.name.toUpperCase()}`, 'default', 2.4);
+            this.spawnBubble(npc, 'Lena', `Switching to ${tr.name}!`, 'npc', 3.0);
+            this.closeMenu();
+          },
+        });
+      }
+
+      if (npc.id === 'npc_buddy') {
+        options.push({
+          title: 'Share Adjarian Khachapuri',
+          subtitle: 'Cheesy boat-bread fix: -14% Buzz!',
+          badge: '-BUZZ',
+          onSelect: () => {
+            this.buzz = Math.max(0, this.buzz - 14);
+            this.spawnBubble(npc, 'Alexey', 'Hot Adjarian khachapuri, Valeko — dig in!', 'npc', 2.8);
+            this.hud.pushToast('KHACHAPURI! -14% BUZZ', 'success', 2.0);
+            this.closeMenu();
+          },
+        });
+      }
+
+      options.push({
+        title: `Trash Talk ${npc.name}`,
+        subtitle: 'Rowdy pub banter (+1 Trouble Star, +14 Respect)',
+        badge: '+1 ★',
+        badgeClass: 'danger',
+        onSelect: () => {
+          this.addRespect(14);
+          this.spawnPlayerBubble(this.buzz > 35 ? 'My hoodie could out-drink you!' : 'Bold words for a light lager fan.');
+          this.spawnBubble(npc, npc.name, data.drunkLines ? data.drunkLines[0] : 'Hey! Easy pal!', 'npc', 3.2);
+          this.addHeat(1.15, 'ROWDY BEHAVIOR! +1 STAR');
+          this.closeMenu();
+        },
+      });
+    }
+
+    // Also allow buying a whole-bar round anytime when cash >= 40₾
+    options.push({
+      title: 'Buy Round for the Entire Bar (40₾)',
+      subtitle: 'Instant +45 Respect & clears 2 Trouble Stars!',
+      badge: '40₾',
+      disabled: this.cash < 40,
+      onSelect: () => {
+        this.cash -= 40;
+        this.sound.playCashDing();
+        this.sound.playCheers();
+        this.addRespect(45);
+        this.heat = Math.max(0, this.heat - 2.0);
+        this.hud.pushToast('ROUND FOR THE HOUSE! +45 REP', 'legend', 3.0);
+        this.spawnPlayerBubble('გაუმარჯოს! Drinks are on Valeko!');
+        this.closeMenu();
+      },
+    });
+
+    this.hud.openMenu({
+      kicker: data.kicker || npc.role,
+      title: npc.name,
+      quote: data.greeting,
+      options: options.slice(0, 6),
+      cash: this.cash,
+    });
+  }
+
+  // ---------- Speech Bubbles ----------
+  spawnBubble(npc, speaker, text, kind = 'npc', duration = 3.2) {
+    const id = `npc-${npc.id}`;
+    const existing = this.bubbles.find((b) => b.id === id);
+    const entry = {
+      id,
+      speaker,
+      text,
+      kind,
+      x: npc.pos.x,
+      y: npc.actor.height + 0.14,
+      z: npc.pos.z,
+      ttl: duration,
+      followNpc: npc,
+    };
+    if (existing) Object.assign(existing, entry);
+    else this.bubbles.push(entry);
+  }
+
+  spawnPlayerBubble(text, duration = 2.8) {
+    const id = 'player';
+    const existing = this.bubbles.find((b) => b.id === id);
+    const entry = {
+      id,
+      speaker: 'Valeko',
+      text,
+      kind: 'player',
+      x: this.playerPos.x,
+      y: this.player.height + 0.18,
+      z: this.playerPos.z,
+      ttl: duration,
+      followPlayer: true,
+    };
+    if (existing) Object.assign(existing, entry);
+    else this.bubbles.push(entry);
+  }
+
+  // ---------- Main Update Loop ----------
+  update(dt) {
+    this.time += dt;
+    this.hud.updateToasts(dt);
+
+    // Update speech bubbles
+    for (let i = this.bubbles.length - 1; i >= 0; i--) {
+      const b = this.bubbles[i];
+      b.ttl -= dt;
+      if (b.followPlayer) {
+        b.x = this.playerPos.x;
+        b.y = this.player.height + 0.34;
+        b.z = this.playerPos.z;
+      } else if (b.followNpc) {
+        b.x = b.followNpc.pos.x;
+        b.y = b.followNpc.actor.height + 0.34;
+        b.z = b.followNpc.pos.z;
+      }
+      if (b.ttl <= 0) this.bubbles.splice(i, 1);
+    }
+
+    if (this.phase === 'title') {
+      this.titleOrbitAngle += dt * 0.28;
+      this.player.anim.play('Idle', { fade: 0.25 });
+      this.player.anim.update(dt);
+      updateFallbackPose(this.player, dt, 0);
+      for (const npc of this.npcs) {
+        npc.actor.anim.play('Idle', { fade: 0.25 });
+        npc.actor.anim.update(dt);
+        updateFallbackPose(npc.actor, dt, 0);
+      }
+      this._syncTransforms(dt);
+      this._updateTitleCamera();
+      this.hud.updateBubbles([], this.camera, window.innerWidth, window.innerHeight);
+      return;
+    }
+
+    if (this.phase === 'playing') {
+      this._updatePlaying(dt);
+    } else {
+      // Keep animations softly breathing in menu/pause/end
+      this.player.anim.update(dt * (this.phase === 'wasted' || this.phase === 'busted' ? 0.2 : 0.6));
+      for (const npc of this.npcs) {
+        npc.actor.anim.update(dt * (this.phase === 'wasted' || this.phase === 'busted' ? 0.2 : 0.6));
+      }
+    }
+
+    this._syncTransforms(dt);
+    this._updateFollowCamera(dt);
+
+    const track = JUKEBOX_TRACKS[this.sound.trackIndex];
+    const zoneLabel = this._getZoneLabel();
+    this.hud.updateStats(this, track.name, zoneLabel);
+    this.hud.drawRadar(this.layout, this, this.npcs);
+    this.hud.updateBubbles(this.bubbles, this.camera, window.innerWidth, window.innerHeight);
+  }
+
+  _updatePlaying(dt) {
+    // Keyboard camera turn fallback (Q / C)
+    const camTurnSpeed = 2.15;
+    if (this.keys.has('KeyQ')) this.cameraYaw += camTurnSpeed * dt;
+    if (this.keys.has('KeyC')) this.cameraYaw -= camTurnSpeed * dt;
+
+    // Gentle drunk hiccup/burp
+    if (this.buzz >= 52) {
+      this.burpTimer -= dt;
+      if (this.burpTimer <= 0) {
+        this.burpTimer = 9 + Math.random() * 8;
+        this.sound.playBurp();
+        this.spawnPlayerBubble(SLURRED_TOASTS[Math.floor(Math.random() * SLURRED_TOASTS.length)], 2.4);
+      }
+    }
+
+    // Slow passive buzz decay & heat cooldown when staying calm
+    this.buzz = Math.max(0, this.buzz - dt * 0.22);
+    if (this.time - this.lastCoolTime > 11.0 && this.heat > 0) {
+      this.heat = Math.max(0, this.heat - dt * 0.085);
+    }
+
+    // Movement input relative to camera yaw
+    let inFwd = 0;
+    let inRight = 0;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) inFwd += 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) inFwd -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) inRight += 1;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) inRight -= 1;
+
+    const moving = inFwd !== 0 || inRight !== 0;
+    const sprinting = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    const drunkNorm = Math.min(1, this.buzz / 100);
+
+    let moveX = 0;
+    let moveZ = 0;
+    if (moving) {
+      const fwdX = -Math.sin(this.cameraYaw);
+      const fwdZ = -Math.cos(this.cameraYaw);
+      const rightX = Math.cos(this.cameraYaw);
+      const rightZ = -Math.sin(this.cameraYaw);
+      moveX = fwdX * inFwd + rightX * inRight;
+      moveZ = fwdZ * inFwd + rightZ * inRight;
+      const len = Math.hypot(moveX, moveZ) || 1;
+      moveX /= len;
+      moveZ /= len;
+
+      // Drunken stumble lateral drift!
+      if (drunkNorm > 0.28) {
+        this.stumblePhase += dt * (sprinting ? 4.4 : 3.0);
+        const drift = Math.sin(this.stumblePhase) * (drunkNorm - 0.25) * (sprinting ? 0.52 : 0.34);
+        const perpX = -moveZ;
+        const perpZ = moveX;
+        moveX += perpX * drift;
+        moveZ += perpZ * drift;
+        const nLen = Math.hypot(moveX, moveZ) || 1;
+        moveX /= nLen;
+        moveZ /= nLen;
+      }
+
+      const speed = (sprinting ? GAME_TUNING.sprintSpeed : GAME_TUNING.walkSpeed) * (1 - drunkNorm * 0.12);
+      this.playerPos.x += moveX * speed * dt;
+      this.playerPos.z += moveZ * speed * dt;
+
+      const targetYaw = Math.atan2(-moveX, -moveZ);
+      this.playerYaw = angleLerp(this.playerYaw, targetYaw, Math.min(1, dt * 11));
+
+      this.stepTimer -= dt;
+      if (this.stepTimer <= 0) {
+        this.sound.playFootstep(drunkNorm, sprinting);
+        this.stepTimer = (sprinting ? 0.27 : 0.39) + (drunkNorm > 0.4 ? (Math.random() - 0.5) * 0.11 : 0);
+      }
+    } else {
+      this.stepTimer = 0.08;
+    }
+
+    // Collision vs room + static props
+    this._resolveCollisions(this.playerPos, GAME_TUNING.playerRadius);
+
+    // Collision vs NPCs + bumping complaint / trouble!
+    for (const npc of this.npcs) {
+      const dx = this.playerPos.x - npc.pos.x;
+      const dz = this.playerPos.z - npc.pos.z;
+      const minDist = GAME_TUNING.playerRadius + GAME_TUNING.npcRadius;
+      const d = Math.hypot(dx, dz);
+      if (d < minDist && d > 1e-4) {
+        const push = minDist - d;
+        this.playerPos.x += (dx / d) * push;
+        this.playerPos.z += (dz / d) * push;
+
+        // If bumping into NPC while tipsy/drunk or sprinting, trigger funny complaint & heat!
+        const lastBump = this.bumpCooldown.get(npc.id) || -99;
+        if ((this.buzz >= 30 || sprinting) && this.time - lastBump > 3.6 && npc.id !== 'npc_bartender') {
+          this.bumpCooldown.set(npc.id, this.time);
+          const lines = NPC_LINES[npc.id]?.drunkLines || ['Hey! Watch it!'];
+          this.spawnBubble(
+            npc,
+            npc.name,
+            npc.id === 'npc_bouncer' ? 'Watch yourself, buddy.' : lines[Math.floor(Math.random() * lines.length)],
+            npc.id === 'npc_bouncer' ? 'bouncer' : 'npc',
+            2.8
+          );
+          this.addHeat(this.buzz >= 55 ? 0.72 : 0.42, `BUMPED ${npc.name.toUpperCase()}!`);
+        }
+      }
+    }
+
+    // Drink & wave timers
+    if (this.drinkTimer > 0) this.drinkTimer = Math.max(0, this.drinkTimer - dt);
+    if (this.waveTimer > 0) this.waveTimer = Math.max(0, this.waveTimer - dt);
+
+    // Player animation selection with smooth crossfading
+    let animName = 'Idle';
+    let animSpeed = 1.0;
+    if (this.drinkTimer > 0.05 && this.player.anim.has('Drink')) {
+      animName = 'Drink';
+      animSpeed = 1.15;
+    } else if (this.waveTimer > 0.05 && this.player.anim.has('Wave')) {
+      animName = 'Wave';
+    } else if (moving) {
+      if (this.buzz >= 42 && this.player.anim.has('Stagger')) {
+        animName = 'Stagger';
+        animSpeed = sprinting ? 1.25 : 0.95;
+      } else {
+        animName = 'Walk';
+        animSpeed = sprinting ? 1.38 : 1.0;
+      }
+    } else if (this.heldDrink && this.player.anim.has('HoldIdle')) {
+      animName = 'HoldIdle';
+    }
+    this.player.anim.play(animName, { fade: 0.18, timeScale: animSpeed });
+    this.player.anim.update(dt);
+    const drinkAlpha = this.drinkTimer > 0 ? Math.sin((this.drinkTimer / 1.05) * Math.PI) : 0;
+    updateFallbackPose(this.player, dt, drinkAlpha);
+
+    // Update NPCs & Bouncer AI
+    this._updateNpcs(dt);
+
+    // Update closest contextual interact prompt
+    this.activePrompt = this._findClosestPrompt();
+  }
+
+  _updateNpcs(dt) {
+    // Bouncer chase state at >= 2 stars
+    this.bouncerChasing = this.heat >= 2.0 && !!this.bouncer;
+    if (this.bouncerWarnCooldown > 0) this.bouncerWarnCooldown -= dt;
+
+    for (const npc of this.npcs) {
+      let moving = false;
+      if (npc === this.bouncer) {
+        if (this.bouncerChasing) {
+          const dx = this.playerPos.x - npc.pos.x;
+          const dz = this.playerPos.z - npc.pos.z;
+          const d = Math.hypot(dx, dz);
+          if (d <= GAME_TUNING.bouncerCatchDist) {
+            this.triggerEnd('busted');
+            return;
+          }
+          const speed = this.heat >= 4.0 ? GAME_TUNING.bouncerRageSpeed : GAME_TUNING.bouncerChaseSpeed;
+          npc.pos.x += (dx / d) * speed * dt;
+          npc.pos.z += (dz / d) * speed * dt;
+          this._resolveCollisions(npc.pos, GAME_TUNING.npcRadius);
+          npc.yaw = angleLerp(npc.yaw, Math.atan2(-dx, -dz), Math.min(1, dt * 8));
+          moving = true;
+
+          if (this.bouncerWarnCooldown <= 0) {
+            this.bouncerWarnCooldown = 4.6;
+            const lines = NPC_LINES.npc_bouncer.chaseLines;
+            this.spawnBubble(npc, 'Boris', lines[Math.floor(Math.random() * lines.length)], 'bouncer', 2.4);
+          }
+        } else {
+          // Walk smoothly back to door post
+          const dx = npc.homePos.x - npc.pos.x;
+          const dz = npc.homePos.z - npc.pos.z;
+          const d = Math.hypot(dx, dz);
+          if (d > 0.12) {
+            npc.pos.x += (dx / d) * GAME_TUNING.bouncerWalkSpeed * dt;
+            npc.pos.z += (dz / d) * GAME_TUNING.bouncerWalkSpeed * dt;
+            this._resolveCollisions(npc.pos, GAME_TUNING.npcRadius);
+            npc.yaw = angleLerp(npc.yaw, Math.atan2(-dx, -dz), Math.min(1, dt * 6));
+            moving = true;
+          } else {
+            npc.yaw = angleLerp(npc.yaw, npc.homeYaw, Math.min(1, dt * 4));
+          }
+        }
+      }
+
+      if (npc.talkingTimer > 0) npc.talkingTimer -= dt;
+      const distToPlayer = Math.hypot(this.playerPos.x - npc.pos.x, this.playerPos.z - npc.pos.z);
+
+      // Gentle ambient chatter when passing close
+      if (!moving && distToPlayer < 2.9 && npc.bubbleCooldown <= 0 && npc.talkingTimer <= 0) {
+        npc.bubbleCooldown = 14 + Math.random() * 14;
+        const pool = NPC_LINES[npc.id]?.ambient;
+        if (pool && pool.length) {
+          this.spawnBubble(npc, npc.name, pool[Math.floor(Math.random() * pool.length)], npc.id === 'npc_bouncer' ? 'bouncer' : 'npc', 2.8);
+        }
+      }
+      npc.bubbleCooldown -= dt;
+
+      let animName = 'Idle';
+      if (moving && npc.actor.anim.has('Walk')) animName = 'Walk';
+      else if (npc.talkingTimer > 0 && npc.actor.anim.has('Talk')) animName = 'Talk';
+
+      npc.actor.anim.play(animName, { fade: 0.22, timeScale: this.bouncerChasing && npc === this.bouncer ? 1.25 : 1.0 });
+      npc.actor.anim.update(dt);
+      updateFallbackPose(npc.actor, dt, 0);
+    }
+  }
+
+  _syncTransforms() {
+    this.player.root.position.set(this.playerPos.x, 0, this.playerPos.z);
+    this.player.root.rotation.y = this.playerYaw + (this.player.modelOffset ?? 0);
+
+    for (const npc of this.npcs) {
+      npc.actor.root.position.set(npc.pos.x, 0, npc.pos.z);
+      npc.actor.root.rotation.y = npc.yaw + (npc.actor.modelOffset ?? 0);
+    }
+
+    // Keep held beer glass upright while holding/walking, and tilt naturally when sipping!
+    if (this.heldDrink && this.heldDrink.instance && this.player.handSocket) {
+      const mesh = this.heldDrink.instance.mesh;
+      this.player.root.updateMatrixWorld(true);
+      const sock = this.player.handSocket;
+      const sockWorldQ = new THREE.Quaternion();
+      sock.getWorldQuaternion(sockWorldQ);
+      const sipArc = this.drinkTimer > 0.05 ? Math.sin((this.drinkTimer / 1.05) * Math.PI) : 0;
+      // Tilt back toward the player's face during a sip (local +X tilt in player space facing -Z)
+      const desiredWorldQ = new THREE.Quaternion().setFromEuler(
+        new THREE.Euler(sipArc * 0.72, this.playerYaw, 0, 'YXZ')
+      );
+      mesh.quaternion.copy(sockWorldQ).invert().multiply(desiredWorldQ);
+      const upInSock = new THREE.Vector3(0, -0.055, 0).applyQuaternion(mesh.quaternion);
+      mesh.position.copy(upInSock);
+    }
+  }
+
+  _updateTitleCamera() {
+    // Cinematic slow front-3/4 hero orbit showcasing player's face, MIRROR hoodie & cozy bar
+    const px = this.playerPos.x;
+    const pz = this.playerPos.z;
+    const angle = Math.PI + Math.sin(this.titleOrbitAngle * 0.65) * 0.72;
+    const dist = 2.45;
+    const cx = px + Math.sin(angle) * dist;
+    const cz = pz + Math.cos(angle) * dist;
+    const cy = 1.56 + Math.sin(this.titleOrbitAngle * 1.1) * 0.08;
+    this.camera.up.set(0, 1, 0);
+    this.camera.position.set(cx, cy, cz);
+    // Aim slightly lower so the avatar sits cleanly above the bottom title overlay
+    this.camera.lookAt(px + 0.12, 1.02, pz + 0.15);
+  }
+
+  _updateFollowCamera(dt) {
+    const target = this.focusOverride
+      ? this.focusOverride.clone()
+      : new THREE.Vector3(this.playerPos.x, GAME_TUNING.cameraTargetHeight, this.playerPos.z);
+
+    const dist = this.focusOverride ? 2.15 : GAME_TUNING.cameraDist;
+    const pitch = this.focusOverride ? 0.32 : this.cameraPitch;
+    const horizDist = Math.cos(pitch) * dist;
+    const vertOffset = Math.sin(pitch) * dist + 0.14;
+
+    const desired = new THREE.Vector3(
+      target.x + Math.sin(this.cameraYaw) * horizDist,
+      target.y + vertOffset,
+      target.z + Math.cos(this.cameraYaw) * horizDist
+    );
+
+    // Clamp cleanly inside room walls AND safely beneath hanging pendant shades
+    const { minX, maxX, minZ, maxZ, ceilingY } = this.layout.room;
+    desired.x = THREE.MathUtils.clamp(desired.x, minX + 0.38, maxX - 0.38);
+    desired.z = THREE.MathUtils.clamp(desired.z, minZ + 0.38, maxZ - 0.38);
+    desired.y = THREE.MathUtils.clamp(desired.y, 0.55, Math.min(ceilingY - 0.28, 2.04));
+
+    // Drunken camera sway & dutch roll scaling smoothly with Buzz!
+    const drunkNorm = Math.min(1, this.buzz / 100);
+    let roll = 0;
+    if (drunkNorm > 0.24 && this.phase === 'playing') {
+      const k = (drunkNorm - 0.24) / 0.76;
+      desired.x += Math.sin(this.time * 1.7) * k * 0.22;
+      desired.y += Math.cos(this.time * 2.3) * k * 0.12;
+      roll = Math.sin(this.time * 1.45) * k * 0.13;
+    }
+
+    const smooth = Math.min(1, dt * 8.5);
+    this.camera.position.lerp(desired, smooth);
+    this.camera.up.set(0, 1, 0);
+    this.camera.lookAt(target);
+    if (Math.abs(roll) > 0.0005) {
+      this.camera.rotateZ(roll);
+    }
+  }
+
+  _getZoneLabel() {
+    if (this.playerPos.z < -0.9) return 'MAIN BAR';
+    if (this.playerPos.x < -3.3) return 'WEST BOOTHS';
+    if (this.playerPos.x > 3.6 && this.playerPos.z < -2.0) return 'JUKEBOX CORNER';
+    if (this.playerPos.z > 3.6) return 'BOULEVARD DOOR';
+    return 'BATUMI';
+  }
+}
