@@ -10,6 +10,7 @@ import {
   SOBER_TOASTS,
 } from './config.js';
 import { createBeerInstance, updateFallbackPose } from './assets.js';
+import { applyRagdollPose, resetRagdollPose } from './boulevard.js';
 
 function angleLerp(current, target, alpha) {
   let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -18,10 +19,13 @@ function angleLerp(current, target, alpha) {
 }
 
 export class GameSimulation {
-  constructor({ layout, player, npcs, sound, hud, camera }) {
+  constructor({ layout, player, npcs, sound, hud, camera, barProps = null, boulevard = null, minigames = null }) {
     this.layout = layout;
     this.player = player; // { root, handSocket, height, anim, isFallback, modelOffset }
     this.npcs = npcs; // array of { id, name, role, pos: Vector3, homePos: Vector3, yaw, homeYaw, actor, bubbleCooldown, talkingTimer }
+    this.barProps = barProps;
+    this.boulevard = boulevard;
+    this.minigames = minigames;
     for (const npc of this.npcs) {
       if (npc.patrolIndex === undefined) npc.patrolIndex = 0;
       if (npc.patrolPause === undefined) npc.patrolPause = 0.8 + Math.random() * 2.2;
@@ -48,6 +52,8 @@ export class GameSimulation {
     this.cash = GAME_TUNING.startCash;
     this.respect = 0;
     this.buzz = 0; // 0..100
+    this.hangover = 0; // 0..100 (after waking up on Batumi Boulevard!)
+    this.wastingTimer = 0;
     this.heat = 0; // 0..5.0 (Wanted/Trouble stars)
     this.peakStars = 0;
     this.pintsOrdered = 0;
@@ -98,6 +104,8 @@ export class GameSimulation {
       cash: this.cash,
       respect: Math.round(this.respect),
       buzz: Number(this.buzz.toFixed(1)),
+      hangover: Number(this.hangover.toFixed(1)),
+      outside: this.boulevard ? this.boulevard.isOutside(this.playerPos) : false,
       heat: Number(this.heat.toFixed(2)),
       stars: Math.floor(this.heat),
       pintsOrdered: this.pintsOrdered,
@@ -150,9 +158,12 @@ export class GameSimulation {
     this.cash = GAME_TUNING.startCash;
     this.respect = 0;
     this.buzz = 0;
+    this.hangover = 0;
+    this.wastingTimer = 0;
     this.heat = 0;
     this.isCrawling = false;
     this.crawlPoseBlend = 0;
+    resetRagdollPose(this.player);
     this.peakStars = 0;
     this.pintsOrdered = 0;
     this.legendReached = false;
@@ -227,6 +238,9 @@ export class GameSimulation {
     }
     this.sound.unlock();
 
+    if (this.minigames?.isOpen()) return;
+    if (this.phase === 'wasting') return;
+
     if (code === 'KeyM') {
       this.toggleMute();
       return;
@@ -238,7 +252,9 @@ export class GameSimulation {
     }
 
     if (this.phase === 'wasted' || this.phase === 'busted') {
-      if (code === 'KeyR' || code === 'Enter' || code === 'Space') this.restartGame();
+      if (code === 'KeyR') this.restartGame();
+      else if (this.phase === 'wasted' && (code === 'Enter' || code === 'Space')) this.wakeUpOnBoulevard();
+      else if (this.phase === 'busted' && (code === 'Enter' || code === 'Space')) this.restartGame();
       return;
     }
 
@@ -252,7 +268,7 @@ export class GameSimulation {
     if (this.phase === 'menu') {
       if (code.startsWith('Digit')) {
         const n = Number(code.slice(5));
-        if (n >= 1 && n <= 6) {
+        if (n >= 1 && n <= 9) {
           this.hud.triggerMenuOption(n - 1);
         }
       } else if (code === 'KeyE') {
@@ -357,14 +373,18 @@ export class GameSimulation {
   }
 
   handleMouseMove(dx, dy) {
-    if (this.phase !== 'playing') return;
+    if (this.phase !== 'playing' || this.minigames?.isOpen()) return;
     const sens = 0.0046;
     this.cameraYaw -= dx * sens;
     this.cameraPitch = THREE.MathUtils.clamp(this.cameraPitch + dy * sens * 0.65, 0.04, 0.42);
   }
 
   // ---------- Collisions ----------
-  _resolveCollisions(pos, radius) {
+  _resolveCollisions(pos, radius, allowOutside = false) {
+    if (allowOutside && this.boulevard?.isOutside(pos)) {
+      this.boulevard.clampOutside(pos, radius);
+      return;
+    }
     const { minX, maxX, minZ, maxZ } = this.layout.room;
     pos.x = THREE.MathUtils.clamp(pos.x, minX + radius + 0.14, maxX - radius - 0.14);
     pos.z = THREE.MathUtils.clamp(pos.z, minZ + radius + 0.14, maxZ - radius - 0.14);
@@ -533,7 +553,7 @@ export class GameSimulation {
     }
 
     if (this.buzz >= GAME_TUNING.wastedBuzz) {
-      this.triggerEnd('wasted');
+      this.triggerWastedSequence();
     }
   }
 
@@ -569,6 +589,47 @@ export class GameSimulation {
     }
   }
 
+  triggerWastedSequence() {
+    if (this.phase === 'wasting' || this.phase === 'wasted' || this.phase === 'busted') return;
+    if (document.pointerLockElement) document.exitPointerLock?.();
+    this.clearHeldDrink();
+    this.keys.clear();
+    this.isCrawling = false;
+    this.crawlPoseBlend = 0;
+    this.wastingTimer = 0;
+    this.phase = 'wasting';
+    this.sound.playEndDrop('wasted');
+    this.hud.setPhase('wasting');
+  }
+
+  wakeUpOnBoulevard() {
+    if (!this.boulevard) {
+      this.restartGame();
+      return;
+    }
+    this.sound.unlock();
+    this.sound.restoreMusic();
+    resetRagdollPose(this.player);
+    this.clearHeldDrink();
+    this.keys.clear();
+    this.buzz = 0;
+    this.heat = 0;
+    this.bouncerChasing = false;
+    this.isCrawling = false;
+    this.crawlPoseBlend = 0;
+    this.hangover = 100;
+    this.playerPos.set(...this.boulevard.wakePos);
+    this.playerYaw = this.boulevard.wakeYaw;
+    this.cameraYaw = this.boulevard.wakeYaw;
+    this.cameraPitch = 0.16;
+    this.focusOverride = null;
+    this.bubbles = [];
+    this.phase = 'playing';
+    this.hud.setPhase('playing');
+    this.hud.pushToast('Woke up on Batumi Boulevard — grab sea air or Borjomi!', 'default', 4.0);
+    this.spawnPlayerBubble('Ugh... my head... is that the Alphabet Tower?!', 3.6);
+  }
+
   triggerEnd(kind) {
     if (this.phase === 'wasted' || this.phase === 'busted') return;
     if (document.pointerLockElement) document.exitPointerLock?.();
@@ -588,12 +649,48 @@ export class GameSimulation {
     let best = null;
     let bestDist = Infinity;
 
+    // Outside on Batumi Boulevard: door back inside + sea air benches
+    if (this.boulevard?.isOutside(this.playerPos)) {
+      const [dx0, , dz0] = this.boulevard.doorOutsidePos;
+      const dDoor = Math.hypot(this.playerPos.x - dx0, this.playerPos.z - dz0);
+      if (dDoor <= 2.35) {
+        best = { id: 'door_enter', type: 'door_enter', label: 'Enter ПИНТА БАР', dist: dDoor };
+        bestDist = dDoor;
+      }
+      for (const zone of this.boulevard.seaAirZones || []) {
+        const d = Math.hypot(this.playerPos.x - zone.x, this.playerPos.z - zone.z);
+        if (d <= (zone.radius || 2.3) && d < bestDist) {
+          best = {
+            id: `bench_${zone.x}`,
+            type: 'sea_air',
+            label: zone.label || 'Breathe Sea Air (-Hangover)',
+            dist: d,
+          };
+          bestDist = d;
+        }
+      }
+      return best;
+    }
+
     // Static interactables (bar counter, jukebox, flight table, door)
     for (const item of this.layout.interactables) {
       const dx = this.playerPos.x - item.pos[0];
       const dz = this.playerPos.z - item.pos[2];
       const d = Math.hypot(dx, dz);
       const r = item.radius || GAME_TUNING.interactDistance;
+      if (d <= r && d < bestDist) {
+        const label = item.id === 'door' ? 'Step onto Batumi Boulevard' : item.label;
+        best = { ...item, label, dist: d };
+        bestDist = d;
+      }
+    }
+
+    // Bar mini-game prop interactables (Dartboard & Beer Pong table)
+    for (const item of this.barProps?.interactables || []) {
+      const dx = this.playerPos.x - item.pos[0];
+      const dz = this.playerPos.z - item.pos[2];
+      const d = Math.hypot(dx, dz);
+      const r = item.radius || 2.2;
       if (d <= r && d < bestDist) {
         best = { ...item, dist: d };
         bestDist = d;
@@ -653,9 +750,103 @@ export class GameSimulation {
       this._openFlightMenu();
     } else if (p.type === 'door') {
       this._openDoorMenu();
+    } else if (p.type === 'door_enter' && this.boulevard) {
+      this.playerPos.set(...this.boulevard.doorInsidePos);
+      this.playerYaw = 0;
+      this.cameraYaw = 0;
+      this.cameraPitch = 0.13;
+      this.hud.pushToast('BACK INSIDE ПИНТА БАР', 'default', 2.0);
+    } else if (p.type === 'sea_air') {
+      const prevH = this.hangover;
+      this.hangover = Math.max(0, this.hangover - 32);
+      this.buzz = Math.max(0, this.buzz - 10);
+      this.heat = Math.max(0, this.heat - 0.5);
+      this.sound.playCheers();
+      this.hud.pushToast(
+        prevH > 0 ? 'BLACK SEA BREEZE! -32% HANGOVER' : 'FRESH BLACK SEA BREEZE!',
+        'success',
+        2.5
+      );
+      this.spawnPlayerBubble(prevH > 0 ? 'Ahhh... salty Batumi breeze cures everything!' : 'Best night view in Georgia.', 3.0);
+    } else if (p.type === 'darts') {
+      this._openBetMenu('darts');
+    } else if (p.type === 'beer_pong') {
+      this._openBetMenu('beer_pong');
     } else if (p.type === 'npc' && p.npc) {
       this._openNpcMenu(p.npc);
     }
+  }
+
+  _runMinigamePromise(promise, { label = 'GAME', npc = null, bonusClearStars = 0 } = {}) {
+    if (document.pointerLockElement) document.exitPointerLock?.();
+    this.keys.clear();
+    this.phase = 'playing';
+    this.hud.setPhase('playing');
+    promise.then((res) => {
+      if (!res || res.cancelled) return;
+      this.cash = Math.max(0, this.cash + (res.payout || 0));
+      if (res.respectDelta) this.addRespect(res.respectDelta);
+      if (res.won) {
+        this.sound.playCashDing();
+        this.sound.playCheers();
+        if (bonusClearStars > 0) {
+          this.heat = Math.max(0, this.heat - bonusClearStars);
+          this.bouncerChasing = this.heat >= 2.0;
+        }
+        const msg =
+          res.payout > 0 ? `${label} WIN! +${res.payout}₾` : `${label} COMPLETE!`;
+        this.hud.pushToast(msg, bonusClearStars > 0 ? 'legend' : 'success', 3.0);
+        if (npc) this.spawnBubble(npc, npc.name, 'respect, Valeko! გაუმარჯოს!', 'npc', 3.0);
+      } else {
+        const msg =
+          res.payout < 0
+            ? `${label} LOSS (${res.payout}₾)`
+            : `${label}: +${res.payout || 0}₾`;
+        this.hud.pushToast(msg, res.payout < 0 ? 'danger' : 'default', 2.8);
+        if (npc) this.spawnBubble(npc, npc.name, 'Haha! Better luck next round, Valeko!', 'npc', 3.0);
+      }
+    });
+  }
+
+  _openBetMenu(kind) {
+    if (!this.minigames) return;
+    const isDarts = kind === 'darts';
+    const title = isDarts ? 'PINTA DARTS • ბათუმი' : 'BEER PONG TABLE';
+    const quote = isDarts
+      ? '3 darts, swaying crosshair (buzz makes it wild!). Beat the target score to double your bet!'
+      : '6 red solo cups, 4 balls. Sink 2+ to win your bet, 3+ for a 1.5x bonus!';
+    const bets = [10, 20, 40];
+    const buddy = this.npcs.find((n) => n.id === (isDarts ? 'npc_regular' : 'npc_buddy')) || null;
+
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    this.hud.openMenu({
+      kicker: isDarts ? 'DARTBOARD STATION' : 'SOUTH-EAST CORNER',
+      title,
+      quote,
+      options: bets.map((bet) => ({
+        title: `Bet ${bet}₾`,
+        subtitle:
+          this.cash < bet
+            ? `Need ${bet}₾ — Work a Pour Shift at Mikhail 'grold'!`
+            : isDarts
+              ? `Target ${bet <= 12 ? 60 : bet <= 25 ? 75 : 90} pts • Win +${bet}₾`
+              : `Sink 2+ cups • Win +${bet}₾ (3+ for +${Math.round(bet * 1.5)}₾!)`,
+        swatch: isDarts ? '#e05344' : '#ff6f5e',
+        badge: `${bet}₾`,
+        disabled: this.cash < bet,
+        onSelect: () => {
+          const p = isDarts
+            ? this.minigames.openDarts({ cash: this.cash, bet, buzz: this.buzz })
+            : this.minigames.openBeerPong({ cash: this.cash, bet, buzz: this.buzz });
+          this._runMinigamePromise(p, {
+            label: isDarts ? 'DARTS' : 'BEER PONG',
+            npc: buddy,
+          });
+        },
+      })),
+      cash: this.cash,
+    });
   }
 
   _openBartenderMenu() {
@@ -685,7 +876,12 @@ export class GameSimulation {
         if (beer.starsDelta < 0) {
           this.heat = Math.max(0, this.heat + beer.starsDelta);
         }
-        this.hud.pushToast(`ORDER PLACED: ${beer.name.toUpperCase()}`, 'success', 2.4);
+        if (beer.isWater && this.hangover > 0) {
+          this.hangover = Math.max(0, this.hangover - 65);
+          this.hud.pushToast('BORJOMI & KHACHAPURI! -65% HANGOVER', 'success', 3.0);
+        } else {
+          this.hud.pushToast(`ORDER PLACED: ${beer.name.toUpperCase()}`, 'success', 2.4);
+        }
         if (this.bartender) {
           this.bartender.talkingTimer = 2.0;
           this.spawnBubble(
@@ -703,6 +899,23 @@ export class GameSimulation {
         this.closeMenu();
       },
     }));
+
+    if (this.minigames) {
+      options.push({
+        title: 'Work a Pour Shift (+₾)',
+        subtitle: 'Help Mikhail pour 3 pints — always pays 6₾ to 45₾! (0₾ entry)',
+        swatch: '#f2be60',
+        badge: 'EARN ₾',
+        badgeClass: 'gold',
+        onSelect: () => {
+          const p = this.minigames.openPourShift({ buzz: this.buzz });
+          this._runMinigamePromise(p, {
+            label: 'POUR SHIFT',
+            npc: this.bartender,
+          });
+        },
+      });
+    }
 
     this.hud.openMenu({
       kicker: 'BARTENDER • DRAFT MENU (GEL)',
@@ -949,7 +1162,7 @@ export class GameSimulation {
           this.addHeat(1.0, 'HEY! HANDS OFF THE FLIGHT!');
           this.spawnPlayerBubble('*sip* Mmm... roasted perfection.');
           this.closeMenu();
-          if (this.buzz >= GAME_TUNING.wastedBuzz) this.triggerEnd('wasted');
+          if (this.buzz >= GAME_TUNING.wastedBuzz) this.triggerWastedSequence();
         },
       },
       {
@@ -988,14 +1201,21 @@ export class GameSimulation {
       quote: 'Palms sway outside under the Alphabet Tower — or stay inside for one more pint!',
       options: [
         {
-          title: 'Step Out Toward the Black Sea',
-          subtitle: 'Fresh Batumi breeze: -14% Buzz and -1 Trouble Star',
-          badge: 'CHILL',
+          title: 'Step onto Batumi Boulevard',
+          subtitle: 'Walk the seafront terrace: Black Sea, Alphabet Tower, Ferris Wheel & benches',
+          swatch: '#4cc2c9',
+          badge: 'OUTSIDE',
           badgeClass: 'gold',
           onSelect: () => {
-            this.buzz = Math.max(0, this.buzz - 14);
-            this.heat = Math.max(0, this.heat - 1.0);
-            this.hud.pushToast('BLACK SEA BREEZE! -14% BUZZ', 'success', 2.4);
+            if (this.boulevard) {
+              this.playerPos.set(...this.boulevard.doorOutsidePos);
+              this.playerYaw = Math.PI;
+              this.cameraYaw = Math.PI;
+              this.cameraPitch = 0.16;
+            }
+            this.buzz = Math.max(0, this.buzz - 10);
+            this.heat = Math.max(0, this.heat - 0.35);
+            this.hud.pushToast('BATUMI BOULEVARD • BLACK SEA BREEZE', 'success', 2.4);
             this.spawnPlayerBubble('Whoa, crisp Batumi sea air helps.');
             this.closeMenu();
           },
@@ -1034,7 +1254,7 @@ export class GameSimulation {
         },
         {
           title: 'Slip Boris a Tip (30₾)',
-          subtitle: 'Instantly clears 2.5 Trouble Stars & calls off chase!',
+          subtitle: this.cash < 30 ? 'Need 30₾ — Work a Pour Shift!' : 'Instantly clears 2.5 Trouble Stars & calls off chase!',
           badge: '30₾',
           disabled: this.cash < 30,
           onSelect: () => {
@@ -1047,6 +1267,31 @@ export class GameSimulation {
             this.closeMenu();
           },
         },
+        ...(this.minigames
+          ? [
+              {
+                title: 'Arm-Wrestle Boris (Bet 40₾)',
+                subtitle: this.cash < 40 ? 'Need 40₾ — Work a Pour Shift!' : 'BOSS match! Win +40₾, big Respect & clears 1.5 Stars!',
+                swatch: '#ff4545',
+                badge: '40₾',
+                badgeClass: 'danger',
+                disabled: this.cash < 40,
+                onSelect: () => {
+                  const p = this.minigames.openArmWrestle({
+                    opponentName: 'Boris',
+                    difficulty: 'boss',
+                    bet: 40,
+                    buzz: this.buzz,
+                  });
+                  this._runMinigamePromise(p, {
+                    label: 'VS BORIS',
+                    npc,
+                    bonusClearStars: 1.5,
+                  });
+                },
+              },
+            ]
+          : []),
         {
           title: 'Trash Talk Boris',
           subtitle: 'Call his sunglasses fake (+2 Stars — CHASE!)',
@@ -1118,15 +1363,53 @@ export class GameSimulation {
       }
 
       if (npc.id === 'npc_buddy') {
+        if (this.minigames) {
+          options.push({
+            title: 'Arm-Wrestle Alexey (Bet 15₾)',
+            subtitle: this.cash < 15 ? 'Need 15₾ — Work a Pour Shift!' : 'Easy match • Mash Space/Click to win +15₾!',
+            swatch: '#f2be60',
+            badge: '15₾',
+            disabled: this.cash < 15,
+            onSelect: () => {
+              const p = this.minigames.openArmWrestle({
+                opponentName: 'Alexey',
+                difficulty: 'easy',
+                bet: 15,
+                buzz: this.buzz,
+              });
+              this._runMinigamePromise(p, { label: 'VS ALEXEY', npc });
+            },
+          });
+        }
         options.push({
           title: 'Share Adjarian Khachapuri',
-          subtitle: 'Cheesy boat-bread fix: -14% Buzz!',
+          subtitle: 'Cheesy boat-bread fix: -14% Buzz & -18% Hangover!',
           badge: '-BUZZ',
           onSelect: () => {
             this.buzz = Math.max(0, this.buzz - 14);
+            this.hangover = Math.max(0, this.hangover - 18);
             this.spawnBubble(npc, 'Alexey', 'Hot Adjarian khachapuri, Valeko — dig in!', 'npc', 2.8);
             this.hud.pushToast('KHACHAPURI! -14% BUZZ', 'success', 2.0);
             this.closeMenu();
+          },
+        });
+      }
+
+      if (npc.id === 'npc_regular' && this.minigames) {
+        options.push({
+          title: 'Arm-Wrestle Igor (Bet 25₾)',
+          subtitle: this.cash < 25 ? 'Need 25₾ — Work a Pour Shift!' : 'Medium match • Win +25₾ & big pub Respect!',
+          swatch: '#f2be60',
+          badge: '25₾',
+          disabled: this.cash < 25,
+          onSelect: () => {
+            const p = this.minigames.openArmWrestle({
+              opponentName: 'Igor',
+              difficulty: 'medium',
+              bet: 25,
+              buzz: this.buzz,
+            });
+            this._runMinigamePromise(p, { label: 'VS IGOR', npc });
           },
         });
       }
@@ -1247,18 +1530,47 @@ export class GameSimulation {
       return;
     }
 
-    if (this.phase === 'playing') {
+    if (this.phase === 'wasting') {
+      this.wastingTimer += dt;
+      const k = Math.min(1, this.wastingTimer / 1.65);
+      applyRagdollPose(this.player, k, 0);
+      this.hud.setWastingProgress(k);
+      this.barProps?.update(this.time, this.playerPos);
+      this.boulevard?.update(this.time, this.boulevard.isOutside(this.playerPos), this.hangover / 100);
+      // Dramatic low-angle slow-mo collapse camera pull
+      const side = Math.sin(k * 0.9) * 0.9;
+      this.camera.up.set(0, 1, 0);
+      this.camera.position.set(
+        this.playerPos.x + Math.sin(this.cameraYaw + side) * (2.6 - k * 0.45),
+        Math.max(0.75, 1.8 - k * 0.55),
+        this.playerPos.z + Math.cos(this.cameraYaw + side) * (2.6 - k * 0.45)
+      );
+      this.camera.lookAt(this.playerPos.x, 0.36, this.playerPos.z);
+      if (k >= 1) {
+        this.triggerEnd('wasted');
+      }
+      this.hud.updateBubbles([], this.camera, window.innerWidth, window.innerHeight);
+      return;
+    }
+
+    if (this.phase === 'playing' && !this.minigames?.isOpen()) {
       this._updatePlaying(dt);
     } else {
-      // Keep animations softly breathing in menu/pause/end
+      // Keep animations softly breathing in menu/pause/minigame/end
       this.player.anim.update(dt * (this.phase === 'wasted' || this.phase === 'busted' ? 0.2 : 0.6));
       for (const npc of this.npcs) {
         npc.actor.anim.update(dt * (this.phase === 'wasted' || this.phase === 'busted' ? 0.2 : 0.6));
       }
     }
 
-    this._syncTransforms(dt);
-    this._updateFollowCamera(dt);
+    this.barProps?.update(this.time, this.playerPos);
+    const isOutside = this.boulevard ? this.boulevard.isOutside(this.playerPos) : false;
+    this.boulevard?.update(this.time, isOutside, this.hangover / 100);
+
+    if (this.phase !== 'wasted' && this.phase !== 'busted') {
+      this._syncTransforms(dt);
+      this._updateFollowCamera(dt);
+    }
 
     const trackLabel = this.sound.getTrackLabel(JUKEBOX_TRACKS);
     const zoneLabel = this._getZoneLabel();
@@ -1291,8 +1603,12 @@ export class GameSimulation {
       }
     }
 
-    // Slow passive buzz decay & heat cooldown when staying calm
+    // Slow passive buzz decay, hangover fade (3x faster on Batumi Boulevard!), & heat cooldown
+    const isOutsideNow = this.boulevard ? this.boulevard.isOutside(this.playerPos) : false;
     this.buzz = Math.max(0, this.buzz - dt * 0.22);
+    if (this.hangover > 0) {
+      this.hangover = Math.max(0, this.hangover - dt * (isOutsideNow ? 2.6 : 0.8));
+    }
     if (this.time - this.lastCoolTime > 11.0 && this.heat > 0) {
       this.heat = Math.max(0, this.heat - dt * 0.085);
     }
@@ -1356,7 +1672,7 @@ export class GameSimulation {
           ? GAME_TUNING.crawlSprintSpeed
           : GAME_TUNING.crawlSpeed
         : sprinting
-          ? GAME_TUNING.sprintSpeed
+          ? GAME_TUNING.sprintSpeed * (this.hangover > 0 ? 0.78 : 1.0)
           : GAME_TUNING.walkSpeed;
       const speed = baseSpeed * (1 - (this.isCrawling ? 0 : drunkNorm * 0.12));
       this.playerPos.x += moveX * speed * dt;
@@ -1374,8 +1690,8 @@ export class GameSimulation {
       this.stepTimer = 0.08;
     }
 
-    // Collision vs room + static props
-    this._resolveCollisions(this.playerPos, GAME_TUNING.playerRadius);
+    // Collision vs room + static props (or Batumi Boulevard terrace clamp when outside)
+    this._resolveCollisions(this.playerPos, GAME_TUNING.playerRadius, true);
 
     // Collision vs NPCs + bumping complaint / trouble!
     for (const npc of this.npcs) {
@@ -1655,11 +1971,18 @@ export class GameSimulation {
       target.z + Math.cos(this.cameraYaw) * horizDist
     );
 
-    // Clamp cleanly inside room walls AND safely beneath hanging pendant shades
-    const { minX, maxX, minZ, maxZ, ceilingY } = this.layout.room;
-    desired.x = THREE.MathUtils.clamp(desired.x, minX + 0.38, maxX - 0.38);
-    desired.z = THREE.MathUtils.clamp(desired.z, minZ + 0.38, maxZ - 0.38);
-    desired.y = THREE.MathUtils.clamp(desired.y, crawlT > 0.3 ? 0.45 : 0.55, Math.min(ceilingY - 0.28, 2.04));
+    // Clamp cleanly inside room walls indoors, or keep open seafront framing on Batumi Boulevard!
+    const outside = this.boulevard ? this.boulevard.isOutside(this.playerPos) : false;
+    if (outside) {
+      desired.x = THREE.MathUtils.clamp(desired.x, -9.2, 9.2);
+      desired.z = THREE.MathUtils.clamp(desired.z, 6.05, 16.2);
+      desired.y = THREE.MathUtils.clamp(desired.y, 0.85, 6.2);
+    } else {
+      const { minX, maxX, minZ, maxZ, ceilingY } = this.layout.room;
+      desired.x = THREE.MathUtils.clamp(desired.x, minX + 0.38, maxX - 0.38);
+      desired.z = THREE.MathUtils.clamp(desired.z, minZ + 0.38, maxZ - 0.38);
+      desired.y = THREE.MathUtils.clamp(desired.y, crawlT > 0.3 ? 0.45 : 0.55, Math.min(ceilingY - 0.28, 2.04));
+    }
 
     // Drunken camera sway & dutch roll scaling smoothly with Buzz!
     const drunkNorm = Math.min(1, this.buzz / 100);
@@ -1688,6 +2011,7 @@ export class GameSimulation {
   }
 
   _getZoneLabel() {
+    if (this.boulevard?.isOutside(this.playerPos)) return 'BATUMI BOULEVARD';
     if (this.playerPos.z < -0.9) return 'MAIN BAR';
     if (this.playerPos.x < -3.3) return 'WEST BOOTHS';
     if (this.playerPos.x > 3.6 && this.playerPos.z < -2.0) return 'JUKEBOX CORNER';

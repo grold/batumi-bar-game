@@ -64,6 +64,16 @@
             </div>
           </div>
 
+          <div id="hud-hangover-block" class="meter-block hidden">
+            <div class="meter-header">
+              <span>HANGOVER</span>
+              <span id="hud-hangover-pct">0%</span>
+            </div>
+            <div class="meter-track">
+              <div id="hud-hangover-fill" class="meter-fill hangover"></div>
+            </div>
+          </div>
+
           <div id="hud-drink-card" class="drink-card hidden">
             <div class="drink-glass-icon" aria-hidden="true">
               <div id="hud-drink-liquid" class="drink-glass-liquid"></div>
@@ -119,7 +129,7 @@
           <p id="menu-quote" class="menu-quote"></p>
           <div id="menu-options" class="menu-options"></div>
           <div id="menu-footer" class="menu-footer">
-            <span>Keys <kbd>1</kbd>-<kbd>6</kbd> or Click</span>
+            <span>Keys <kbd>1</kbd>-<kbd>7</kbd> or Click</span>
             <span id="menu-cash">Cash: 120₾</span>
             <span><kbd>Esc</kbd> Close</span>
           </div>
@@ -186,7 +196,10 @@
             <div><span>Peak Stars</span><strong id="end-stars">0</strong></div>
             <div><span>Cash Left</span><strong id="end-cash">0₾</strong></div>
           </div>
-          <button id="restart-btn" type="button" class="btn-primary">ONE MORE ROUND (R)</button>
+          <div class="end-actions">
+            <button id="wake-btn" type="button" class="btn-primary hidden">WAKE UP ON BOULEVARD</button>
+            <button id="restart-btn" type="button" class="btn-primary">ONE MORE ROUND (R)</button>
+          </div>
         </div>
       </div>
     </div>

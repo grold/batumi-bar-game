@@ -51,13 +51,22 @@ body,
 }
 
 /* End-state slow-mo grayscale look */
+#game-root.state-wasting #scene-canvas {
+  filter: grayscale(calc(var(--wasting-gray, 0) * 0.95))
+    contrast(calc(1 + var(--wasting-gray, 0) * 0.18))
+    brightness(calc(1 - var(--wasting-gray, 0) * 0.36));
+  transition: none;
+}
+
 #game-root.state-wasted #scene-canvas,
 #game-root.state-busted #scene-canvas {
   filter: grayscale(0.95) contrast(1.18) brightness(0.62);
 }
 
+#game-root.state-wasting #bubbles-layer,
 #game-root.state-wasted #bubbles-layer,
 #game-root.state-busted #bubbles-layer,
+#game-root.state-wasting #hud,
 #game-root.state-wasted #hud,
 #game-root.state-busted #hud {
   opacity: 0;
@@ -68,19 +77,20 @@ body,
   display: none !important;
 }
 
-/* Drunk Overlay */
+/* Drunk & Hangover Overlay */
 #drunk-overlay {
   position: fixed;
   inset: 0;
   pointer-events: none;
   z-index: 5;
   --buzz: 0;
+  --hangover: 0;
 }
 
 .drunk-vignette {
   position: absolute;
   inset: -4%;
-  opacity: calc(var(--buzz) * 0.92);
+  opacity: calc(min(1, var(--buzz) * 0.92 + var(--hangover) * 0.55));
   background: radial-gradient(
     ellipse at center,
     transparent 38%,
@@ -93,7 +103,7 @@ body,
 .drunk-haze {
   position: absolute;
   inset: -8%;
-  opacity: calc(max(0, var(--buzz) - 0.2) * 0.55);
+  opacity: calc(max(0, var(--buzz) - 0.2) * 0.55 + var(--hangover) * 0.16);
   background: radial-gradient(
     circle at 35% 30%,
     rgba(255, 190, 82, 0.24),
@@ -111,8 +121,9 @@ body,
 .drunk-ghost {
   position: absolute;
   inset: 0;
-  opacity: calc(max(0, var(--buzz) - 0.42) * 0.46);
-  backdrop-filter: blur(calc(max(0, var(--buzz) - 0.32) * 5.5px));
+  opacity: calc(max(0, var(--buzz) - 0.42) * 0.46 + var(--hangover) * 0.22);
+  backdrop-filter: blur(calc(max(0, var(--buzz) - 0.32) * 5.5px + var(--hangover) * 1.4px))
+    saturate(calc(1 - var(--hangover) * 0.38));
   box-shadow: inset 0 0 110px rgba(255, 168, 52, 0.35);
 }
 
@@ -1083,6 +1094,23 @@ kbd {
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--muted);
+}
+
+.meter-fill.hangover {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #5d8499 0%, #9b7fa6 52%, #c99259 100%);
+  box-shadow: 0 0 10px rgba(155, 127, 166, 0.45);
+  transition: width 0.2s ease-out;
+}
+
+.end-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 4px;
 }
 
 .end-stats strong {

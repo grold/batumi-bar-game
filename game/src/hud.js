@@ -3,7 +3,7 @@ import * as THREE from 'three';
 const _proj = new THREE.Vector3();
 
 export class HudController {
-  constructor({ onCloseMenu, onRestart, onPlay, onResume, onToggleMute, onInteractClick }) {
+  constructor({ onCloseMenu, onRestart, onWakeUp, onPlay, onResume, onToggleMute, onInteractClick }) {
     this.root = document.getElementById('game-root');
     this.hud = document.getElementById('hud');
     this.titleScreen = document.getElementById('title-screen');
@@ -16,6 +16,9 @@ export class HudController {
     this.starEls = [...document.querySelectorAll('#hud-stars .star')];
     this.buzzPctEl = document.getElementById('hud-buzz-pct');
     this.buzzFillEl = document.getElementById('hud-buzz-fill');
+    this.hangoverBlock = document.getElementById('hud-hangover-block');
+    this.hangoverPctEl = document.getElementById('hud-hangover-pct');
+    this.hangoverFillEl = document.getElementById('hud-hangover-fill');
     this.drinkCard = document.getElementById('hud-drink-card');
     this.drinkLiquid = document.getElementById('hud-drink-liquid');
     this.drinkName = document.getElementById('hud-drink-name');
@@ -56,6 +59,8 @@ export class HudController {
     this.endPints = document.getElementById('end-pints');
     this.endStars = document.getElementById('end-stars');
     this.endCash = document.getElementById('end-cash');
+    this.wakeBtn = document.getElementById('wake-btn');
+    this.restartBtn = document.getElementById('restart-btn');
 
     this.activeMenuHandlers = [];
     this.bubbleEls = new Map();
@@ -64,7 +69,8 @@ export class HudController {
     document.getElementById('play-btn').addEventListener('click', () => onPlay?.());
     document.getElementById('resume-btn').addEventListener('click', () => onResume?.());
     document.getElementById('pause-restart-btn').addEventListener('click', () => onRestart?.());
-    document.getElementById('restart-btn').addEventListener('click', () => onRestart?.());
+    this.wakeBtn?.addEventListener('click', () => onWakeUp?.());
+    this.restartBtn.addEventListener('click', () => onRestart?.());
     this.menuCloseBtn.addEventListener('click', () => onCloseMenu?.());
     this.menuBackdrop.addEventListener('click', (e) => {
       if (e.target === this.menuBackdrop) onCloseMenu?.();
@@ -74,7 +80,7 @@ export class HudController {
   }
 
   setPhase(phase, stats = {}) {
-    this.root.classList.remove('state-title', 'state-playing', 'state-menu', 'state-paused', 'state-wasted', 'state-busted');
+    this.root.classList.remove('state-title', 'state-playing', 'state-menu', 'state-paused', 'state-wasting', 'state-wasted', 'state-busted');
     this.root.classList.add(`state-${phase}`);
 
     this.titleScreen.classList.toggle('hidden', phase !== 'title');
@@ -93,20 +99,34 @@ export class HudController {
       this.pauseStars.textContent = `${stats.starsInt ?? 0}`;
     }
 
+    if (phase === 'wasting') {
+      this.clearToasts();
+      this.root.style.setProperty('--wasting-gray', '0');
+    }
+
     if (phase === 'wasted' || phase === 'busted') {
       this.clearToasts();
       const isBusted = phase === 'busted';
       this.endHeadline.textContent = isBusted ? 'BUSTED' : 'WASTED';
       this.endHeadline.className = `end-headline ${isBusted ? 'busted' : 'wasted'}`;
-      this.endSubline.textContent = isBusted ? 'KICKED OUT BY BORIS • BATUMI' : 'CUT OFF AT 100% BUZZ';
+      this.endSubline.textContent = isBusted ? 'KICKED OUT BY BORIS • BATUMI' : 'BLACKED OUT AT 100% BUZZ';
       this.endFlavor.textContent = isBusted
         ? "Boris politely folds Valeko's MIRROR hoodie onto Batumi Boulevard."
-        : "Mikhail 'grold' hands Valeko a cold Borjomi and calls a cab past the Alphabet Tower.";
+        : "Valeko collapsed on the walnut floorboards. Wake up outside on Batumi Boulevard with a brutal hangover — or start a fresh night.";
       this.endRespect.textContent = `${stats.respect ?? 0}`;
       this.endPints.textContent = `${stats.pintsOrdered ?? 0}`;
       this.endStars.textContent = `${stats.peakStars ?? 0}`;
       this.endCash.textContent = `${stats.cash ?? 0}₾`;
+      if (this.wakeBtn) this.wakeBtn.classList.toggle('hidden', isBusted);
+      if (this.restartBtn) {
+        this.restartBtn.className = isBusted ? 'btn-primary' : 'btn-secondary';
+        this.restartBtn.textContent = isBusted ? 'ONE MORE ROUND (R)' : 'NEW NIGHT (R)';
+      }
     }
+  }
+
+  setWastingProgress(k) {
+    this.root.style.setProperty('--wasting-gray', Math.max(0, Math.min(1, k)).toFixed(3));
   }
 
   setMuteIcon(muted) {
@@ -182,7 +202,16 @@ export class HudController {
     const buzzPct = Math.round(state.buzz);
     this.buzzPctEl.textContent = `${buzzPct}%`;
     this.buzzFillEl.style.width = `${Math.min(100, Math.max(0, state.buzz))}%`;
-    this.locationText.textContent = `ПИНТА БАР • ბათუმი / ${zoneLabel}`;
+    const hangoverPct = Math.round(state.hangover || 0);
+    if (this.hangoverBlock) {
+      this.hangoverBlock.classList.toggle('hidden', hangoverPct <= 0);
+      this.hangoverPctEl.textContent = `${hangoverPct}%`;
+      this.hangoverFillEl.style.width = `${Math.min(100, Math.max(0, state.hangover || 0))}%`;
+    }
+    this.locationText.textContent =
+      zoneLabel === 'BATUMI BOULEVARD'
+        ? 'ბათუმი • BATUMI BOULEVARD'
+        : `ПИНТА БАР • ბათუმი / ${zoneLabel}`;
     this.trackBadge.textContent = `♪ ${trackName.toUpperCase()}`;
 
     const starsInt = Math.floor(state.heat);
@@ -194,13 +223,18 @@ export class HudController {
     this.alertOverlay.classList.toggle('active', chased && state.phase === 'playing');
     this.radarAlertTag.classList.toggle('hidden', !chased);
 
-    // Drunk overlay CSS variable scaling 0 -> 1
+    // Drunk & Hangover overlay CSS variables scaling 0 -> 1
     const buzzNorm = Math.min(1, Math.max(0, state.buzz / 100));
+    const hangoverNorm = Math.min(1, Math.max(0, (state.hangover || 0) / 100));
     this.drunkOverlay.style.setProperty('--buzz', buzzNorm.toFixed(3));
+    this.drunkOverlay.style.setProperty('--hangover', hangoverNorm.toFixed(3));
     if (state.phase === 'playing' && buzzNorm > 0.25) {
       const wobbleX = Math.sin(state.time * 1.9) * (buzzNorm - 0.22) * 5.0;
       const wobbleY = Math.cos(state.time * 2.4) * (buzzNorm - 0.22) * 3.0;
       this.drunkOverlay.style.transform = `translate(${wobbleX.toFixed(1)}px, ${wobbleY.toFixed(1)}px)`;
+    } else if (state.phase === 'playing' && hangoverNorm > 0.15) {
+      const hx = Math.sin(state.time * 0.9) * hangoverNorm * 1.8;
+      this.drunkOverlay.style.transform = `translate(${hx.toFixed(1)}px, 0)`;
     } else {
       this.drunkOverlay.style.transform = 'none';
     }
@@ -341,6 +375,14 @@ export class HudController {
     // Room floor
     drawPolyBox(layout.room.minX, layout.room.maxX, layout.room.minZ, layout.room.maxZ, '#352519', '#f2be60');
 
+    // Batumi Boulevard seafront terrace & Black Sea hint south of the door
+    drawPolyBox(-9.5, 9.5, 5.5, 16.2, '#2d323b', 'rgba(76,194,201,0.55)');
+    drawPolyBox(-14, 14, 16.2, 26, '#14315c', null);
+    // Boulevard benches
+    [[-4.2, 13.8], [3.8, 13.8]].forEach(([bx, bz]) => {
+      drawPolyBox(bx - 0.8, bx + 0.8, bz - 0.3, bz + 0.3, '#58412b', '#4cc2c9');
+    });
+
     // East twilight windows highlight
     const w1 = toRadar(layout.room.maxX, layout.room.minZ + 0.5);
     const w2 = toRadar(layout.room.maxX, layout.room.maxZ - 0.5);
@@ -388,6 +430,21 @@ export class HudController {
     const [jkX, jkY] = toRadar(5.8, -4.3);
     ctx.fillStyle = '#48d6e0';
     ctx.fillText('♪', jkX, jkY);
+
+    // Dartboard station (south wall x=-3.4, z=5.42) & Beer Pong cups (x=5.15, z=4.55)
+    const [dbX, dbY] = toRadar(-3.4, 5.15);
+    ctx.beginPath();
+    ctx.arc(dbX, dbY, 4.8, 0, Math.PI * 2);
+    ctx.fillStyle = '#e05344';
+    ctx.fill();
+    ctx.strokeStyle = '#fff3dd';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    const [bpX, bpY] = toRadar(5.15, 4.55);
+    ctx.fillStyle = '#ff6f5e';
+    ctx.font = 'bold 10px sans-serif';
+    ctx.fillText('●', bpX, bpY);
 
     // NPC Blips
     const blinkRed = Math.floor(state.time * 7) % 2 === 0;

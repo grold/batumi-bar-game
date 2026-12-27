@@ -7,9 +7,12 @@ import {
   preloadBeerModels,
 } from './assets.js';
 import { SoundEngine } from './audio.js';
+import { buildBarMiniGameProps } from './bar_props.js';
+import { buildBatumiBoulevard } from './boulevard.js';
 import { BEER_MENU } from './config.js';
 import { GameSimulation } from './gameplay.js';
 import { HudController } from './hud.js';
+import { MinigameManager } from './minigames.js';
 
 const NPC_FALLBACKS = {
   npc_bartender: { torsoColor: '#2d3138', sleeveColor: '#3a3f47', pantsColor: '#191a1c', hairColor: '#2f241d', apron: true, broad: true, scale: 1.02 },
@@ -34,15 +37,17 @@ async function boot() {
   scene.background = new THREE.Color('#142033'); // deep evening twilight beyond windows
   scene.fog = new THREE.FogExp2('#1f1814', 0.022);
 
-  const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 60);
+  const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 120);
 
   const sound = new SoundEngine();
+  const minigames = new MinigameManager(document.getElementById('game-root'), sound);
 
   let sim = null;
   const hud = new HudController({
     onPlay: () => sim?.startGame(),
     onResume: () => sim?.resumeGame(),
     onRestart: () => sim?.restartGame(),
+    onWakeUp: () => sim?.wakeUpOnBoulevard(),
     onCloseMenu: () => sim?.closeMenu(),
     onToggleMute: () => sim?.toggleMute(),
     onInteractClick: () => sim?.triggerInteract(),
@@ -88,8 +93,24 @@ async function boot() {
     };
   });
 
+  const barProps = buildBarMiniGameProps(scene);
+  if (Array.isArray(barProps.colliders)) {
+    layout.colliders.push(...barProps.colliders);
+  }
+  const boulevard = buildBatumiBoulevard(scene);
+
   const atmosphere = buildAtmosphere(scene, layout);
-  sim = new GameSimulation({ layout, player: playerActor, npcs, sound, hud, camera });
+  sim = new GameSimulation({
+    layout,
+    player: playerActor,
+    npcs,
+    sound,
+    hud,
+    camera,
+    barProps,
+    boulevard,
+    minigames,
+  });
 
   // Read-only state accessor for automated testing & quick inspection
   window.__pintaState = () => sim.getSnapshot();
@@ -118,7 +139,7 @@ async function boot() {
   let pointerMoved = false;
 
   canvas.addEventListener('mousedown', (e) => {
-    if (sim.phase !== 'playing') return;
+    if (sim.phase !== 'playing' || minigames.isOpen()) return;
     sound.unlock();
     sim.isDragging = true;
     pointerDownX = e.clientX;
@@ -136,6 +157,7 @@ async function boot() {
   });
 
   window.addEventListener('mousemove', (e) => {
+    if (minigames.isOpen()) return;
     if (document.pointerLockElement === canvas) {
       sim.handleMouseMove(e.movementX || 0, e.movementY || 0);
       return;
@@ -150,7 +172,7 @@ async function boot() {
   });
 
   canvas.addEventListener('dblclick', () => {
-    if (sim.phase !== 'playing') return;
+    if (sim.phase !== 'playing' || minigames.isOpen()) return;
     if (document.pointerLockElement === canvas) {
       document.exitPointerLock?.();
     } else {
@@ -179,6 +201,10 @@ async function boot() {
     const beatEnergy = sound.decayBeat(dt);
     atmosphere.update(now * 0.001, beatEnergy, sound.trackIndex);
     sim.update(dt);
+    // Soften indoor fog automatically when stepping onto the Batumi Boulevard terrace
+    const outside = boulevard.isOutside(sim.playerPos);
+    const targetDensity = outside ? 0.0038 : 0.022;
+    scene.fog.density += (targetDensity - scene.fog.density) * Math.min(1, dt * 6.0);
     renderer.render(scene, camera);
   }
   requestAnimationFrame(frame);
