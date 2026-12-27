@@ -28,7 +28,96 @@ let cachedStatus = {
   index: 0,
   queueLength: 0,
   shuffle: false,
+  hasArt: false,
+  artKey: '',
 };
+
+let cachedArtUrl = '';
+const artCache = new Map(); // url -> { buf, contentType, ts }
+const ART_CACHE_MAX = 24;
+const ART_MAX_BYTES = 2 * 1024 * 1024;
+const ALLOWED_ART_HOSTS = [
+  'avatars.yandex.net',
+  'cdn-image.zvuk.com',
+  'i.scdn.co',
+  'i.ytimg.com',
+];
+
+function isAllowedArtUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== 'https:') return false;
+    const h = u.hostname.toLowerCase();
+    return (
+      ALLOWED_ART_HOSTS.includes(h) ||
+      h.endsWith('.mzstatic.com') ||
+      h.endsWith('.sndcdn.com')
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function resolveCurrentArtUrl(track, queueIndex) {
+  if (isAllowedArtUrl(track?.album_art_url)) return track.album_art_url;
+  try {
+    const q = await runCliampCall('queue.list', { offset: Math.max(0, queueIndex), limit: 1 });
+    const item = Array.isArray(q.items) ? q.items[0] : null;
+    if (item && Number(item.index) === Number(queueIndex) && isAllowedArtUrl(item.album_art_url)) {
+      return item.album_art_url;
+    }
+  } catch {}
+  return '';
+}
+
+async function fetchArtBuffer(rawUrl, hops = 0) {
+  if (!isAllowedArtUrl(rawUrl) || hops > 2) {
+    throw new Error('Disallowed art URL');
+  }
+  const hit = artCache.get(rawUrl);
+  if (hit && Date.now() - hit.ts < 10 * 60 * 1000) return hit;
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 5000);
+  try {
+    const r = await fetch(rawUrl, { signal: ctrl.signal, redirect: 'manual' });
+    if (r.status >= 300 && r.status < 400) {
+      const loc = r.headers.get('location');
+      if (!loc) throw new Error('Redirect without location');
+      const nextUrl = new URL(loc, rawUrl).toString();
+      return fetchArtBuffer(nextUrl, hops + 1);
+    }
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const ct = (r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (!ct.startsWith('image/')) throw new Error('Not an image');
+    const cl = Number(r.headers.get('content-length') || 0);
+    if (cl > ART_MAX_BYTES) throw new Error('Image too large');
+    const chunks = [];
+    let total = 0;
+    const reader = r.body?.getReader();
+    if (!reader) throw new Error('Empty body');
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > ART_MAX_BYTES) {
+        await reader.cancel();
+        throw new Error('Image exceeded size limit');
+      }
+      chunks.push(Buffer.from(value));
+    }
+    const entry = { buf: Buffer.concat(chunks), contentType: ct, ts: Date.now() };
+    artCache.set(rawUrl, entry);
+    if (artCache.size > ART_CACHE_MAX) {
+      const oldestKey = artCache.keys().next().value;
+      artCache.delete(oldestKey);
+    }
+    return entry;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** @type {Set<http.ServerResponse>} */
 const clients = new Set();
@@ -41,7 +130,12 @@ let pipelineActive = false;
 function pollCliampStatus() {
   execFile('cliamp', ['status', '--json'], { timeout: 1800, maxBuffer: 256 * 1024 }, (err, stdout) => {
     if (err || !stdout) {
-      cachedStatus = { online: false, state: 'offline', title: '', artist: '', album: '', position: 0, duration: 0 };
+      cachedArtUrl = '';
+      cachedStatus = {
+        online: false, state: 'offline', title: '', artist: '', album: '',
+        position: 0, duration: 0, index: 0, queueLength: 0, shuffle: false,
+        hasArt: false, artKey: '',
+      };
       return;
     }
     try {
@@ -50,6 +144,19 @@ function pollCliampStatus() {
       const player = data.player || {};
       const queue = data.queue || {};
       const settings = data.settings || {};
+      const qIdx = Number(queue.index ?? track.index ?? 0);
+      const artKey = `${qIdx}:${String(track.artist || '')}:${String(track.title || '')}`;
+      if (isAllowedArtUrl(track.album_art_url)) {
+        cachedArtUrl = track.album_art_url;
+      } else if (artKey !== cachedStatus.artKey) {
+        cachedArtUrl = '';
+        resolveCurrentArtUrl(track, qIdx).then((u) => {
+          if (cachedStatus.artKey === artKey && u) {
+            cachedArtUrl = u;
+            cachedStatus.hasArt = true;
+          }
+        });
+      }
       cachedStatus = {
         online: true,
         state: String(player.state || 'stopped'),
@@ -58,14 +165,18 @@ function pollCliampStatus() {
         album: String(track.album || ''),
         position: Number(player.position || 0),
         duration: Number(player.duration || track.duration || 0),
-        index: Number(queue.index ?? track.index ?? 0),
+        index: qIdx,
         queueLength: Number(queue.length || 0),
         shuffle: Boolean(queue.shuffle ?? settings.shuffle ?? false),
+        hasArt: Boolean(cachedArtUrl),
+        artKey,
       };
     } catch {
+      cachedArtUrl = '';
       cachedStatus = {
         online: false, state: 'offline', title: '', artist: '', album: '',
         position: 0, duration: 0, index: 0, queueLength: 0, shuffle: false,
+        hasArt: false, artKey: '',
       };
     }
   });
@@ -239,6 +350,27 @@ const server = http.createServer(async (req, res) => {
       'Cache-Control': 'no-store',
     });
     res.end(body);
+    return;
+  }
+
+  if (req.method === 'GET' && url === '/api/cliamp/art') {
+    if (!cachedArtUrl) {
+      res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ error: 'No album art for current track' }));
+      return;
+    }
+    try {
+      const entry = await fetchArtBuffer(cachedArtUrl);
+      res.writeHead(200, {
+        'Content-Type': entry.contentType,
+        'Content-Length': entry.buf.byteLength,
+        'Cache-Control': 'public, max-age=120',
+      });
+      res.end(entry.buf);
+    } catch {
+      res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ error: 'Album art fetch failed' }));
+    }
     return;
   }
 
