@@ -1,0 +1,27 @@
+# Pinta Bar Batumi — Security & Threat Model
+
+Documenting what is intentionally exposed vs strictly local stops agents from either weakening real boundaries or breaking dev/test conveniences.
+
+## Asset & Process Boundaries
+
+### 1. `game/cliamp-stream.mjs` + Vite `/api/cliamp` proxy
+- **Network reach:** `cliamp-stream.mjs` itself listens strictly on `127.0.0.1:5174`, **but** `start.sh` runs `vite preview --host 0.0.0.0 --port 5173` (optional external hosts configured via `VITE_ALLOWED_HOSTS` in `game/vite.config.js` and `PUBLIC_URL` in `start.sh`), and Vite proxies `/api/cliamp/*` straight to `127.0.0.1:5174`.
+- **Safe today:**
+  - Captures strictly the PipeWire target `alsa_playback.cliamp` (no mic, browser, or desktop audio).
+  - `/api/cliamp/queue` strips local file paths and provider tokens, exposing only display metadata.
+  - `POST /api/cliamp/control` uses `execFile('cliamp', ...)` (no shell interpolation) and validates an allowlisted action + integer track index `[0, 499]`.
+- **Open exposure to decide deliberately:**
+  - `POST /api/cliamp/control` (`toggle`, `next`, `prev`, `shuffle`, `play`) currently has **no authentication, Origin check, or rate limit**, so anyone who can reach your exposed `VITE_ALLOWED_HOSTS` host (or LAN `:5173`) can skip/pause the host's local `cliamp` playback.
+  - Keep it unauthenticated only if shared play with trusted friends is intended; otherwise gate `POST /api/cliamp/control` behind a shared token header, Origin check, or reverse-proxy auth while keeping `GET /status` and `GET /stream` read-only.
+
+### 2. `blender/live_bridge.py` & `blender/send.py`
+- **Strictly local dev tool:** Polls `blender/queue/*.py` and runs `exec()` inside Blender's Python process.
+- Never expose `blender/queue/` over HTTP, sync it via untrusted shared folders, or run it in CI/public containers. Prefer the `blender_blender` MCP when connected.
+
+### 3. Client test hooks (`window.__pintaState`, `window.__pintaInfo`)
+- Intentionally read-only snapshots (gameplay counters, camera/player position, model fallback flags, `renderer.info` stats).
+- Contain no secrets, credentials, or mutation endpoints; **do not delete** them during cleanup or security hardening.
+
+### 4. Repository hygiene
+- Never commit `.env`, credentials, router backups, logs, personal reference photos, or `node_modules/` (see `.gitignore`).
+- Source reference photos and cropped face textures/previews stay strictly local (ignored by `.gitignore`); exported game models live under `game/public/models/`.
