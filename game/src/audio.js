@@ -32,10 +32,14 @@ export class SoundEngine {
       title: '',
       artist: '',
       album: '',
+      position: 0,
+      duration: 0,
       index: 0,
       queueLength: 0,
       shuffle: false,
       listeners: 0,
+      hasArt: false,
+      artKey: '',
     };
     this._pollCliamp();
     this._statusTimer = setInterval(() => this._pollCliamp(), 3000);
@@ -52,15 +56,20 @@ export class SoundEngine {
         title: String(data.title || ''),
         artist: String(data.artist || ''),
         album: String(data.album || ''),
+        position: Number(data.position || 0),
+        duration: Number(data.duration || 0),
         index: Number(data.index || 0),
         queueLength: Number(data.queueLength || 0),
         shuffle: Boolean(data.shuffle),
         listeners: Number(data.listeners || 0),
+        hasArt: Boolean(data.hasArt),
+        artKey: String(data.artKey || ''),
       };
     } catch {
       this.cliampStatus = {
         online: false, state: 'offline', title: '', artist: '', album: '',
-        index: 0, queueLength: 0, shuffle: false, listeners: 0,
+        position: 0, duration: 0, index: 0, queueLength: 0, shuffle: false,
+        listeners: 0, hasArt: false, artKey: '',
       };
     }
   }

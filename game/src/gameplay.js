@@ -19,13 +19,42 @@ function angleLerp(current, target, alpha) {
 }
 
 export class GameSimulation {
-  constructor({ layout, player, npcs, sound, hud, camera, barProps = null, boulevard = null, minigames = null }) {
+  constructor({
+    layout,
+    player,
+    npcs,
+    sound,
+    hud,
+    camera,
+    barProps = null,
+    boulevard = null,
+    minigames = null,
+    npcProps = null,
+    boothSeating = null,
+    brawl = null,
+    mediaScreens = null,
+    multiplayer = null,
+    touch = null,
+  }) {
     this.layout = layout;
     this.player = player; // { root, handSocket, height, anim, isFallback, modelOffset }
     this.npcs = npcs; // array of { id, name, role, pos: Vector3, homePos: Vector3, yaw, homeYaw, actor, bubbleCooldown, talkingTimer }
     this.barProps = barProps;
     this.boulevard = boulevard;
     this.minigames = minigames;
+    this.npcProps = npcProps;
+    this.boothSeating = boothSeating;
+    this.brawl = brawl;
+    this.mediaScreens = mediaScreens;
+    this.multiplayer = multiplayer;
+    this.touch = touch;
+    this.seatedSeat = null;
+    this.lastAnimName = 'Idle';
+    this.wastingKind = 'wasted';
+    this.koBy = '';
+    this.vDownTime = 0;
+    this.vHoldTimer = null;
+    this.vDidBlock = false;
     for (const npc of this.npcs) {
       if (npc.patrolIndex === undefined) npc.patrolIndex = 0;
       if (npc.patrolPause === undefined) npc.patrolPause = 0.8 + Math.random() * 2.2;
@@ -97,14 +126,27 @@ export class GameSimulation {
     this.hud.setPhase('title');
   }
 
+  getTracks() {
+    return JUKEBOX_TRACKS;
+  }
+
   // Expose minimal read-only state for testing & verification
   getSnapshot() {
+    const bs = this.brawl ? this.brawl.getState() : null;
     return {
       phase: this.phase,
       cash: this.cash,
       respect: Math.round(this.respect),
       buzz: Number(this.buzz.toFixed(1)),
       hangover: Number(this.hangover.toFixed(1)),
+      hp: Math.round(bs ? bs.health : 100),
+      maxHp: bs ? bs.maxHealth : 100,
+      blocking: Boolean(bs?.blocking),
+      dodging: Boolean(bs?.dodging),
+      activeFighters: bs ? bs.activeFighters : [],
+      seated: Boolean(this.seatedSeat),
+      seatedId: this.seatedSeat ? this.seatedSeat.id : null,
+      mpPlayers: this.multiplayer ? this.multiplayer.getRemotePlayers().length : 0,
       outside: this.boulevard ? this.boulevard.isOutside(this.playerPos) : false,
       heat: Number(this.heat.toFixed(2)),
       stars: Math.floor(this.heat),
@@ -163,6 +205,10 @@ export class GameSimulation {
     this.heat = 0;
     this.isCrawling = false;
     this.crawlPoseBlend = 0;
+    this.standUp(true);
+    this.brawl?.reset();
+    this.wastingKind = 'wasted';
+    this.koBy = '';
     resetRagdollPose(this.player);
     this.peakStars = 0;
     this.pintsOrdered = 0;
@@ -201,6 +247,7 @@ export class GameSimulation {
     if (this.phase !== 'playing') return;
     if (document.pointerLockElement) document.exitPointerLock?.();
     this.keys.clear();
+    this.setBlocking(false);
     this.phase = 'paused';
     this.hud.setPhase('paused', {
       cash: this.cash,
@@ -208,6 +255,121 @@ export class GameSimulation {
       buzz: this.buzz,
       starsInt: Math.floor(this.heat),
     });
+  }
+
+  togglePause() {
+    if (this.phase === 'playing') this.pauseGame();
+    else if (this.phase === 'paused') this.resumeGame();
+  }
+
+  sitInSeat(seat) {
+    if (!seat || !this.boothSeating) return;
+    this.setBlocking(false);
+    this.keys.clear();
+    this.isCrawling = false;
+    this.crawlPoseBlend = 0;
+    this.seatedSeat = seat;
+    this.playerPos.set(seat.pos[0], 0, seat.pos[2]);
+    this.playerYaw = seat.yaw;
+    this.hud.pushToast(seat.isHeroPhoto ? 'HERO BOOTH #2 • გაუმარჯოს!' : 'SEATED • [E] STAND, [F] DRINK', 'default', 2.4);
+    this.sound.playUiTick();
+  }
+
+  standUp(silent = false) {
+    if (!this.seatedSeat) return;
+    const seat = this.seatedSeat;
+    this.seatedSeat = null;
+    this.boothSeating?.clearSeatedPose(this.player);
+    this.playerPos.set(seat.standPos[0], 0, seat.standPos[2]);
+    this.playerYaw = Math.PI * 0.5;
+    if (!silent) {
+      this.sound.playUiTick();
+      this.hud.pushToast('STOOD UP', 'default', 1.4);
+    }
+  }
+
+  _getCombinedMoveInput() {
+    let inFwd = 0;
+    let inRight = 0;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) inFwd += 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) inFwd -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) inRight += 1;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) inRight -= 1;
+    let touchSprint = false;
+    if (this.touch) {
+      const mv = this.touch.getMoveVector();
+      inFwd += mv.y || 0;
+      inRight += mv.x || 0;
+      touchSprint = Boolean(mv.sprint);
+    }
+    const mag = Math.hypot(inFwd, inRight);
+    if (mag > 1) {
+      inFwd /= mag;
+      inRight /= mag;
+    }
+    const sprinting = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || touchSprint;
+    return { inFwd, inRight, moving: mag > 0.05, sprinting };
+  }
+
+  triggerDodgeInput() {
+    if (this.phase !== 'playing' || this.seatedSeat || this.isCrawling || !this.brawl) return;
+    const { inFwd, inRight, moving } = this._getCombinedMoveInput();
+    if (!moving) return;
+    const fwdX = -Math.sin(this.cameraYaw);
+    const fwdZ = -Math.cos(this.cameraYaw);
+    const rightX = Math.cos(this.cameraYaw);
+    const rightZ = -Math.sin(this.cameraYaw);
+    const dx = fwdX * inFwd + rightX * inRight;
+    const dz = fwdZ * inFwd + rightZ * inRight;
+    const res = this.brawl.triggerDodge(dx, dz, this.playerYaw);
+    if (res?.started) {
+      this.sound.playUiTick();
+    }
+  }
+
+  setBlocking(active) {
+    if (!this.brawl) return;
+    const ok = Boolean(active) && this.phase === 'playing' && !this.seatedSeat && !this.isCrawling;
+    this.brawl.setBlocking(ok);
+  }
+
+  handleRemoteEvent(ev) {
+    if (!ev || !ev.kind) return;
+    if (ev.kind === 'jukebox' && Number.isInteger(ev.trackIndex)) {
+      this.sound.setTrack(ev.trackIndex, true);
+      const label = this.sound.getTrackLabel(JUKEBOX_TRACKS);
+      this.hud.pushToast(`FRIEND PLAYED: ${label.toUpperCase()}`, 'default', 2.4);
+    } else if (ev.kind === 'bubble' && ev.text) {
+      const rp = this.multiplayer?.getRemotePlayers().find((p) => p.id === ev.id);
+      if (rp) {
+        const bid = `mp-${ev.id}`;
+        const existing = this.bubbles.find((b) => b.id === bid);
+        const entry = {
+          id: bid,
+          speaker: rp.name || 'Friend',
+          text: String(ev.text).slice(0, 80),
+          kind: 'npc',
+          x: rp.x,
+          y: 2.05,
+          z: rp.z,
+          ttl: 3.0,
+        };
+        if (existing) Object.assign(existing, entry);
+        else this.bubbles.push(entry);
+      }
+    } else if (ev.kind === 'punch' && Number.isFinite(ev.x) && Number.isFinite(ev.z)) {
+      const dist = Math.hypot(this.playerPos.x - ev.x, this.playerPos.z - ev.z);
+      if (dist < 4.5) {
+        this.brawl?.spawnImpactBurst(new THREE.Vector3(ev.x, 1.25, ev.z), 0xffa64d, 8);
+        this.sound.playPunchSwing();
+      }
+    } else if (ev.kind === 'drink' && Number.isFinite(ev.x) && Number.isFinite(ev.z)) {
+      if (Math.hypot(this.playerPos.x - ev.x, this.playerPos.z - ev.z) < 4.5) {
+        this.sound.playGlassClink();
+      }
+    } else if (ev.kind === 'join' && ev.name) {
+      this.hud.pushToast(`${String(ev.name).slice(0, 18)} JOINED THE BAR`, 'success', 2.4);
+    }
   }
 
   resumeGame() {
@@ -287,14 +449,32 @@ export class GameSimulation {
       this.drinkSip();
     } else if (code === 'KeyH' && !e.repeat) {
       this.waveTimer = 1.4;
+      this.multiplayer?.sendEvent('wave', { x: this.playerPos.x, z: this.playerPos.z });
       this.spawnPlayerBubble(this.buzz > 45 ? 'Heyyy legend!' : 'Cheers, folks!');
     } else if (code === 'KeyG' && !e.repeat) {
       this.triggerPunch();
+    } else if (code === 'KeyV' && !e.repeat && !this.seatedSeat) {
+      this.vDownTime = performance.now();
+      this.vDidBlock = false;
+      const { moving } = this._getCombinedMoveInput();
+      if (moving) {
+        this.triggerDodgeInput();
+      }
+      if (this.vHoldTimer) clearTimeout(this.vHoldTimer);
+      this.vHoldTimer = setTimeout(() => {
+        this.vHoldTimer = null;
+        this.vDidBlock = true;
+        this.setBlocking(true);
+      }, moving ? 180 : 40);
     }
   }
 
   triggerPunch() {
     if (this.phase !== 'playing' || this.punchCooldown > 0) return;
+    if (this.seatedSeat) {
+      this.hud.pushToast('STAND UP [E] TO THROW HANDS!', 'default', 1.4);
+      return;
+    }
     if (this.isCrawling) {
       this.punchCooldown = 0.7;
       this.cameraShake = 0.08;
@@ -307,6 +487,7 @@ export class GameSimulation {
     this.punchCooldown = 0.58;
     this.punchHitPending = true;
     this.sound.playPunchSwing();
+    this.multiplayer?.sendEvent('punch', { x: this.playerPos.x, z: this.playerPos.z });
   }
 
   _resolvePunchImpact() {
@@ -360,16 +541,30 @@ export class GameSimulation {
     this.spawnBubble(hitNpc, hitNpc.name, line, hitNpc.id === 'npc_bouncer' ? 'bouncer' : 'npc', 3.4);
     this.addHeat(rx.stars, rx.toast);
 
-    // Bonus outrage behaviors
+    // Bonus outrage behaviors + BrawlSystem fighter/bystander orchestration
+    if (this.brawl) {
+      this.brawl.onPlayerPunchedNpc(hitNpc, this.npcs, this.playerPos);
+    }
     if (hitNpc.id === 'npc_jukebox') {
       this.sound.nextTrack();
-    } else if (hitNpc.id === 'npc_bouncer') {
+      this.multiplayer?.sendEvent('jukebox', { trackIndex: this.sound.trackIndex });
+    } else if (hitNpc.id === 'npc_bouncer' && !this.brawl) {
       hitNpc.counterTimer = 0.45;
     }
   }
 
   handleKeyUp(e) {
     this.keys.delete(e.code);
+    if (e.code === 'KeyV') {
+      if (this.vHoldTimer) {
+        clearTimeout(this.vHoldTimer);
+        this.vHoldTimer = null;
+      }
+      if (!this.vDidBlock && performance.now() - this.vDownTime < 180) {
+        this.triggerDodgeInput();
+      }
+      this.setBlocking(false);
+    }
   }
 
   handleMouseMove(dx, dy) {
@@ -510,6 +705,7 @@ export class GameSimulation {
 
     this.sound.playGulp();
     this.drinkTimer = 1.05;
+    this.multiplayer?.sendEvent('drink', { x: this.playerPos.x, z: this.playerPos.z });
     this.heldDrink.sipsLeft -= 1;
     const ratio = this.heldDrink.sipsLeft / this.heldDrink.maxSips;
     if (this.heldDrink.instance) {
@@ -589,13 +785,17 @@ export class GameSimulation {
     }
   }
 
-  triggerWastedSequence() {
+  triggerWastedSequence(kind = 'wasted', koBy = '') {
     if (this.phase === 'wasting' || this.phase === 'wasted' || this.phase === 'busted') return;
     if (document.pointerLockElement) document.exitPointerLock?.();
+    this.standUp(true);
+    this.setBlocking(false);
     this.clearHeldDrink();
     this.keys.clear();
     this.isCrawling = false;
     this.crawlPoseBlend = 0;
+    this.wastingKind = kind;
+    this.koBy = koBy || '';
     this.wastingTimer = 0;
     this.phase = 'wasting';
     this.sound.playEndDrop('wasted');
@@ -607,8 +807,11 @@ export class GameSimulation {
       this.restartGame();
       return;
     }
+    const wasKo = this.wastingKind === 'ko';
     this.sound.unlock();
     this.sound.restoreMusic();
+    this.standUp(true);
+    this.brawl?.reset();
     resetRagdollPose(this.player);
     this.clearHeldDrink();
     this.keys.clear();
@@ -617,7 +820,9 @@ export class GameSimulation {
     this.bouncerChasing = false;
     this.isCrawling = false;
     this.crawlPoseBlend = 0;
-    this.hangover = 100;
+    this.hangover = wasKo ? Math.min(100, this.hangover + 45) : 100;
+    this.wastingKind = 'wasted';
+    this.koBy = '';
     this.playerPos.set(...this.boulevard.wakePos);
     this.playerYaw = this.boulevard.wakeYaw;
     this.cameraYaw = this.boulevard.wakeYaw;
@@ -626,13 +831,21 @@ export class GameSimulation {
     this.bubbles = [];
     this.phase = 'playing';
     this.hud.setPhase('playing');
-    this.hud.pushToast('Woke up on Batumi Boulevard — grab sea air or Borjomi!', 'default', 4.0);
-    this.spawnPlayerBubble('Ugh... my head... is that the Alphabet Tower?!', 3.6);
+    this.hud.pushToast(
+      wasKo
+        ? 'Tossed onto Batumi Boulevard — grab sea air or Borjomi!'
+        : 'Woke up on Batumi Boulevard — grab sea air or Borjomi!',
+      'default',
+      4.0
+    );
+    this.spawnPlayerBubble(wasKo ? 'Oof... that bouncer hits like a tank...' : 'Ugh... my head... is that the Alphabet Tower?!', 3.6);
   }
 
   triggerEnd(kind) {
     if (this.phase === 'wasted' || this.phase === 'busted') return;
     if (document.pointerLockElement) document.exitPointerLock?.();
+    this.standUp(true);
+    this.setBlocking(false);
     this.phase = kind;
     this.keys.clear();
     this.sound.playEndDrop(kind);
@@ -641,11 +854,15 @@ export class GameSimulation {
       pintsOrdered: this.pintsOrdered,
       peakStars: this.peakStars,
       cash: this.cash,
+      koBy: kind === 'wasted' && this.wastingKind === 'ko' ? this.koBy : '',
     });
   }
 
   // ---------- Interactions ----------
   _findClosestPrompt() {
+    if (this.seatedSeat) {
+      return { id: 'seat_stand', type: 'seat_stand', label: 'Stand Up', seat: this.seatedSeat, dist: 0 };
+    }
     let best = null;
     let bestDist = Infinity;
 
@@ -691,6 +908,18 @@ export class GameSimulation {
       const dz = this.playerPos.z - item.pos[2];
       const d = Math.hypot(dx, dz);
       const r = item.radius || 2.2;
+      if (d <= r && d < bestDist) {
+        best = { ...item, dist: d };
+        bestDist = d;
+      }
+    }
+
+    // Booth seating interactables (west burgundy booths + Hero Photo Booth #2)
+    for (const item of this.boothSeating?.interactables || []) {
+      const dx = this.playerPos.x - item.pos[0];
+      const dz = this.playerPos.z - item.pos[2];
+      const d = Math.hypot(dx, dz);
+      const r = item.radius || 1.9;
       if (d <= r && d < bestDist) {
         best = { ...item, dist: d };
         bestDist = d;
@@ -772,6 +1001,11 @@ export class GameSimulation {
       this._openBetMenu('darts');
     } else if (p.type === 'beer_pong') {
       this._openBetMenu('beer_pong');
+    } else if (p.type === 'seat' && this.boothSeating) {
+      const seat = this.boothSeating.getSeat(p.seatId);
+      if (seat) this.sitInSeat(seat);
+    } else if (p.type === 'seat_stand') {
+      this.standUp();
     } else if (p.type === 'npc' && p.npc) {
       this._openNpcMenu(p.npc);
     }
@@ -876,9 +1110,14 @@ export class GameSimulation {
         if (beer.starsDelta < 0) {
           this.heat = Math.max(0, this.heat + beer.starsDelta);
         }
-        if (beer.isWater && this.hangover > 0) {
-          this.hangover = Math.max(0, this.hangover - 65);
-          this.hud.pushToast('BORJOMI & KHACHAPURI! -65% HANGOVER', 'success', 3.0);
+        if (beer.isWater) {
+          this.brawl?.heal(35);
+          if (this.hangover > 0) {
+            this.hangover = Math.max(0, this.hangover - 65);
+            this.hud.pushToast('BORJOMI & KHACHAPURI! +35 HP • -65% HANGOVER', 'success', 3.0);
+          } else {
+            this.hud.pushToast('BORJOMI & KHACHAPURI! +35 HP', 'success', 2.4);
+          }
         } else {
           this.hud.pushToast(`ORDER PLACED: ${beer.name.toUpperCase()}`, 'success', 2.4);
         }
@@ -944,6 +1183,7 @@ export class GameSimulation {
       badgeClass: 'gold',
       onSelect: () => {
         this.sound.setTrack(0, true);
+        this.multiplayer?.sendEvent('jukebox', { trackIndex: 0 });
         this.addRespect(4);
         this.hud.pushToast(`NOW PLAYING: ${this.sound.getTrackLabel(JUKEBOX_TRACKS).toUpperCase()}`, 'default', 2.6);
         const lena = this.npcs.find((n) => n.id === 'npc_jukebox');
@@ -973,6 +1213,7 @@ export class GameSimulation {
         badgeClass: 'gold',
         onSelect: () => {
           this.sound.setTrack(t.id, true);
+          this.multiplayer?.sendEvent('jukebox', { trackIndex: t.id });
           this.addRespect(4);
           this.hud.pushToast(`NOW PLAYING: ${t.name.toUpperCase()}`, 'default', 2.4);
           const lena = this.npcs.find((n) => n.id === 'npc_jukebox');
@@ -1354,6 +1595,7 @@ export class GameSimulation {
           badge: '♪ NEXT',
           onSelect: () => {
             this.sound.nextTrack();
+            this.multiplayer?.sendEvent('jukebox', { trackIndex: this.sound.trackIndex });
             const label = this.sound.getTrackLabel(JUKEBOX_TRACKS);
             this.hud.pushToast(`♪ ${label.toUpperCase()}`, 'default', 2.4);
             this.spawnBubble(npc, 'Lena', `Switching to ${label}!`, 'npc', 3.0);
@@ -1491,6 +1733,7 @@ export class GameSimulation {
     };
     if (existing) Object.assign(existing, entry);
     else this.bubbles.push(entry);
+    this.multiplayer?.sendEvent('bubble', { text });
   }
 
   // ---------- Main Update Loop ----------
@@ -1564,18 +1807,36 @@ export class GameSimulation {
     }
 
     this.barProps?.update(this.time, this.playerPos);
+    this.boothSeating?.update(this.time, this.playerPos, this.seatedSeat?.id || null);
     const isOutside = this.boulevard ? this.boulevard.isOutside(this.playerPos) : false;
     this.boulevard?.update(this.time, isOutside, this.hangover / 100);
 
     if (this.phase !== 'wasted' && this.phase !== 'busted') {
       this._syncTransforms(dt);
+      if (this.seatedSeat) {
+        const drinkAlpha = this.drinkTimer > 0 ? Math.sin((this.drinkTimer / 1.05) * Math.PI) : 0;
+        this.boothSeating?.applySeatedPose(this.player, this.seatedSeat, drinkAlpha, this.time);
+      }
       this._updateFollowCamera(dt);
+    }
+
+    if (this.phase === 'playing' || this.phase === 'menu') {
+      this.multiplayer?.sendState({
+        x: this.playerPos.x,
+        y: this.seatedSeat ? this.seatedSeat.pos[1] : 0,
+        z: this.playerPos.z,
+        yaw: this.playerYaw,
+        anim: this.lastAnimName,
+        buzz: this.buzz,
+        sitting: Boolean(this.seatedSeat),
+        outside: isOutside,
+      });
     }
 
     const trackLabel = this.sound.getTrackLabel(JUKEBOX_TRACKS);
     const zoneLabel = this._getZoneLabel();
     this.hud.updateStats(this, trackLabel, zoneLabel);
-    this.hud.drawRadar(this.layout, this, this.npcs);
+    this.hud.drawRadar(this.layout, this, this.npcs, this.multiplayer?.getRemotePlayers() || []);
     this.hud.updateBubbles(this.bubbles, this.camera, window.innerWidth, window.innerHeight);
   }
 
@@ -1629,69 +1890,74 @@ export class GameSimulation {
       Math.min(1, dt * 4.5)
     );
 
-    // Movement input relative to camera yaw
-    let inFwd = 0;
-    let inRight = 0;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) inFwd += 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) inFwd -= 1;
-    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) inRight += 1;
-    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) inRight -= 1;
-
-    const moving = inFwd !== 0 || inRight !== 0;
-    const sprinting = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    // Movement input relative to camera yaw (keyboard + mobile touch joystick)
+    const { inFwd, inRight, moving: rawMoving, sprinting } = this._getCombinedMoveInput();
+    const moving = !this.seatedSeat && rawMoving;
     const drunkNorm = Math.min(1, this.buzz / 100);
+    const bsNow = this.brawl ? this.brawl.getState() : null;
 
-    let moveX = 0;
-    let moveZ = 0;
-    if (moving) {
-      const fwdX = -Math.sin(this.cameraYaw);
-      const fwdZ = -Math.cos(this.cameraYaw);
-      const rightX = Math.cos(this.cameraYaw);
-      const rightZ = -Math.sin(this.cameraYaw);
-      moveX = fwdX * inFwd + rightX * inRight;
-      moveZ = fwdZ * inFwd + rightZ * inRight;
-      const len = Math.hypot(moveX, moveZ) || 1;
-      moveX /= len;
-      moveZ /= len;
-
-      // Drunken stumble lateral drift!
-      if (drunkNorm > 0.28) {
-        this.stumblePhase += dt * (sprinting ? 4.4 : 3.0);
-        const drift = Math.sin(this.stumblePhase) * (drunkNorm - 0.25) * (sprinting ? 0.52 : 0.34);
-        const perpX = -moveZ;
-        const perpZ = moveX;
-        moveX += perpX * drift;
-        moveZ += perpZ * drift;
-        const nLen = Math.hypot(moveX, moveZ) || 1;
-        moveX /= nLen;
-        moveZ /= nLen;
-      }
-
-      const baseSpeed = this.isCrawling
-        ? sprinting
-          ? GAME_TUNING.crawlSprintSpeed
-          : GAME_TUNING.crawlSpeed
-        : sprinting
-          ? GAME_TUNING.sprintSpeed * (this.hangover > 0 ? 0.78 : 1.0)
-          : GAME_TUNING.walkSpeed;
-      const speed = baseSpeed * (1 - (this.isCrawling ? 0 : drunkNorm * 0.12));
-      this.playerPos.x += moveX * speed * dt;
-      this.playerPos.z += moveZ * speed * dt;
-
-      const targetYaw = Math.atan2(-moveX, -moveZ);
-      this.playerYaw = angleLerp(this.playerYaw, targetYaw, Math.min(1, dt * 11));
-
-      this.stepTimer -= dt;
-      if (this.stepTimer <= 0) {
-        this.sound.playFootstep(drunkNorm, sprinting);
-        this.stepTimer = (sprinting ? 0.27 : 0.39) + (drunkNorm > 0.4 ? (Math.random() - 0.5) * 0.11 : 0);
-      }
-    } else {
+    if (this.seatedSeat) {
+      // Allow drinking & waving while seated; keep player locked to cushion
       this.stepTimer = 0.08;
+    } else if (bsNow?.dodging) {
+      this.playerPos.x += bsNow.dodgeVelX * dt;
+      this.playerPos.z += bsNow.dodgeVelZ * dt;
+    } else {
+      let moveX = 0;
+      let moveZ = 0;
+      if (moving) {
+        const fwdX = -Math.sin(this.cameraYaw);
+        const fwdZ = -Math.cos(this.cameraYaw);
+        const rightX = Math.cos(this.cameraYaw);
+        const rightZ = -Math.sin(this.cameraYaw);
+        moveX = fwdX * inFwd + rightX * inRight;
+        moveZ = fwdZ * inFwd + rightZ * inRight;
+        const len = Math.hypot(moveX, moveZ) || 1;
+        moveX /= len;
+        moveZ /= len;
+
+        // Drunken stumble lateral drift!
+        if (drunkNorm > 0.28) {
+          this.stumblePhase += dt * (sprinting ? 4.4 : 3.0);
+          const drift = Math.sin(this.stumblePhase) * (drunkNorm - 0.25) * (sprinting ? 0.52 : 0.34);
+          const perpX = -moveZ;
+          const perpZ = moveX;
+          moveX += perpX * drift;
+          moveZ += perpZ * drift;
+          const nLen = Math.hypot(moveX, moveZ) || 1;
+          moveX /= nLen;
+          moveZ /= nLen;
+        }
+
+        const baseSpeed = this.isCrawling
+          ? sprinting
+            ? GAME_TUNING.crawlSprintSpeed
+            : GAME_TUNING.crawlSpeed
+          : sprinting
+            ? GAME_TUNING.sprintSpeed * (this.hangover > 0 ? 0.78 : 1.0)
+            : GAME_TUNING.walkSpeed;
+        const blockMult = bsNow?.blocking ? 0.55 : 1.0;
+        const speed = baseSpeed * blockMult * (1 - (this.isCrawling ? 0 : drunkNorm * 0.12));
+        this.playerPos.x += moveX * speed * dt;
+        this.playerPos.z += moveZ * speed * dt;
+
+        const targetYaw = Math.atan2(-moveX, -moveZ);
+        this.playerYaw = angleLerp(this.playerYaw, targetYaw, Math.min(1, dt * 11));
+
+        this.stepTimer -= dt;
+        if (this.stepTimer <= 0) {
+          this.sound.playFootstep(drunkNorm, sprinting);
+          this.stepTimer = (sprinting ? 0.27 : 0.39) + (drunkNorm > 0.4 ? (Math.random() - 0.5) * 0.11 : 0);
+        }
+      } else {
+        this.stepTimer = 0.08;
+      }
     }
 
     // Collision vs room + static props (or Batumi Boulevard terrace clamp when outside)
-    this._resolveCollisions(this.playerPos, GAME_TUNING.playerRadius, true);
+    if (!this.seatedSeat) {
+      this._resolveCollisions(this.playerPos, GAME_TUNING.playerRadius, true);
+    }
 
     // Collision vs NPCs + bumping complaint / trouble!
     for (const npc of this.npcs) {
@@ -1758,10 +2024,45 @@ export class GameSimulation {
     } else if (this.heldDrink && this.player.anim.has('HoldIdle')) {
       animName = 'HoldIdle';
     }
+    this.lastAnimName = this.seatedSeat
+      ? 'Sit'
+      : bsNow?.blocking
+        ? 'Block'
+        : animName;
     this.player.anim.play(animName, { fade: 0.18, timeScale: animSpeed });
     this.player.anim.update(dt);
     const drinkAlpha = this.drinkTimer > 0 ? Math.sin((this.drinkTimer / 1.05) * Math.PI) : 0;
     updateFallbackPose(this.player, dt, drinkAlpha);
+
+    // Update Brawl combat AI, telegraphs, projectiles, bystanders & player HP/KO
+    if (this.brawl) {
+      const br = this.brawl.update(dt, {
+        phase: this.phase,
+        playerPos: this.playerPos,
+        playerYaw: this.playerYaw,
+        npcs: this.npcs,
+        isCrawling: this.isCrawling,
+        resolveCollisions: (p, r) => this._resolveCollisions(p, r, false),
+        spawnBubble: (npc, speaker, text, kind, dur) => this.spawnBubble(npc, speaker, text, kind, dur),
+        pushToast: (text, kind, dur) => this.hud.pushToast(text, kind, dur),
+        time: this.time,
+      });
+      if (br) {
+        if (!this.seatedSeat && (br.playerPushX || br.playerPushZ)) {
+          this.playerPos.x += br.playerPushX || 0;
+          this.playerPos.z += br.playerPushZ || 0;
+          this._resolveCollisions(this.playerPos, GAME_TUNING.playerRadius, true);
+        }
+        if (br.shakeDelta) {
+          this.cameraShake = Math.max(this.cameraShake, br.shakeDelta);
+        }
+        if (br.koTriggered) {
+          this.hud.pushToast(`KO'D BY ${String(br.knockedOutBy || 'THE BAR').toUpperCase()}!`, 'danger', 3.4);
+          this.triggerWastedSequence('ko', br.knockedOutBy || 'The Bar');
+          return;
+        }
+      }
+    }
 
     // Update NPCs & Bouncer AI
     this._updateNpcs(dt);
@@ -1806,7 +2107,8 @@ export class GameSimulation {
         this.phase === 'menu' &&
         Math.hypot(this.playerPos.x - npc.pos.x, this.playerPos.z - npc.pos.z) < GAME_TUNING.interactDistance + 0.5;
       const patrol = NPC_PATROLS[npc.id];
-      if (!moving && patrol && !isEngaged && !(npc === this.bouncer && this.bouncerChasing)) {
+      const inBrawl = npc.brawlState === 'fight' || npc.brawlState === 'record';
+      if (!moving && patrol && !isEngaged && !inBrawl && !(npc === this.bouncer && this.bouncerChasing)) {
         if (npc.talkingTimer > 0) {
           const tx = this.playerPos.x - npc.pos.x;
           const tz = this.playerPos.z - npc.pos.z;
@@ -1954,6 +2256,17 @@ export class GameSimulation {
   }
 
   _updateFollowCamera(dt) {
+    // Photo-angle camera override when sitting in a booth (especially Hero Booth #2!)
+    if (this.seatedSeat?.camera && !this.focusOverride) {
+      const targetPos = new THREE.Vector3(...this.seatedSeat.camera.pos);
+      const lookPos = new THREE.Vector3(...this.seatedSeat.camera.lookAt);
+      const smooth = Math.min(1, dt * 6.5);
+      this.camera.position.lerp(targetPos, smooth);
+      this.camera.up.set(0, 1, 0);
+      this.camera.lookAt(lookPos);
+      return;
+    }
+
     const crawlT = this.crawlPoseBlend || 0;
     const camTargetY = THREE.MathUtils.lerp(GAME_TUNING.cameraTargetHeight, 0.56, crawlT);
     const target = this.focusOverride

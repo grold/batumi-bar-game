@@ -8,11 +8,17 @@ import {
 } from './assets.js';
 import { SoundEngine } from './audio.js';
 import { buildBarMiniGameProps } from './bar_props.js';
+import { buildBoothSeating } from './booth_seating.js';
 import { buildBatumiBoulevard } from './boulevard.js';
+import { BrawlSystem } from './brawl.js';
 import { BEER_MENU } from './config.js';
 import { GameSimulation } from './gameplay.js';
 import { HudController } from './hud.js';
+import { buildMediaScreens } from './media_screens.js';
 import { MinigameManager } from './minigames.js';
+import { MultiplayerClient } from './multiplayer.js';
+import { attachNpcProps } from './npc_props.js';
+import { TouchControls } from './touch_controls.js';
 
 const NPC_FALLBACKS = {
   npc_bartender: { torsoColor: '#2d3138', sleeveColor: '#3a3f47', pantsColor: '#191a1c', hairColor: '#2f241d', apron: true, broad: true, scale: 1.02 },
@@ -43,6 +49,7 @@ async function boot() {
   const minigames = new MinigameManager(document.getElementById('game-root'), sound);
 
   let sim = null;
+  let multiplayer = null;
   const hud = new HudController({
     onPlay: () => sim?.startGame(),
     onResume: () => sim?.resumeGame(),
@@ -51,6 +58,15 @@ async function boot() {
     onCloseMenu: () => sim?.closeMenu(),
     onToggleMute: () => sim?.toggleMute(),
     onInteractClick: () => sim?.triggerInteract(),
+    onEditName: () => {
+      sim?.keys.clear();
+      const cur = multiplayer?.getLocalName() || 'Valeko';
+      const next = window.prompt('Nickname (max 18 chars):', cur);
+      if (next !== null && multiplayer) {
+        multiplayer.setLocalName(next);
+        hud.setMultiplayerStatus(multiplayer.getStatus());
+      }
+    },
   });
 
   // Load layout & models in parallel
@@ -97,7 +113,30 @@ async function boot() {
   if (Array.isArray(barProps.colliders)) {
     layout.colliders.push(...barProps.colliders);
   }
+  const boothSeating = buildBoothSeating(scene, layout);
+  const npcProps = attachNpcProps(npcs);
+  const brawl = new BrawlSystem(scene, sound, npcProps);
+  const mediaScreens = buildMediaScreens(scene, barAsset.root);
   const boulevard = buildBatumiBoulevard(scene);
+
+  multiplayer = new MultiplayerClient(scene, {
+    name: 'Valeko',
+    onEvent: (ev) => sim?.handleRemoteEvent(ev),
+    onStatusChange: (st) => hud.setMultiplayerStatus(st),
+  });
+  hud.setMultiplayerStatus(multiplayer.getStatus());
+  multiplayer.connect();
+
+  const touch = new TouchControls(document.getElementById('game-root'), {
+    onInteract: () => sim?.triggerInteract(),
+    onDrink: () => sim?.drinkSip(),
+    onPunch: () => sim?.triggerPunch(),
+    onBlockChange: (active) => sim?.setBlocking(active),
+    onDodge: () => sim?.triggerDodgeInput(),
+    onPause: () => sim?.togglePause(),
+    onMute: () => sim?.toggleMute(),
+    onCameraDrag: (dx, dy) => sim?.handleMouseMove(dx, dy),
+  });
 
   const atmosphere = buildAtmosphere(scene, layout);
   sim = new GameSimulation({
@@ -110,6 +149,12 @@ async function boot() {
     barProps,
     boulevard,
     minigames,
+    npcProps,
+    boothSeating,
+    brawl,
+    mediaScreens,
+    multiplayer,
+    touch,
   });
 
   // Read-only state accessor for automated testing & quick inspection
@@ -120,6 +165,7 @@ async function boot() {
     playerHasSocket: playerActor.hasDrinkSocket,
     playerHeight: Number((playerActor.height || 0).toFixed(3)),
     playerClips: Object.keys(playerActor.anim.actions || {}),
+    tvFound: mediaScreens.tvFound,
     getRenderStats: () => ({
       calls: renderer.info.render.calls,
       triangles: renderer.info.render.triangles,
@@ -137,7 +183,10 @@ async function boot() {
   // Input listeners
   window.addEventListener('keydown', (e) => sim.handleKeyDown(e));
   window.addEventListener('keyup', (e) => sim.handleKeyUp(e));
-  window.addEventListener('blur', () => sim.keys.clear());
+  window.addEventListener('blur', () => {
+    sim.keys.clear();
+    sim.setBlocking(false);
+  });
 
   // Mouse drag OR click-to-toggle Pointer Lock on canvas
   canvas.addEventListener('mousedown', (e) => {
@@ -197,8 +246,14 @@ async function boot() {
     prevTime = now;
 
     const beatEnergy = sound.decayBeat(dt);
-    atmosphere.update(now * 0.001, beatEnergy, sound.trackIndex);
+    const tSec = now * 0.001;
+    atmosphere.update(tSec, beatEnergy, sound.trackIndex);
     sim.update(dt);
+    mediaScreens.update(dt, tSec, sound.cliampStatus, beatEnergy, sound.getTrackLabel(sim.getTracks()));
+    npcProps.update(tSec, npcs);
+    multiplayer.update(dt, tSec);
+    touch.setGameplayActive(sim.phase === 'playing' && !minigames.isOpen());
+    touch.setInteractHint(sim.activePrompt?.label || '');
     // Soften indoor fog automatically when stepping onto the Batumi Boulevard terrace
     const outside = boulevard.isOutside(sim.playerPos);
     const targetDensity = outside ? 0.0038 : 0.022;

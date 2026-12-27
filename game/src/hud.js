@@ -3,7 +3,7 @@ import * as THREE from 'three';
 const _proj = new THREE.Vector3();
 
 export class HudController {
-  constructor({ onCloseMenu, onRestart, onWakeUp, onPlay, onResume, onToggleMute, onInteractClick }) {
+  constructor({ onCloseMenu, onRestart, onWakeUp, onPlay, onResume, onToggleMute, onInteractClick, onEditName }) {
     this.root = document.getElementById('game-root');
     this.hud = document.getElementById('hud');
     this.titleScreen = document.getElementById('title-screen');
@@ -14,11 +14,15 @@ export class HudController {
     this.respectEl = document.getElementById('hud-respect');
     this.starsRow = document.getElementById('hud-stars');
     this.starEls = [...document.querySelectorAll('#hud-stars .star')];
+    this.hpPctEl = document.getElementById('hud-hp-pct');
+    this.hpFillEl = document.getElementById('hud-hp-fill');
     this.buzzPctEl = document.getElementById('hud-buzz-pct');
     this.buzzFillEl = document.getElementById('hud-buzz-fill');
     this.hangoverBlock = document.getElementById('hud-hangover-block');
     this.hangoverPctEl = document.getElementById('hud-hangover-pct');
     this.hangoverFillEl = document.getElementById('hud-hangover-fill');
+    this.mpPill = document.getElementById('mp-pill');
+    this.mpText = document.getElementById('mp-text');
     this.drinkCard = document.getElementById('hud-drink-card');
     this.drinkLiquid = document.getElementById('hud-drink-liquid');
     this.drinkName = document.getElementById('hud-drink-name');
@@ -77,6 +81,16 @@ export class HudController {
     });
     this.muteBtn.addEventListener('click', () => onToggleMute?.());
     this.interactPrompt.addEventListener('click', () => onInteractClick?.());
+    this.mpPill?.addEventListener('click', () => onEditName?.());
+  }
+
+  setMultiplayerStatus(status) {
+    if (!this.mpPill || !this.mpText) return;
+    const online = Boolean(status?.connected);
+    const count = Number(status?.count || 0);
+    const name = String(status?.name || 'Valeko');
+    this.mpPill.classList.toggle('online', online);
+    this.mpText.textContent = online ? `${count} ONLINE • ${name}` : `SOLO • ${name}`;
   }
 
   setPhase(phase, stats = {}) {
@@ -107,12 +121,19 @@ export class HudController {
     if (phase === 'wasted' || phase === 'busted') {
       this.clearToasts();
       const isBusted = phase === 'busted';
-      this.endHeadline.textContent = isBusted ? 'BUSTED' : 'WASTED';
+      const isKo = !isBusted && Boolean(stats.koBy);
+      this.endHeadline.textContent = isBusted ? 'BUSTED' : isKo ? "KO'D" : 'WASTED';
       this.endHeadline.className = `end-headline ${isBusted ? 'busted' : 'wasted'}`;
-      this.endSubline.textContent = isBusted ? 'KICKED OUT BY BORIS • BATUMI' : 'BLACKED OUT AT 100% BUZZ';
+      this.endSubline.textContent = isBusted
+        ? 'KICKED OUT BY BORIS • BATUMI'
+        : isKo
+          ? `KNOCKED OUT BY ${String(stats.koBy).toUpperCase()}`
+          : 'BLACKED OUT AT 100% BUZZ';
       this.endFlavor.textContent = isBusted
         ? "Boris politely folds Valeko's MIRROR hoodie onto Batumi Boulevard."
-        : "Valeko collapsed on the walnut floorboards. Wake up outside on Batumi Boulevard with a brutal hangover — or start a fresh night.";
+        : isKo
+          ? "They dragged Valeko out onto Batumi Boulevard. Shake it off outside or start a fresh night."
+          : "Valeko collapsed on the walnut floorboards. Wake up outside on Batumi Boulevard with a brutal hangover — or start a fresh night.";
       this.endRespect.textContent = `${stats.respect ?? 0}`;
       this.endPints.textContent = `${stats.pintsOrdered ?? 0}`;
       this.endStars.textContent = `${stats.peakStars ?? 0}`;
@@ -199,6 +220,11 @@ export class HudController {
   updateStats(state, trackName, zoneLabel) {
     this.cashEl.textContent = `${state.cash}₾`;
     this.respectEl.textContent = `${Math.round(state.respect)}`;
+    const hp = Math.max(0, Math.min(100, Math.round(state.hp ?? 100)));
+    if (this.hpPctEl && this.hpFillEl) {
+      this.hpPctEl.textContent = `${hp}`;
+      this.hpFillEl.style.width = `${hp}%`;
+    }
     const buzzPct = Math.round(state.buzz);
     this.buzzPctEl.textContent = `${buzzPct}%`;
     this.buzzFillEl.style.width = `${Math.min(100, Math.max(0, state.buzz))}%`;
@@ -278,11 +304,16 @@ export class HudController {
       if (!el) {
         el = document.createElement('div');
         el.className = `speech-bubble ${b.kind || ''}`;
-        el.innerHTML = `<span class="speaker-tag">${b.speaker}</span><span class="bubble-text"></span>`;
+        const tag = document.createElement('span');
+        tag.className = 'speaker-tag';
+        const txt = document.createElement('span');
+        txt.className = 'bubble-text';
+        el.append(tag, txt);
         this.bubblesLayer.appendChild(el);
         this.bubbleEls.set(b.id, el);
       }
-      el.querySelector('.bubble-text').textContent = b.text;
+      el.querySelector('.speaker-tag').textContent = String(b.speaker ?? '');
+      el.querySelector('.bubble-text').textContent = String(b.text ?? '');
 
       _proj.set(b.x, b.y, b.z);
       _proj.project(camera);
@@ -314,7 +345,7 @@ export class HudController {
     }
   }
 
-  drawRadar(layout, state, npcs) {
+  drawRadar(layout, state, npcs, remotePlayers = []) {
     const ctx = this.radarCtx;
     const w = this.radarCanvas.width;
     const h = this.radarCanvas.height;
@@ -466,6 +497,20 @@ export class HudController {
       ctx.strokeStyle = '#111';
       ctx.lineWidth = 1.5;
       ctx.stroke();
+    }
+
+    // Remote multiplayer players (colored diamond blips)
+    for (const rp of remotePlayers) {
+      const [rx, ry] = toRadar(rp.x, rp.z);
+      ctx.save();
+      ctx.translate(rx, ry);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = rp.color || '#6dff8e';
+      ctx.fillRect(-4, -4, 8, 8);
+      ctx.strokeStyle = '#111';
+      ctx.lineWidth = 1.3;
+      ctx.strokeRect(-4, -4, 8, 8);
+      ctx.restore();
     }
 
     // Player Directional Arrow at center

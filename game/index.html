@@ -26,11 +26,17 @@
 
       <!-- Playing HUD -->
       <div id="hud" class="hidden">
-        <!-- Top-Left Location & Track Badge -->
-        <div id="location-pill">
-          <span class="loc-dot"></span>
-          <span id="location-text">ПИНТА БАР • ბათუმი / BATUMI</span>
-          <span id="track-badge">♪ WARM BAR JAZZ</span>
+        <!-- Top-Left Location, Track & Multiplayer Badge -->
+        <div id="top-left-stack">
+          <div id="location-pill">
+            <span class="loc-dot"></span>
+            <span id="location-text">ПИНТА БАР • ბათუმი / BATUMI</span>
+            <span id="track-badge">♪ WARM BAR JAZZ</span>
+          </div>
+          <button id="mp-pill" type="button" title="Click to set your nickname">
+            <span class="mp-dot"></span>
+            <span id="mp-text">SOLO • Valeko</span>
+          </button>
         </div>
 
         <!-- Top-Right GTA Stats Cluster -->
@@ -52,6 +58,16 @@
           <div class="stat-row">
             <span class="stat-label">RESPECT</span>
             <span id="hud-respect" class="stat-value respect">0</span>
+          </div>
+
+          <div class="meter-block">
+            <div class="meter-header">
+              <span>HP</span>
+              <span id="hud-hp-pct">100</span>
+            </div>
+            <div class="meter-track">
+              <div id="hud-hp-fill" class="meter-fill hp"></div>
+            </div>
           </div>
 
           <div class="meter-block">
@@ -107,6 +123,7 @@
             <span><kbd>E</kbd> Interact</span>
             <span><kbd>F</kbd>/<kbd>Space</kbd> Drink</span>
             <span><kbd>G</kbd> Punch</span>
+            <span><kbd>V</kbd> Dodge/Block</span>
             <span><kbd>M</kbd> Audio</span>
             <span><kbd>Esc</kbd> Pause</span>
           </div>
