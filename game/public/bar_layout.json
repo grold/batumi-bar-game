@@ -306,7 +306,7 @@
     {
       "id": "npc_jukebox",
       "name": "Lena",
-      "role": "music_fan",
+      "role": "hostess",
       "model": "./models/npc_jukebox.glb",
       "pos": [
         4.7,

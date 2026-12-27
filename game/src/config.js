@@ -61,7 +61,7 @@ export const DEFAULT_LAYOUT = {
     {
       id: 'npc_jukebox',
       name: 'Lena',
-      role: 'music_fan',
+      role: 'hostess',
       pos: [4.7, 0.0, -3.8],
       yaw: -0.9273 - Math.PI,
       seated: false,
@@ -244,13 +244,16 @@ export const NPC_PATROLS = {
     ],
   },
   npc_jukebox: {
-    speed: 1.18,
-    pauseRange: [2.4, 5.0],
+    speed: 1.24,
+    pauseRange: [2.6, 4.6],
     waypoints: [
-      { x: 4.7, z: -3.8 },
-      { x: 5.5, z: -1.4 },
-      { x: 3.1, z: -1.6 },
-      { x: 4.5, z: -3.0 },
+      { x: 4.7, z: -3.8 }, // jukebox corner
+      { x: 5.8, z: -1.6 }, // east high-top
+      { x: 0.4, z: -0.9 }, // bar center
+      { x: -2.0, z: -0.4 }, // Igor
+      { x: -3.8, z: 1.8 }, // Hero Booth / Alexey
+      { x: 2.2, z: 3.1 }, // south high-top
+      { x: 5.5, z: 1.2 }, // east aisle back toward jukebox
     ],
   },
   npc_bouncer: {
@@ -303,17 +306,19 @@ export const NPC_LINES = {
   },
   npc_jukebox: {
     name: 'Lena',
-    kicker: 'JUKEBOX REGULAR',
-    greeting: 'Pick a Batumi evening vibe! Jazz, Synth Pub, or Classic Rock Bass.',
+    kicker: 'CHACHA HOSTESS',
+    greeting: 'Chacha, boys? Straight from Kakheti — 60% grape fire, 10₾ a shot!',
     drunkLines: [
-      'Watch the suede, rockstar!',
-      'Whoa, dance WITH the beat, not the Borjgali pillar!',
-      'Someone order Valeko a Borjomi!',
+      'Easy, rockstar — save room for another Chacha!',
+      'Whoa, mind the tray! Those crystal shots are precious!',
+      'Someone get Valeko a Borjomi between Chachas!',
     ],
     ambient: [
-      'Turn up Synth Pub for the Black Sea twilight!',
-      'Dinamo Batumi 2–1 on the TV!',
-      'Boris hates bad karaoke.',
+      'Chacha, boys? Straight from Kakheti!',
+      'Fresh 60% grape Chacha — 10₾ a shot!',
+      'Gaumarjos, Valeko! Want a Chacha?',
+      'Careful, Igor, this one bites!',
+      "Who's ready for a round of Chacha?",
     ],
   },
   npc_bouncer: {

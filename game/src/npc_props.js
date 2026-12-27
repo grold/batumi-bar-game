@@ -249,26 +249,91 @@ function makeBarTowelTexture(res) {
   }, { fallbackHex: '#f0e4cd' }));
 }
 
-function makeMicGrilleTexture(res) {
-  return res.tex(makeCanvasTexture(128, 128, (ctx, w, h) => {
-    ctx.fillStyle = '#1f2329';
+function makeDarkWalnutTexture(res) {
+  return res.tex(makeCanvasTexture(256, 256, (ctx, w, h) => {
+    const grad = ctx.createRadialGradient(w * 0.5, h * 0.5, 16, w * 0.5, h * 0.5, w * 0.62);
+    grad.addColorStop(0, '#5a321b');
+    grad.addColorStop(0.6, '#432211');
+    grad.addColorStop(1, '#2b1409');
+    ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
-    ctx.strokeStyle = '#c7d0da';
-    ctx.lineWidth = 3;
-    const step = 12;
-    for (let i = -h; i < w + h; i += step) {
+    for (let i = 0; i < 95; i++) {
+      const y = (i / 95) * h;
+      ctx.strokeStyle = i % 3 === 0 ? 'rgba(22, 9, 3, 0.34)' : 'rgba(132, 78, 42, 0.16)';
+      ctx.lineWidth = 1.0 + (i % 4) * 0.65;
       ctx.beginPath();
-      ctx.moveTo(i, 0);
-      ctx.lineTo(i + h, h);
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.moveTo(i, h);
-      ctx.lineTo(i + h, 0);
+      ctx.moveTo(0, y);
+      ctx.bezierCurveTo(w * 0.32, y + Math.sin(i * 0.9) * 5, w * 0.68, y - Math.cos(i * 0.7) * 5, w, y + Math.sin(i * 0.5) * 3);
       ctx.stroke();
     }
-  }, { repeatX: 2, repeatY: 2, fallbackHex: '#8d96a0' }));
+  }, { fallbackHex: '#432211' }));
+}
+
+function makeChachaLabelTexture(res) {
+  return res.tex(makeCanvasTexture(512, 256, (ctx, w, h) => {
+    // Cream parchment base with subtle vintage vignette
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, '#fbf2dc');
+    grad.addColorStop(0.5, '#f5e4be');
+    grad.addColorStop(1, '#e8cfa0');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Wine-burgundy top/bottom bands + double gold trim
+    ctx.fillStyle = '#5e1422';
+    ctx.fillRect(0, 0, w, 24);
+    ctx.fillRect(0, h - 24, w, 24);
+    ctx.strokeStyle = '#c89b3b';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(10, 30, w - 20, h - 60);
+    ctx.strokeStyle = '#5e1422';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(18, 38, w - 36, h - 76);
+
+    // Tiny golden grape cluster emblems flanking the Georgian title
+    for (const sx of [68, w - 68]) {
+      ctx.fillStyle = '#6f1a2c';
+      for (const [ox, oy] of [[-7, -8], [7, -8], [0, -8], [-5, 3], [5, 3], [0, 14]]) {
+        ctx.beginPath();
+        ctx.arc(sx + ox, 98 + oy, 6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.strokeStyle = '#3f5a28';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(sx, 82);
+      ctx.lineTo(sx + 4, 72);
+      ctx.stroke();
+    }
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    // Crisp unmirrored Georgian + Latin title: ჭაჭა • CHACHA
+    ctx.fillStyle = '#4c0f1b';
+    ctx.font = 'bold 58px "Noto Sans Georgian", sans-serif';
+    ctx.fillText('ჭაჭა', w / 2, 92);
+
+    roundedRectPath(ctx, 114, 134, w - 228, 48, 12);
+    ctx.fillStyle = '#5e1422';
+    ctx.fill();
+    ctx.strokeStyle = '#d7ac4a';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    ctx.fillStyle = '#fce5a8';
+    ctx.font = 'bold 34px Georgia, serif';
+    ctx.fillText('CHACHA', w / 2, 159);
+
+    ctx.fillStyle = '#6f4e18';
+    ctx.font = 'bold 16px sans-serif';
+    ctx.fillText('KAKHETI  •  GRAPE SPIRIT  •  60%', w / 2, 202);
+
+    ctx.fillStyle = '#e7c46a';
+    ctx.font = 'bold 14px sans-serif';
+    ctx.fillText('ПИНТА БАР • ბათუმი', w / 2, h - 12);
+  }, { fallbackHex: '#f5e4be' }));
 }
 
 function makeKnurlTexture(res) {
@@ -822,68 +887,226 @@ function createBarTowelProp(res) {
   return group;
 }
 
-function createRetroMicProp(res) {
+function createChachaTrayProp(res) {
   const group = new THREE.Group();
-  group.name = 'NpcProp_RetroMic';
+  group.name = 'NpcProp_ChachaTray';
 
-  // Tapered satin-black handle (centered near grip y=0)
-  const handleMat = res.mat(new THREE.MeshStandardMaterial({
-    color: '#1b1d24',
-    roughness: 0.42,
-    metalness: 0.48,
+  // Round dark-walnut serving tray (outer brass rim r=0.140m, flat deck top at y=0.012m)
+  const deckGeo = res.geo(new THREE.CylinderGeometry(0.130, 0.124, 0.012, 28));
+  const deckMat = res.mat(new THREE.MeshStandardMaterial({
+    map: makeDarkWalnutTexture(res),
+    roughness: 0.34,
+    metalness: 0.08,
   }));
-  const handle = new THREE.Mesh(res.geo(new THREE.CylinderGeometry(0.016, 0.012, 0.145, 16)), handleMat);
-  handle.position.y = -0.015;
-  handle.castShadow = true;
-  group.add(handle);
+  const deck = new THREE.Mesh(deckGeo, deckMat);
+  deck.position.y = 0.006;
+  deck.castShadow = true;
+  deck.receiveShadow = true;
+  group.add(deck);
 
-  // Glowing teal/cyan jukebox accent collar ring
-  const glowRingMat = res.mat(new THREE.MeshStandardMaterial({
-    color: '#4cc2c9',
-    emissive: '#38dce6',
-    emissiveIntensity: 1.15,
+  // Subtle recessed underside foot ring for crisp silhouette from low angles
+  const footRing = new THREE.Mesh(
+    res.geo(new THREE.CylinderGeometry(0.102, 0.098, 0.004, 24)),
+    res.mat(new THREE.MeshStandardMaterial({ color: '#241209', roughness: 0.6 }))
+  );
+  footRing.position.y = -0.002;
+  group.add(footRing);
+
+  // Brushed-brass raised rim via LatheGeometry (wraps deck cleanly with rolled top lip)
+  const rimPts = [
+    new THREE.Vector2(0.124, 0.0),
+    new THREE.Vector2(0.134, 0.002),
+    new THREE.Vector2(0.140, 0.019),
+    new THREE.Vector2(0.139, 0.029),
+    new THREE.Vector2(0.134, 0.031),
+    new THREE.Vector2(0.129, 0.028),
+    new THREE.Vector2(0.126, 0.012),
+    new THREE.Vector2(0.124, 0.012),
+  ];
+  const brassMat = res.mat(new THREE.MeshStandardMaterial({
+    color: '#d9ac50',
+    metalness: 0.88,
+    roughness: 0.25,
+    emissive: '#3a2505',
+    emissiveIntensity: 0.14,
+  }));
+  const rim = new THREE.Mesh(res.geo(new THREE.LatheGeometry(rimPts, 32)), brassMat);
+  rim.castShadow = true;
+  group.add(rim);
+
+  // Miniature clear-glass Chacha carafe/bottle seated at back-left of tray (y=0.012m)
+  const carafeGroup = new THREE.Group();
+  carafeGroup.name = 'ChachaCarafe';
+  carafeGroup.position.set(-0.022, 0.012, -0.026);
+  group.add(carafeGroup);
+
+  const carafePts = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.024, 0.0),
+    new THREE.Vector2(0.030, 0.010),
+    new THREE.Vector2(0.034, 0.038),
+    new THREE.Vector2(0.032, 0.068),
+    new THREE.Vector2(0.021, 0.092),
+    new THREE.Vector2(0.0115, 0.114),
+    new THREE.Vector2(0.011, 0.142),
+    new THREE.Vector2(0.0145, 0.149),
+    new THREE.Vector2(0.0138, 0.153),
+    new THREE.Vector2(0.0, 0.153),
+  ];
+  const crystalMat = res.mat(new THREE.MeshPhysicalMaterial({
+    color: '#f2f9ff',
+    roughness: 0.06,
+    metalness: 0.06,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    transparent: true,
+    opacity: 0.42,
+  }));
+  const carafeGlass = new THREE.Mesh(res.geo(new THREE.LatheGeometry(carafePts, 22)), crystalMat);
+  carafeGlass.castShadow = true;
+  carafeGroup.add(carafeGlass);
+
+  // Pale-gold grape spirit inside carafe
+  const spiritPts = [
+    new THREE.Vector2(0.0, 0.008),
+    new THREE.Vector2(0.022, 0.008),
+    new THREE.Vector2(0.029, 0.036),
+    new THREE.Vector2(0.027, 0.065),
+    new THREE.Vector2(0.022, 0.072),
+    new THREE.Vector2(0.0, 0.072),
+  ];
+  const spiritMat = res.mat(new THREE.MeshStandardMaterial({
+    color: '#f2da92',
+    emissive: '#593e08',
+    emissiveIntensity: 0.24,
+    roughness: 0.14,
+    metalness: 0.04,
+    transparent: true,
+    opacity: 0.72,
+  }));
+  carafeGroup.add(new THREE.Mesh(res.geo(new THREE.LatheGeometry(spiritPts, 18)), spiritMat));
+
+  // Unmirrored "ჭაჭა • CHACHA" CanvasTexture label wrapped around carafe belly facing +Z
+  const labelTex = makeChachaLabelTexture(res);
+  const labelLen = Math.PI * 1.18;
+  const labelGeo = res.geo(new THREE.CylinderGeometry(0.0344, 0.0344, 0.032, 20, 1, true, -labelLen * 0.5, labelLen));
+  const labelMat = res.mat(new THREE.MeshStandardMaterial({
+    map: labelTex,
+    roughness: 0.56,
+    metalness: 0.04,
+  }));
+  const label = new THREE.Mesh(labelGeo, labelMat);
+  label.position.y = 0.049;
+  carafeGroup.add(label);
+
+  // Cork stopper + subtle brass collar band
+  const neckRing = new THREE.Mesh(res.geo(new THREE.TorusGeometry(0.0124, 0.0022, 8, 16)), brassMat);
+  neckRing.rotation.x = Math.PI * 0.5;
+  neckRing.position.y = 0.136;
+  carafeGroup.add(neckRing);
+
+  const corkMat = res.mat(new THREE.MeshStandardMaterial({
+    color: '#b8824f',
+    roughness: 0.88,
+    metalness: 0.0,
+  }));
+  const cork = new THREE.Mesh(res.geo(new THREE.CylinderGeometry(0.0108, 0.0092, 0.018, 12)), corkMat);
+  cork.position.y = 0.157;
+  carafeGroup.add(cork);
+  const corkCap = new THREE.Mesh(res.geo(new THREE.CylinderGeometry(0.0135, 0.0125, 0.008, 12)), corkMat);
+  corkCap.position.y = 0.168;
+  carafeGroup.add(corkCap);
+
+  // Carafe vertical specular glint kicker
+  const glintMat = res.mat(new THREE.MeshBasicMaterial({
+    color: '#fff8de',
+    transparent: true,
+    opacity: 0.32,
+    depthWrite: false,
+  }));
+  const carafeGlint = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(0.0045, 0.056)), glintMat);
+  carafeGlint.position.set(0.022, 0.052, 0.027);
+  carafeGlint.rotation.y = 0.68;
+  carafeGroup.add(carafeGlint);
+
+  // 4 gleaming crystal shot glasses arranged in a semicircle around front/right of carafe
+  const shotGlassPts = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.0135, 0.0),
+    new THREE.Vector2(0.0185, 0.048),
+    new THREE.Vector2(0.0165, 0.048),
+    new THREE.Vector2(0.012, 0.011),
+    new THREE.Vector2(0.0, 0.011),
+  ];
+  const shotGlassGeo = res.geo(new THREE.LatheGeometry(shotGlassPts, 14));
+  const shotLiquidGeo = res.geo(new THREE.CylinderGeometry(0.0156, 0.0124, 0.029, 12));
+  const shotGlintGeo = res.geo(new THREE.PlaneGeometry(0.003, 0.028));
+
+  // Half-disc lemon wedge garnish geometries (bright yellow rind + pale citrus flesh)
+  const rindShape = new THREE.Shape();
+  rindShape.absarc(0, 0, 0.011, 0, Math.PI, false);
+  rindShape.closePath();
+  const wedgeGeo = res.geo(new THREE.ExtrudeGeometry(rindShape, {
+    depth: 0.0036,
+    bevelEnabled: false,
+    curveSegments: 10,
+  }));
+  wedgeGeo.translate(0, 0, -0.0018);
+
+  const rindMat = res.mat(new THREE.MeshStandardMaterial({
+    color: '#f7d222',
+    emissive: '#4d3a04',
+    emissiveIntensity: 0.16,
+    roughness: 0.36,
+  }));
+  const pulpMat = res.mat(new THREE.MeshStandardMaterial({
+    color: '#fff4a3',
     roughness: 0.25,
   }));
-  const glowRing = new THREE.Mesh(res.geo(new THREE.TorusGeometry(0.0175, 0.0032, 8, 18)), glowRingMat);
-  glowRing.rotation.x = Math.PI * 0.5;
-  glowRing.position.y = 0.056;
-  group.add(glowRing);
 
-  // Bottom chrome tail cap
-  const chromeMat = res.mat(new THREE.MeshStandardMaterial({
-    color: '#d8e0e8',
-    metalness: 0.94,
-    roughness: 0.18,
-  }));
-  const cap = new THREE.Mesh(res.geo(new THREE.SphereGeometry(0.0125, 12, 8)), chromeMat);
-  cap.position.y = -0.088;
-  group.add(cap);
+  const shotPlacements = [
+    [0.056, -0.044, -0.35],
+    [0.074, 0.016, 0.25],
+    [0.034, 0.066, 1.05],
+    [-0.030, 0.072, 1.85],
+  ];
 
-  // Classic retro pill mesh grille head
-  const grilleMat = res.mat(new THREE.MeshStandardMaterial({
-    map: makeMicGrilleTexture(res),
-    color: '#d2dae2',
-    metalness: 0.78,
-    roughness: 0.28,
-  }));
-  const head = new THREE.Mesh(res.geo(new THREE.SphereGeometry(0.029, 16, 14)), grilleMat);
-  head.scale.set(1.0, 1.16, 1.0);
-  head.position.y = 0.095;
-  head.castShadow = true;
-  group.add(head);
+  for (let i = 0; i < shotPlacements.length; i++) {
+    const [sx, sz, lemonYaw] = shotPlacements[i];
+    const shot = new THREE.Group();
+    shot.name = `ChachaShot_${i}`;
+    shot.position.set(sx, 0.012, sz);
 
-  // Horizontal chrome band dividing mic grille (classic rock/karaoke silhouette)
-  const belt = new THREE.Mesh(res.geo(new THREE.TorusGeometry(0.0292, 0.003, 8, 18)), chromeMat);
-  belt.rotation.x = Math.PI * 0.5;
-  belt.position.y = 0.095;
-  group.add(belt);
+    const glass = new THREE.Mesh(shotGlassGeo, crystalMat);
+    glass.castShadow = true;
+    shot.add(glass);
 
-  // Subtle side toggle switch
-  const sw = new THREE.Mesh(res.geo(new THREE.BoxGeometry(0.006, 0.022, 0.009)), chromeMat);
-  sw.position.set(0, 0.015, 0.015);
-  group.add(sw);
+    const liq = new THREE.Mesh(shotLiquidGeo, spiritMat);
+    liq.position.y = 0.026;
+    shot.add(liq);
 
-  group.userData.glowRingMat = glowRingMat;
+    // Specular glint on front curve
+    const glint = new THREE.Mesh(shotGlintGeo, glintMat);
+    glint.position.set(0.011, 0.029, 0.013);
+    glint.rotation.y = 0.65;
+    shot.add(glint);
+
+    // Tiny bright-yellow lemon wedge notched on the glass rim
+    const wedgeGroup = new THREE.Group();
+    wedgeGroup.position.set(Math.cos(lemonYaw) * 0.0168, 0.0465, Math.sin(lemonYaw) * 0.0168);
+    wedgeGroup.rotation.set(0.18, -lemonYaw + Math.PI * 0.5, 0.15);
+    const rind = new THREE.Mesh(wedgeGeo, rindMat);
+    const pulp = new THREE.Mesh(wedgeGeo, pulpMat);
+    pulp.scale.set(0.76, 0.76, 1.08);
+    wedgeGroup.add(rind, pulp);
+    shot.add(wedgeGroup);
+
+    group.add(shot);
+  }
+
+  group.userData.glintMat = glintMat;
+  group.userData.spiritMat = spiritMat;
+  group.userData.brassMat = brassMat;
   return group;
 }
 
@@ -1308,13 +1531,13 @@ export function attachNpcProps(npcs) {
       });
       if (towelMount) entry.secondaryProps.push(towelMount);
     } else if (id === 'npc_jukebox') {
-      // Lena: sleek chrome retro mini-mic with glowing teal ring in RIGHT hand
-      const mic = createRetroMicProp(sharedRes);
-      const micMount = mountProp(actor, 'rightHand', mic, {
-        kind: 'mic',
-        pivotOffset: [-0.01, 0.015, 0.038],
+      // Lena: round dark-walnut Georgian Chacha serving tray with brass rim, carafe, & 4 crystal shots in RIGHT hand
+      const tray = createChachaTrayProp(sharedRes);
+      const trayMount = mountProp(actor, 'rightHand', tray, {
+        kind: 'chacha_tray',
+        pivotOffset: [0.02, 0.035, 0.168],
       });
-      if (micMount) entry.normalProps.push(micMount);
+      if (trayMount) entry.normalProps.push(trayMount);
     } else if (id === 'npc_bouncer') {
       // Boris: chunky matte-black security flashlight with amber bezel ring in RIGHT hand
       const flashlight = createFlashlightProp(sharedRes);
@@ -1432,14 +1655,21 @@ export function attachNpcProps(npcs) {
           if (m.userData.steelMat) {
             m.userData.steelMat.emissiveIntensity = 0.1 + 0.07 * Math.sin(time * 3.1 + phaseOffset);
           }
-        } else if (kind === 'mic') {
+        } else if (kind === 'chacha_tray') {
+          // Keep serving tray flat & world-upright (gentle waitress poise, never spills!)
           orientUprightToActor(item.anchor, actor, {
-            yawOffset: -0.15 + Math.sin(time * 2.2 + phaseOffset) * 0.08,
-            tiltX: 0.28 + Math.sin(time * 3.6 + phaseOffset) * 0.06,
-            tiltZ: Math.cos(time * 2.4 + phaseOffset) * 0.05,
+            yawOffset: -0.14 + Math.sin(time * 0.9 + phaseOffset) * 0.03,
+            tiltX: Math.sin(time * 1.4 + phaseOffset) * 0.02,
+            tiltZ: Math.cos(time * 1.2 + phaseOffset) * 0.02,
           });
-          if (m.userData.glowRingMat) {
-            m.userData.glowRingMat.emissiveIntensity = 0.85 + 0.55 * (0.5 + 0.5 * Math.sin(time * 5.2 + phaseOffset));
+          if (m.userData.glintMat) {
+            m.userData.glintMat.opacity = 0.24 + 0.14 * (0.5 + 0.5 * Math.sin(time * 2.8 + phaseOffset));
+          }
+          if (m.userData.spiritMat) {
+            m.userData.spiritMat.emissiveIntensity = 0.2 + 0.08 * Math.sin(time * 2.1 + phaseOffset);
+          }
+          if (m.userData.brassMat) {
+            m.userData.brassMat.emissiveIntensity = 0.12 + 0.05 * Math.sin(time * 1.8 + phaseOffset);
           }
         } else if (kind === 'flashlight') {
           orientUprightToActor(item.anchor, actor, {

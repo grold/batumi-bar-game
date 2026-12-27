@@ -946,16 +946,26 @@ export class GameSimulation {
       const d = Math.hypot(this.playerPos.x - npc.pos.x, this.playerPos.z - npc.pos.z);
       const r = npc.id === 'npc_bouncer' ? 2.5 : 2.15;
       if (d <= r && d < bestDist) {
-        const prettyRole = String(npc.role || '')
-          .replace(/_/g, ' ')
-          .replace(/\b\w/g, (c) => c.toUpperCase());
-        best = {
-          id: npc.id,
-          type: 'npc',
-          npc,
-          label: `Talk to ${npc.name} (${prettyRole})`,
-          dist: d,
-        };
+        if (npc.id === 'npc_jukebox') {
+          best = {
+            id: npc.id,
+            type: 'lena',
+            npc,
+            label: 'Chacha & Chat (Lena)',
+            dist: d,
+          };
+        } else {
+          const prettyRole = String(npc.role || '')
+            .replace(/_/g, ' ')
+            .replace(/\b\w/g, (c) => c.toUpperCase());
+          best = {
+            id: npc.id,
+            type: 'npc',
+            npc,
+            label: `Talk to ${npc.name} (${prettyRole})`,
+            dist: d,
+          };
+        }
         bestDist = d;
       }
     }
@@ -1006,6 +1016,8 @@ export class GameSimulation {
       if (seat) this.sitInSeat(seat);
     } else if (p.type === 'seat_stand') {
       this.standUp();
+    } else if (p.type === 'lena' && p.npc) {
+      this._openLenaMenu(p.npc);
     } else if (p.type === 'npc' && p.npc) {
       this._openNpcMenu(p.npc);
     }
@@ -1468,6 +1480,124 @@ export class GameSimulation {
           onSelect: () => this.closeMenu(),
         },
       ],
+      cash: this.cash,
+    });
+  }
+
+  _openLenaMenu(npc) {
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    npc.talkingTimer = 4.0;
+    const data = NPC_LINES.npc_jukebox;
+    const options = [
+      {
+        title: 'Chacha Shot (10₾)',
+        subtitle:
+          this.cash < 10
+            ? 'Need 10₾ for Chacha! Help Mikhail pour pints.'
+            : '60% Kakheti grape fire • +24% Buzz, +14 Respect',
+        swatch: '#f5d27a',
+        badge: '10₾',
+        badgeClass: 'gold',
+        disabled: this.cash < 10,
+        onSelect: () => {
+          if (this.cash < 10) return;
+          this.cash -= 10;
+          this.sound.playCashDing();
+          this.sound.playGlassClink();
+          this.sound.playGulp();
+          this.drinkTimer = 1.05;
+          this.buzz = THREE.MathUtils.clamp(this.buzz + 24, 0, 100);
+          this.addRespect(14);
+          this.multiplayer?.sendEvent('drink', { x: this.playerPos.x, z: this.playerPos.z });
+          this.hud.pushToast('CHACHA SHOT! +24% BUZZ', 'success', 2.6);
+          this.spawnBubble(npc, 'Lena', 'Gaumarjos! Straight from Kakheti!', 'npc', 3.4);
+          this.spawnPlayerBubble(this.buzz >= 50 ? 'WHOA! That bites like a dragon!' : 'Gaumarjos!! Pure grape fire!', 2.8);
+          this.closeMenu();
+          if (this.buzz >= GAME_TUNING.wastedBuzz) this.triggerWastedSequence();
+        },
+      },
+      {
+        title: 'Round of Chacha for Everyone (35₾)',
+        subtitle:
+          this.cash < 35
+            ? 'Need 35₾ for a round! Help Mikhail pour pints.'
+            : 'Cheers the whole pub! +22% Buzz, +40 Rep, -0.4 Stars',
+        swatch: '#ff9c2e',
+        badge: '35₾',
+        badgeClass: 'gold',
+        disabled: this.cash < 35,
+        onSelect: () => {
+          if (this.cash < 35) return;
+          this.cash -= 35;
+          this.sound.playCashDing();
+          this.sound.playCheers();
+          this.sound.playGlassClink();
+          this.drinkTimer = 1.05;
+          this.buzz = THREE.MathUtils.clamp(this.buzz + 22, 0, 100);
+          this.addRespect(40);
+          this.heat = Math.max(0, this.heat - 0.4);
+          this.multiplayer?.sendEvent('drink', { x: this.playerPos.x, z: this.playerPos.z });
+          this.hud.pushToast('ROUND FOR THE BAR! +40 REP', 'legend', 3.4);
+          this.spawnBubble(npc, 'Lena', 'Chacha round on Valeko! Gaumarjos!!', 'npc', 3.6);
+          const cheersLines = {
+            npc_bartender: 'Gaumarjos, Valeko! Best round all night!',
+            npc_regular: 'OHHH, Kakheti fire! Careful, this bites!',
+            npc_buddy: 'Legend! Drinks with the khachapuri!',
+            npc_bouncer: 'Alright, Valeko... Gaumarjos.',
+          };
+          for (const other of this.npcs) {
+            if (other === npc) continue;
+            other.talkingTimer = 2.6;
+            const line = cheersLines[other.id] || 'Gaumarjos, Valeko!';
+            this.spawnBubble(other, other.name, line, other.id === 'npc_bouncer' ? 'bouncer' : 'npc', 3.4);
+          }
+          this.closeMenu();
+          if (this.buzz >= GAME_TUNING.wastedBuzz) this.triggerWastedSequence();
+        },
+      },
+      {
+        title: 'Switch Jukebox Track',
+        subtitle: 'Open live cliamp & pub soundtrack controls',
+        swatch: '#4cc2c9',
+        badge: '♪ MUSIC',
+        onSelect: () => this._openJukeboxMenu(),
+      },
+      {
+        title: 'Friendly Chat & Toast',
+        subtitle: 'Good vibes around the tray (+12 Respect)',
+        badge: '+12 REP',
+        badgeClass: 'gold',
+        onSelect: () => {
+          this.sound.playCheers();
+          this.addRespect(12);
+          this.heat = Math.max(0, this.heat - 0.25);
+          this.waveTimer = 1.1;
+          const pool = data.ambient || ['Gaumarjos!'];
+          this.spawnBubble(npc, 'Lena', pool[Math.floor(Math.random() * pool.length)], 'npc', 3.2);
+          this.closeMenu();
+        },
+      },
+      {
+        title: 'Trash Talk Lena',
+        subtitle: 'Insult Kakheti Chacha (+1 Trouble Star, +14 Respect)',
+        badge: '+1 ★',
+        badgeClass: 'danger',
+        onSelect: () => {
+          this.addRespect(14);
+          this.spawnPlayerBubble('My grandmother makes stronger grape juice!');
+          this.spawnBubble(npc, 'Lena', 'OH! Boris, teach this tourist some manners!', 'npc', 3.4);
+          this.addHeat(1.15, 'INSULTED THE CHACHA! +1 STAR');
+          this.closeMenu();
+        },
+      },
+    ];
+
+    this.hud.openMenu({
+      kicker: data.kicker,
+      title: 'Lena — Chacha Hostess',
+      quote: data.greeting,
+      options,
       cash: this.cash,
     });
   }
@@ -2127,6 +2257,41 @@ export class GameSimulation {
             npc.patrolIndex = (npc.patrolIndex + 1) % patrol.waypoints.length;
             const [pMin, pMax] = patrol.pauseRange;
             npc.patrolPause = pMin + Math.random() * (pMax - pMin);
+            // Lena pauses by patrons and offers them a lively shot of Kakheti Chacha!
+            if (npc.id === 'npc_jukebox' && npc.bubbleCooldown <= 0) {
+              let targetX = this.playerPos.x;
+              let targetZ = this.playerPos.z;
+              let line = null;
+              const dPlayer = Math.hypot(this.playerPos.x - npc.pos.x, this.playerPos.z - npc.pos.z);
+              let closestNpc = null;
+              let bestD = 3.2;
+              for (const other of this.npcs) {
+                if (other === npc) continue;
+                const od = Math.hypot(other.pos.x - npc.pos.x, other.pos.z - npc.pos.z);
+                if (od < bestD) {
+                  bestD = od;
+                  closestNpc = other;
+                }
+              }
+              if (dPlayer < 3.4 && !this.boulevard?.isOutside(this.playerPos)) {
+                line = Math.random() < 0.5 ? 'Gaumarjos, Valeko! Want a Chacha?' : 'Fresh 60% grape Chacha — 10₾ a shot!';
+              } else if (closestNpc) {
+                targetX = closestNpc.pos.x;
+                targetZ = closestNpc.pos.z;
+                const offers = {
+                  npc_regular: 'Chacha, Igor? Careful, this one bites!',
+                  npc_buddy: 'Chacha time, Alexey!',
+                  npc_bouncer: 'Shot for the door, Boris?',
+                  npc_bartender: "Chacha round, Mikhail 'grold'?",
+                };
+                line = offers[closestNpc.id] || 'Chacha, boys? Straight from Kakheti!';
+              } else {
+                line = "Who's ready for a round of Chacha?";
+              }
+              npc.yaw = angleLerp(npc.yaw, Math.atan2(-(targetX - npc.pos.x), -(targetZ - npc.pos.z)), 0.85);
+              this.spawnBubble(npc, 'Lena', line, 'npc', 3.0);
+              npc.bubbleCooldown = 8.5 + Math.random() * 4.0;
+            }
           } else {
             const step = Math.min(d, patrol.speed * dt);
             const prevX = npc.pos.x;
