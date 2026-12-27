@@ -1,0 +1,225 @@
+#!/usr/bin/env node
+/**
+ * End-to-end verification for Pinta Bar Batumi:
+ *  1. Static contract: DEFAULT_LAYOUT matches normalizeLayout(bar_layout.json)
+ *  2. Asset contract: referenced GLBs exist, valid GLB v2 headers, total <= 10 MB
+ *  3. Runtime smoke (unless --static-only): headless Chromium via playwright-cli
+ *     verifying no fallbacks, required clips, movement/punch, render stats,
+ *     zero console errors, and screenshots.
+ */
+
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { normalizeLayout } from '../src/assets.js';
+import { BEER_MENU, DEFAULT_LAYOUT } from '../src/config.js';
+
+const GAME_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PUBLIC_DIR = path.join(GAME_DIR, 'public');
+const DIST_DIR = path.join(GAME_DIR, 'dist');
+const LAYOUT_PATH = path.join(PUBLIC_DIR, 'bar_layout.json');
+const MAX_GLB_BYTES = 10_000_000;
+const REQUIRED_PLAYER_CLIPS = ['Idle', 'Walk', 'Drink', 'Crawl', 'Punch'];
+const SESSION = 'pinta-verify';
+
+const args = process.argv.slice(2);
+const staticOnly = args.includes('--static-only');
+const urlIdx = args.indexOf('--url');
+const providedUrl = urlIdx >= 0 ? args[urlIdx + 1] : null;
+const shotIdx = args.indexOf('--screenshots-dir');
+const shotsDir = shotIdx >= 0 ? path.resolve(args[shotIdx + 1]) : path.join(os.tmpdir(), 'pinta-verify');
+
+function near(a, b, tol = 1e-3) {
+  return typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= tol;
+}
+
+function angleNear(a, b, tol = 1e-3) {
+  let diff = ((a - b + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return Math.abs(diff) <= tol;
+}
+
+function deepCompareLayout(actual, expected, loc = 'layout') {
+  if (typeof expected === 'number') {
+    const ok = loc.endsWith('.yaw') ? angleNear(actual, expected) : near(actual, expected);
+    assert.ok(ok, `${loc}: expected ${expected}, got ${actual}`);
+    return;
+  }
+  if (Array.isArray(expected)) {
+    assert.ok(Array.isArray(actual) && actual.length === expected.length, `${loc}: array length mismatch (${actual?.length} vs ${expected.length})`);
+    for (let i = 0; i < expected.length; i++) deepCompareLayout(actual[i], expected[i], `${loc}[${i}]`);
+    return;
+  }
+  if (expected && typeof expected === 'object') {
+    assert.ok(actual && typeof actual === 'object', `${loc}: expected object, got ${typeof actual}`);
+    const expKeys = Object.keys(expected).sort();
+    const actKeys = Object.keys(actual).sort();
+    assert.deepEqual(actKeys, expKeys, `${loc}: keys mismatch`);
+    for (const k of expKeys) deepCompareLayout(actual[k], expected[k], `${loc}.${k}`);
+    return;
+  }
+  assert.equal(actual, expected, `${loc}: expected ${expected}, got ${actual}`);
+}
+
+function checkStaticContracts() {
+  const rawLayout = JSON.parse(fs.readFileSync(LAYOUT_PATH, 'utf8'));
+  const normalized = normalizeLayout(rawLayout);
+  deepCompareLayout(normalized, DEFAULT_LAYOUT);
+  console.log('[ok] DEFAULT_LAYOUT matches normalizeLayout(bar_layout.json)');
+
+  const refs = new Set([
+    rawLayout.models?.barInterior,
+    rawLayout.models?.player,
+    ...Object.values(rawLayout.models?.beers || {}),
+    ...(rawLayout.npcs || []).map((n) => n.model),
+    ...BEER_MENU.map((b) => b.model).filter(Boolean),
+  ]);
+
+  let totalBytes = 0;
+  for (const rel of [...refs].sort()) {
+    assert.ok(rel, 'empty model path');
+    const filePath = path.join(PUBLIC_DIR, rel.replace(/^\.\//, ''));
+    assert.ok(fs.existsSync(filePath), `missing GLB: ${rel}`);
+    const buf = fs.readFileSync(filePath);
+    assert.ok(buf.length >= 20, `truncated GLB: ${rel}`);
+    assert.equal(buf.readUInt32LE(0), 0x46546c67, `bad GLB magic: ${rel}`);
+    assert.equal(buf.readUInt32LE(4), 2, `unsupported GLB version: ${rel}`);
+    assert.equal(buf.readUInt32LE(8), buf.length, `GLB length header mismatch: ${rel}`);
+    totalBytes += buf.length;
+  }
+  assert.ok(totalBytes <= MAX_GLB_BYTES, `GLB payload ${(totalBytes / 1e6).toFixed(2)} MB exceeds ${(MAX_GLB_BYTES / 1e6).toFixed(2)} MB budget`);
+  console.log(`[ok] ${refs.size} GLBs valid, total ${(totalBytes / 1e6).toFixed(2)} MB (budget <= ${(MAX_GLB_BYTES / 1e6).toFixed(2)} MB)`);
+}
+
+function pw(...pwArgs) {
+  return execFileSync('playwright-cli', [`-s=${SESSION}`, ...pwArgs], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+}
+
+function pwScreenshot(filePath) {
+  pw('run-code', `async (page) => { await page.screenshot({ path: ${JSON.stringify(filePath)}, timeout: 30000 }); }`);
+}
+
+function pwEval(expr) {
+  const out = pw('eval', `JSON.stringify((${expr}) ?? null)`);
+  const marker = '### Result';
+  const idx = out.indexOf(marker);
+  const raw = idx >= 0 ? out.slice(idx + marker.length).trim() : out;
+  const line = raw.split('\n### ')[0].trim();
+  const parsed = JSON.parse(line);
+  return typeof parsed === 'string' ? JSON.parse(parsed) : parsed;
+}
+
+async function waitForServer(url, timeoutMs = 10_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) return;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error(`Timed out waiting for preview server at ${url}`);
+}
+
+async function waitForApp(timeoutMs = 20_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const ready = pwEval('Boolean(window.__pintaInfo && window.__pintaState)');
+      if (ready) return;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error('Timed out waiting for window.__pintaInfo / window.__pintaState');
+}
+
+async function runSmokeTest() {
+  let serverProc = null;
+  const url = providedUrl || 'http://127.0.0.1:4173';
+  if (!providedUrl) {
+    assert.ok(fs.existsSync(path.join(DIST_DIR, 'index.html')), 'game/dist missing — run `npm run build` first');
+    serverProc = spawn('npx', ['vite', 'preview', '--host', '127.0.0.1', '--port', '4173', '--strictPort'], {
+      cwd: GAME_DIR,
+      stdio: 'ignore',
+    });
+    await waitForServer(url);
+  }
+
+  fs.mkdirSync(shotsDir, { recursive: true });
+  try {
+    pw('open', 'about:blank');
+    pw('resize', '1280', '720');
+    // Mock local PipeWire bridge offline so missing host cliamp does not trigger false console errors.
+    pw('route', '**/api/cliamp/**', '--body', '{"online":false,"state":"offline","items":[]}', '--content-type', 'application/json', '--status', '200');
+    pw('goto', url);
+    await waitForApp();
+    await new Promise((r) => setTimeout(r, 500));
+
+    const info = pwEval('window.__pintaInfo');
+    assert.equal(info.barIsFallback, false, 'bar_interior.glb fell back to procedural box');
+    assert.equal(info.playerIsFallback, false, 'player.glb fell back to procedural rig');
+    assert.equal(info.playerHasSocket, true, 'player missing hand/drink socket');
+    for (const clip of REQUIRED_PLAYER_CLIPS) {
+      assert.ok(info.playerClips.includes(clip), `player missing animation clip: ${clip}`);
+    }
+    assert.equal(info.npcs.length, 5, `expected 5 NPCs, got ${info.npcs.length}`);
+    for (const npc of info.npcs) {
+      assert.equal(npc.fallback, false, `${npc.id} fell back to procedural rig`);
+      assert.ok(npc.clips.length > 0, `${npc.id} has no animation clips`);
+    }
+
+    const titleState = pwEval('window.__pintaState()');
+    assert.equal(titleState.phase, 'title', `expected initial phase 'title', got '${titleState.phase}'`);
+    pwScreenshot(path.join(shotsDir, '01_title.png'));
+
+    pwEval("document.querySelector('#play-btn').click()");
+    await new Promise((r) => setTimeout(r, 400));
+    const beforeMove = pwEval('window.__pintaState()');
+    assert.equal(beforeMove.phase, 'playing', `expected phase 'playing' after click, got '${beforeMove.phase}'`);
+
+    const stats = pwEval('window.__pintaInfo.getRenderStats()');
+    assert.ok(stats && stats.calls > 0 && stats.triangles > 0, `unexpected render stats: ${JSON.stringify(stats)}`);
+    console.log(`[ok] render stats: calls=${stats.calls} triangles=${stats.triangles} geometries=${stats.geometries} textures=${stats.textures}`);
+
+    pw('keydown', 'KeyW');
+    let afterMove = beforeMove;
+    let moved = 0;
+    const moveDeadline = Date.now() + 8000;
+    while (Date.now() < moveDeadline && moved <= 0.2) {
+      await new Promise((r) => setTimeout(r, 300));
+      afterMove = pwEval('window.__pintaState()');
+      moved = Math.hypot(afterMove.playerPos.x - beforeMove.playerPos.x, afterMove.playerPos.z - beforeMove.playerPos.z);
+    }
+    pw('keyup', 'KeyW');
+    assert.ok(Number.isFinite(afterMove.playerPos.x) && Number.isFinite(afterMove.playerPos.z), 'playerPos contains NaN');
+    assert.ok(moved > 0.2, `player barely moved after KeyW (${moved.toFixed(3)} m)`);
+
+    pw('press', 'KeyG');
+    await new Promise((r) => setTimeout(r, 300));
+    const afterPunch = pwEval('window.__pintaState()');
+    assert.ok(Number.isFinite(afterPunch.playerPos.x) && Number.isFinite(afterPunch.playerPos.z), 'playerPos NaN after punch');
+    pwScreenshot(path.join(shotsDir, '02_playing.png'));
+
+    const consoleOut = pw('console', 'error');
+    const errorsMatch = consoleOut.match(/Errors:\s*(\d+)/);
+    const errorCount = errorsMatch ? Number(errorsMatch[1]) : (consoleOut.includes('[ERROR]') ? 1 : 0);
+    assert.equal(errorCount, 0, `console errors detected:\n${consoleOut}`);
+    console.log(`[ok] playwright smoke passed (moved=${moved.toFixed(2)}m, consoleErrors=0, shots=${shotsDir})`);
+  } finally {
+    try { pw('close'); } catch {}
+    if (serverProc) {
+      serverProc.kill('SIGTERM');
+    }
+  }
+}
+
+checkStaticContracts();
+if (!staticOnly) {
+  await runSmokeTest();
+}

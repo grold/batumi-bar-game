@@ -120,6 +120,12 @@ async function boot() {
     playerHasSocket: playerActor.hasDrinkSocket,
     playerHeight: Number((playerActor.height || 0).toFixed(3)),
     playerClips: Object.keys(playerActor.anim.actions || {}),
+    getRenderStats: () => ({
+      calls: renderer.info.render.calls,
+      triangles: renderer.info.render.triangles,
+      geometries: renderer.info.memory.geometries,
+      textures: renderer.info.memory.textures,
+    }),
     npcs: npcs.map((n) => ({
       id: n.id,
       fallback: n.actor.isFallback,
@@ -134,19 +140,12 @@ async function boot() {
   window.addEventListener('blur', () => sim.keys.clear());
 
   // Mouse drag OR click-to-toggle Pointer Lock on canvas
-  let pointerDownX = 0;
-  let pointerDownY = 0;
-  let pointerMoved = false;
-
   canvas.addEventListener('mousedown', (e) => {
     if (sim.phase !== 'playing' || minigames.isOpen()) return;
     sound.unlock();
     sim.isDragging = true;
-    pointerDownX = e.clientX;
-    pointerDownY = e.clientY;
     sim.lastPointerX = e.clientX;
     sim.lastPointerY = e.clientY;
-    pointerMoved = false;
     canvas.classList.add('dragging');
   });
 
@@ -167,7 +166,6 @@ async function boot() {
     const dy = e.clientY - sim.lastPointerY;
     sim.lastPointerX = e.clientX;
     sim.lastPointerY = e.clientY;
-    if (Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY) > 4) pointerMoved = true;
     sim.handleMouseMove(dx, dy);
   });
 
