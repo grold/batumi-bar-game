@@ -25,6 +25,9 @@ let cachedStatus = {
   album: '',
   position: 0,
   duration: 0,
+  index: 0,
+  queueLength: 0,
+  shuffle: false,
 };
 
 /** @type {Set<http.ServerResponse>} */
@@ -45,6 +48,8 @@ function pollCliampStatus() {
       const data = JSON.parse(stdout);
       const track = data.track || data.queue?.current || {};
       const player = data.player || {};
+      const queue = data.queue || {};
+      const settings = data.settings || {};
       cachedStatus = {
         online: true,
         state: String(player.state || 'stopped'),
@@ -53,9 +58,15 @@ function pollCliampStatus() {
         album: String(track.album || ''),
         position: Number(player.position || 0),
         duration: Number(player.duration || track.duration || 0),
+        index: Number(queue.index ?? track.index ?? 0),
+        queueLength: Number(queue.length || 0),
+        shuffle: Boolean(queue.shuffle ?? settings.shuffle ?? false),
       };
     } catch {
-      cachedStatus = { online: false, state: 'offline', title: '', artist: '', album: '', position: 0, duration: 0 };
+      cachedStatus = {
+        online: false, state: 'offline', title: '', artist: '', album: '',
+        position: 0, duration: 0, index: 0, queueLength: 0, shuffle: false,
+      };
     }
   });
 }
@@ -179,7 +190,46 @@ function scheduleIdleStop() {
   }, IDLE_STOP_MS);
 }
 
-const server = http.createServer((req, res) => {
+function runCliampCall(method, params = null) {
+  return new Promise((resolve, reject) => {
+    const args = ['remote', 'call', method];
+    if (params !== null) {
+      args.push('--params', JSON.stringify(params));
+    }
+    execFile('cliamp', args, { timeout: 2500, maxBuffer: 512 * 1024 }, (err, stdout, stderr) => {
+      if (err) return reject(new Error(stderr?.trim() || err.message));
+      try {
+        resolve(stdout ? JSON.parse(stdout) : {});
+      } catch {
+        resolve({});
+      }
+    });
+  });
+}
+
+function readJsonBody(req, limit = 8192) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.on('data', (chunk) => {
+      raw += chunk;
+      if (raw.length > limit) {
+        req.destroy();
+        reject(new Error('Body too large'));
+      }
+    });
+    req.on('end', () => {
+      if (!raw) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(new Error('Invalid JSON'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+const server = http.createServer(async (req, res) => {
   const url = (req.url || '/').split('?')[0];
 
   if (req.method === 'GET' && url === '/api/cliamp/status') {
@@ -189,6 +239,69 @@ const server = http.createServer((req, res) => {
       'Cache-Control': 'no-store',
     });
     res.end(body);
+    return;
+  }
+
+  if (req.method === 'GET' && url === '/api/cliamp/queue') {
+    try {
+      const data = await runCliampCall('queue.list', { offset: 0, limit: 100 });
+      const rawItems = Array.isArray(data.items) ? data.items : [];
+      // Expose safe display metadata only (strip local paths & provider tokens)
+      const items = rawItems.map((it, idx) => ({
+        index: Number.isInteger(it.index) ? it.index : idx,
+        title: String(it.title || 'Untitled'),
+        artist: String(it.artist || ''),
+        album: String(it.album || ''),
+        duration: Number(it.duration || 0),
+      }));
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+      });
+      res.end(JSON.stringify({ items, currentIndex: cachedStatus.index, shuffle: cachedStatus.shuffle }));
+    } catch (err) {
+      res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: 'cliamp queue unavailable', items: [] }));
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && url === '/api/cliamp/control') {
+    try {
+      const body = await readJsonBody(req);
+      const action = String(body.action || '');
+      if (action === 'toggle') {
+        await runCliampCall('player.toggle');
+      } else if (action === 'next') {
+        await runCliampCall('player.next');
+      } else if (action === 'prev') {
+        await runCliampCall('player.prev');
+      } else if (action === 'shuffle') {
+        await runCliampCall('queue.shuffle', { enabled: !cachedStatus.shuffle });
+      } else if (action === 'play') {
+        const idx = Number(body.index);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= 500) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ error: 'Invalid track index' }));
+          return;
+        }
+        await runCliampCall('queue.play', { index: idx });
+      } else {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'Unsupported action' }));
+        return;
+      }
+      // Refresh cached status right away so UI reflects new track immediately
+      setTimeout(pollCliampStatus, 180);
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+      });
+      res.end(JSON.stringify({ ok: true, action }));
+    } catch (err) {
+      res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'cliamp control failed' }));
+    }
     return;
   }
 

@@ -32,6 +32,9 @@ export class SoundEngine {
       title: '',
       artist: '',
       album: '',
+      index: 0,
+      queueLength: 0,
+      shuffle: false,
       listeners: 0,
     };
     this._pollCliamp();
@@ -49,11 +52,40 @@ export class SoundEngine {
         title: String(data.title || ''),
         artist: String(data.artist || ''),
         album: String(data.album || ''),
+        index: Number(data.index || 0),
+        queueLength: Number(data.queueLength || 0),
+        shuffle: Boolean(data.shuffle),
         listeners: Number(data.listeners || 0),
       };
     } catch {
-      this.cliampStatus = { online: false, state: 'offline', title: '', artist: '', album: '', listeners: 0 };
+      this.cliampStatus = {
+        online: false, state: 'offline', title: '', artist: '', album: '',
+        index: 0, queueLength: 0, shuffle: false, listeners: 0,
+      };
     }
+  }
+
+  async fetchCliampQueue() {
+    const res = await fetch('/api/cliamp/queue', { cache: 'no-store' });
+    if (!res.ok) throw new Error('queue unavailable');
+    return await res.json();
+  }
+
+  async controlCliamp(action, index = undefined) {
+    const payload = index !== undefined ? { action, index } : { action };
+    const res = await fetch('/api/cliamp/control', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error('control failed');
+    const data = await res.json();
+    // Ensure Live cliamp is selected whenever user controls the queue from Jukebox
+    if (action !== 'shuffle' && (action !== 'toggle' || this.cliampStatus.state !== 'playing')) {
+      this.setTrack(LIVE_CLIAMP_TRACK_ID, true);
+    }
+    setTimeout(() => this._pollCliamp(), 260);
+    return data;
   }
 
   getTrackLabel(tracks) {

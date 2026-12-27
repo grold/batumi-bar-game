@@ -716,43 +716,64 @@ export class GameSimulation {
   _openJukeboxMenu() {
     this.phase = 'menu';
     this.hud.setPhase('menu');
-    const options = JUKEBOX_TRACKS.map((t) => {
-      let subtitle = `${t.desc} (${t.bpm} BPM)`;
-      if (t.isLive) {
-        const cs = this.sound.cliampStatus;
-        if (!cs.online) {
-          subtitle = 'cliamp is offline — start cliamp locally to stream';
-        } else {
-          const trackText = [cs.artist, cs.title].filter(Boolean).join(' — ') || 'Current queue';
-          subtitle = `${cs.state.toUpperCase()}: ${trackText}`;
+    const options = [];
+    // Put Live cliamp & Queue Controls right at the top (keys 1 and 2!)
+    const liveTrack = JUKEBOX_TRACKS[0];
+    const cs = this.sound.cliampStatus;
+    const liveSub = !cs.online
+      ? 'cliamp is offline — start cliamp locally to stream'
+      : `${cs.state.toUpperCase()}: ${[cs.artist, cs.title].filter(Boolean).join(' — ') || 'Current queue'}`;
+    options.push({
+      title: `${liveTrack.name}${this.sound.trackIndex === 0 && this.sound.musicPlaying ? ' • PLAYING' : ''}`,
+      subtitle: liveSub,
+      swatch: '#6dff8e',
+      badge: 'LIVE',
+      badgeClass: 'gold',
+      onSelect: () => {
+        this.sound.setTrack(0, true);
+        this.addRespect(4);
+        this.hud.pushToast(`NOW PLAYING: ${this.sound.getTrackLabel(JUKEBOX_TRACKS).toUpperCase()}`, 'default', 2.6);
+        const lena = this.npcs.find((n) => n.id === 'npc_jukebox');
+        if (lena) {
+          lena.talkingTimer = 2.2;
+          this.spawnBubble(lena, 'Lena', 'Piping live music straight from cliamp!', 'npc', 2.8);
         }
-      }
-      return {
+        this.closeMenu();
+      },
+    });
+    options.push({
+      title: 'cliamp Queue Controls →',
+      subtitle: cs.online
+        ? `Play/Pause, Prev, Next, Shuffle & pick from ${cs.queueLength || 'the'} track queue`
+        : 'Start cliamp locally to control the queue',
+      swatch: '#6dff8e',
+      badge: 'QUEUE',
+      disabled: !cs.online,
+      onSelect: () => this._openCliampQueueMenu(),
+    });
+    for (const t of JUKEBOX_TRACKS.slice(1)) {
+      options.push({
         title: `${t.name}${this.sound.trackIndex === t.id && this.sound.musicPlaying ? ' • PLAYING' : ''}`,
-        subtitle,
-        swatch: t.id === 0 ? '#6dff8e' : t.id === 1 ? '#f2be60' : t.id === 2 ? '#4cc2c9' : '#e05344',
-        badge: t.isLive ? 'LIVE' : 'PLAY',
+        subtitle: `${t.desc} (${t.bpm} BPM)`,
+        swatch: t.id === 1 ? '#f2be60' : t.id === 2 ? '#4cc2c9' : '#e05344',
+        badge: 'PLAY',
         badgeClass: 'gold',
         onSelect: () => {
           this.sound.setTrack(t.id, true);
           this.addRespect(4);
-          const label = this.sound.getTrackLabel(JUKEBOX_TRACKS);
-          this.hud.pushToast(`NOW PLAYING: ${label.toUpperCase()}`, 'default', 2.6);
+          this.hud.pushToast(`NOW PLAYING: ${t.name.toUpperCase()}`, 'default', 2.4);
           const lena = this.npcs.find((n) => n.id === 'npc_jukebox');
           if (lena) {
             lena.talkingTimer = 2.2;
-            const line = t.isLive
-              ? 'Piping live music straight from cliamp!'
-              : `Yes!! ${t.name} hits different!`;
-            this.spawnBubble(lena, 'Lena', line, 'npc', 2.8);
+            this.spawnBubble(lena, 'Lena', `Yes!! ${t.name} hits different!`, 'npc', 2.8);
           }
           this.closeMenu();
         },
-      };
-    });
+      });
+    }
     options.push({
-      title: this.sound.musicPlaying ? 'Pause Music' : 'Resume Music',
-      subtitle: 'Let the cozy bar murmur breathe',
+      title: this.sound.musicPlaying ? 'Pause Bar Music' : 'Resume Bar Music',
+      subtitle: 'Mute or resume the in-game jukebox audio',
       badge: this.sound.musicPlaying ? 'OFF' : 'ON',
       onSelect: () => {
         this.sound.setTrack(this.sound.trackIndex, !this.sound.musicPlaying);
@@ -767,6 +788,133 @@ export class GameSimulation {
       options,
       cash: this.cash,
     });
+  }
+
+  _openCliampQueueMenu() {
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    const cs = this.sound.cliampStatus;
+    const nowText = [cs.artist, cs.title].filter(Boolean).join(' — ') || 'No active track';
+    const act = async (action, toastText, keepOpen = true) => {
+      try {
+        await this.sound.controlCliamp(action);
+        this.sound.playUiTick();
+        this.hud.pushToast(toastText, 'default', 2.2);
+        if (keepOpen) {
+          setTimeout(() => {
+            if (this.phase === 'menu') this._openCliampQueueMenu();
+          }, 360);
+        }
+      } catch {
+        this.hud.pushToast('CLIAMP CONTROL UNAVAILABLE', 'danger', 2.4);
+      }
+    };
+
+    this.hud.openMenu({
+      kicker: 'CLIAMP QUEUE • LIVE REMOTE',
+      title: cs.state === 'playing' ? '♪ Playing from cliamp' : 'cliamp Queue Controls',
+      quote: `${cs.state.toUpperCase()}: ${nowText}${cs.queueLength ? ` (${cs.index + 1}/${cs.queueLength})` : ''}`,
+      options: [
+        {
+          title: cs.state === 'playing' ? 'Pause cliamp' : 'Play / Resume cliamp',
+          subtitle: 'Toggle playback on the live cliamp deck',
+          badge: cs.state === 'playing' ? 'PAUSE' : 'PLAY',
+          badgeClass: 'gold',
+          onSelect: () => act('toggle', cs.state === 'playing' ? 'CLIAMP PAUSED' : 'CLIAMP PLAYING'),
+        },
+        {
+          title: 'Next Track →',
+          subtitle: 'Skip to the next song in your cliamp queue',
+          badge: 'NEXT',
+          onSelect: () => act('next', 'CLIAMP: NEXT TRACK'),
+        },
+        {
+          title: '← Previous Track',
+          subtitle: 'Jump back to the previous song in your queue',
+          badge: 'PREV',
+          onSelect: () => act('prev', 'CLIAMP: PREVIOUS TRACK'),
+        },
+        {
+          title: `Shuffle: ${cs.shuffle ? 'ON' : 'OFF'}`,
+          subtitle: 'Toggle queue shuffle order in cliamp',
+          badge: cs.shuffle ? 'ON' : 'OFF',
+          onSelect: () => act('shuffle', `SHUFFLE ${cs.shuffle ? 'OFF' : 'ON'}`),
+        },
+        {
+          title: 'Browse & Pick Queue Track →',
+          subtitle: 'Scroll through the live cliamp queue and jump to any track',
+          badge: 'LIST',
+          badgeClass: 'gold',
+          onSelect: () => this._openCliampTrackPicker(),
+        },
+        {
+          title: '← Back to Jukebox',
+          subtitle: 'Return to soundtrack selection',
+          badge: 'BACK',
+          onSelect: () => this._openJukeboxMenu(),
+        },
+      ],
+      cash: this.cash,
+    });
+  }
+
+  async _openCliampTrackPicker() {
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    let data;
+    try {
+      data = await this.sound.fetchCliampQueue();
+    } catch {
+      this.hud.pushToast('COULD NOT LOAD CLIAMP QUEUE', 'danger', 2.4);
+      this._openCliampQueueMenu();
+      return;
+    }
+    const items = Array.isArray(data.items) ? data.items : [];
+    const curIdx = Number(data.currentIndex ?? this.sound.cliampStatus.index ?? -1);
+    const options = [
+      {
+        title: '← Back to Queue Controls',
+        subtitle: `${items.length} track(s) in queue — click any song to play it now`,
+        badge: 'BACK',
+        onSelect: () => this._openCliampQueueMenu(),
+      },
+    ];
+    for (const it of items) {
+      const isCur = it.index === curIdx;
+      const mins = Math.floor((it.duration || 0) / 60);
+      const secs = String(Math.floor((it.duration || 0) % 60)).padStart(2, '0');
+      const dur = it.duration ? `${mins}:${secs}` : '';
+      options.push({
+        title: `${isCur ? '▶ ' : ''}${it.title}`,
+        subtitle: [it.artist, it.album, dur].filter(Boolean).join(' • '),
+        swatch: isCur ? '#6dff8e' : undefined,
+        badge: isCur ? 'NOW' : `#${it.index + 1}`,
+        badgeClass: isCur ? 'gold' : '',
+        onSelect: async () => {
+          try {
+            await this.sound.controlCliamp('play', it.index);
+            this.hud.pushToast(`♪ ${it.title.toUpperCase()}`, 'default', 2.6);
+            const lena = this.npcs.find((n) => n.id === 'npc_jukebox');
+            if (lena) {
+              lena.talkingTimer = 2.2;
+              this.spawnBubble(lena, 'Lena', `Spinning ${it.title}!`, 'npc', 2.8);
+            }
+            this.closeMenu();
+          } catch {
+            this.hud.pushToast('FAILED TO PLAY TRACK', 'danger', 2.4);
+          }
+        },
+      });
+    }
+    if (this.phase === 'menu') {
+      this.hud.openMenu({
+        kicker: `CLIAMP QUEUE • ${items.length} TRACKS`,
+        title: 'Pick a Track to Play',
+        quote: 'Scroll the list and click any song to cue it on the Batumi jukebox.',
+        options,
+        cash: this.cash,
+      });
+    }
   }
 
   _openFlightMenu() {
@@ -948,6 +1096,13 @@ export class GameSimulation {
       );
 
       if (npc.id === 'npc_jukebox') {
+        options.push({
+          title: 'Open cliamp Queue →',
+          subtitle: 'Play/Pause, skip, shuffle, or pick a track in cliamp',
+          badge: 'QUEUE',
+          badgeClass: 'gold',
+          onSelect: () => this._openCliampQueueMenu(),
+        });
         options.push({
           title: 'Switch Jukebox Track',
           subtitle: 'Let Lena spin the next pub anthem',

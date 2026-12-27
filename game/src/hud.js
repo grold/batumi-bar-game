@@ -138,6 +138,13 @@ export class HudController {
     this.menuOptions.innerHTML = '';
     this.activeMenuHandlers = [];
 
+    const esc = (s) =>
+      String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
     options.forEach((opt, idx) => {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -146,12 +153,12 @@ export class HudController {
       const keyNum = idx + 1;
       btn.innerHTML = `
         <span class="opt-num">${keyNum}</span>
-        ${opt.swatch ? `<span class="opt-swatch" style="background:${opt.swatch}"></span>` : ''}
+        ${opt.swatch ? `<span class="opt-swatch" style="background:${esc(opt.swatch)}"></span>` : ''}
         <span class="opt-body">
-          <div class="opt-title">${opt.title}</div>
-          <div class="opt-sub">${opt.subtitle || ''}</div>
+          <div class="opt-title">${esc(opt.title)}</div>
+          <div class="opt-sub">${esc(opt.subtitle || '')}</div>
         </span>
-        <span class="opt-price ${opt.badgeClass || ''}">${opt.badge || ''}</span>
+        <span class="opt-price ${esc(opt.badgeClass || '')}">${esc(opt.badge || '')}</span>
       `;
       const run = () => {
         if (!opt.disabled) opt.onSelect?.();
