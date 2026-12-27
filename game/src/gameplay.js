@@ -104,9 +104,10 @@ export class GameSimulation {
     this.isCrawling = false;
     this.crawlPoseBlend = 0;
 
-    // Bouncer AI
+    // Bouncer AI & bar-round party
     this.bouncerChasing = false;
     this.bouncerWarnCooldown = 0;
+    this.partyTimer = 0;
     this.bouncer = this.npcs.find((n) => n.id === 'npc_bouncer') || null;
     this.bartender = this.npcs.find((n) => n.id === 'npc_bartender') || null;
 
@@ -148,6 +149,7 @@ export class GameSimulation {
       seatedId: this.seatedSeat ? this.seatedSeat.id : null,
       mpPlayers: this.multiplayer ? this.multiplayer.getRemotePlayers().length : 0,
       outside: this.boulevard ? this.boulevard.isOutside(this.playerPos) : false,
+      partyActive: this.partyTimer > 0,
       heat: Number(this.heat.toFixed(2)),
       stars: Math.floor(this.heat),
       pintsOrdered: this.pintsOrdered,
@@ -225,7 +227,11 @@ export class GameSimulation {
       npc.recoilTimer = 0;
       npc.angryTimer = 0;
       npc.counterTimer = 0;
+      npc.partyTimer = 0;
+      npc.partyPhase = null;
+      npc.partySlot = null;
     }
+    this.partyTimer = 0;
     this.bouncerChasing = false;
     this.focusOverride = null;
     this.bubbles = [];
@@ -1540,18 +1546,12 @@ export class GameSimulation {
           this.multiplayer?.sendEvent('drink', { x: this.playerPos.x, z: this.playerPos.z });
           this.hud.pushToast('ROUND FOR THE BAR! +40 REP', 'legend', 3.4);
           this.spawnBubble(npc, 'Lena', 'Chacha round on Valeko! Gaumarjos!!', 'npc', 3.6);
-          const cheersLines = {
+          this.triggerBarRoundParty(npc, {
             npc_bartender: 'Gaumarjos, Valeko! Best round all night!',
             npc_regular: 'OHHH, Kakheti fire! Careful, this bites!',
             npc_buddy: 'Legend! Drinks with the khachapuri!',
             npc_bouncer: 'Alright, Valeko... Gaumarjos.',
-          };
-          for (const other of this.npcs) {
-            if (other === npc) continue;
-            other.talkingTimer = 2.6;
-            const line = cheersLines[other.id] || 'Gaumarjos, Valeko!';
-            this.spawnBubble(other, other.name, line, other.id === 'npc_bouncer' ? 'bouncer' : 'npc', 3.4);
-          }
+          });
           this.closeMenu();
           if (this.buzz >= GAME_TUNING.wastedBuzz) this.triggerWastedSequence();
         },
@@ -1815,6 +1815,12 @@ export class GameSimulation {
         this.heat = Math.max(0, this.heat - 2.0);
         this.hud.pushToast('ROUND FOR THE HOUSE! +45 REP', 'legend', 3.0);
         this.spawnPlayerBubble('გაუმარჯოს! Drinks are on Valeko!');
+        this.triggerBarRoundParty(npc, {
+          npc_jukebox: 'OPA! Drinks for everyone, let us dance!',
+          npc_regular: 'Valeko, legend! Cheers!',
+          npc_buddy: 'That is how we do it in Batumi!',
+          npc_bouncer: 'Heh... alright, one drink.',
+        });
         this.closeMenu();
       },
     });
@@ -1826,6 +1832,47 @@ export class GameSimulation {
       options: options.slice(0, 6),
       cash: this.cash,
     });
+  }
+
+  // ---------- Whole-Bar Round Party (Gather, Drink & Dance) ----------
+  triggerBarRoundParty(sourceNpc = null, cheersLines = {}) {
+    const PARTY_DURATION = 11.0;
+    this.partyTimer = PARTY_DURATION;
+    const movers = this.npcs.filter((n) => n.id !== 'npc_bartender');
+    const count = Math.max(1, movers.length);
+    const radius = 1.65;
+    movers.forEach((other, idx) => {
+      const angle = (idx / count) * Math.PI * 2 + 0.35;
+      const slot = new THREE.Vector3(
+        this.playerPos.x + Math.cos(angle) * radius,
+        0,
+        this.playerPos.z + Math.sin(angle) * radius
+      );
+      this._resolveCollisions(slot, GAME_TUNING.npcRadius);
+      other.partyTimer = PARTY_DURATION;
+      other.partyElapsed = 0;
+      other.partyPhase = 'gather';
+      other.partyDrinkTimer = 0;
+      other.partySlot = slot;
+      other.partySeed = idx * 1.61 + 0.4;
+      other.partyChanted = false;
+      other.talkingTimer = 2.4;
+    });
+    if (this.bartender) {
+      this.bartender.partyTimer = PARTY_DURATION;
+      this.bartender.partyElapsed = 0;
+      this.bartender.partyPhase = 'drink';
+      this.bartender.partyDrinkTimer = 2.4;
+      this.bartender.partySlot = null;
+      this.bartender.partySeed = 0.2;
+      this.bartender.partyChanted = false;
+      this.bartender.talkingTimer = 2.4;
+    }
+    for (const other of this.npcs) {
+      if (other === sourceNpc) continue;
+      const line = cheersLines[other.id] || 'Gaumarjos, Valeko!';
+      this.spawnBubble(other, other.name, line, other.id === 'npc_bouncer' ? 'bouncer' : 'npc', 3.4);
+    }
   }
 
   // ---------- Speech Bubbles ----------
@@ -2205,6 +2252,12 @@ export class GameSimulation {
     // Bouncer chase state at >= 2 stars
     this.bouncerChasing = this.heat >= 2.0 && !!this.bouncer;
     if (this.bouncerWarnCooldown > 0) this.bouncerWarnCooldown -= dt;
+    if (this.partyTimer > 0) {
+      this.partyTimer = Math.max(0, this.partyTimer - dt);
+      if (this.bouncerChasing) this.partyTimer = 0;
+    }
+
+    const danceQuotes = ['OPA! Dance it out!', 'Gaumarjos!', 'Batumi vibes!', 'Best night at Pinta!', 'Heyy, nice moves!'];
 
     for (const npc of this.npcs) {
       let moving = false;
@@ -2238,7 +2291,67 @@ export class GameSimulation {
         Math.hypot(this.playerPos.x - npc.pos.x, this.playerPos.z - npc.pos.z) < GAME_TUNING.interactDistance + 0.5;
       const patrol = NPC_PATROLS[npc.id];
       const inBrawl = npc.brawlState === 'fight' || npc.brawlState === 'record';
-      if (!moving && patrol && !isEngaged && !inBrawl && !(npc === this.bouncer && this.bouncerChasing)) {
+      if (inBrawl || (npc === this.bouncer && this.bouncerChasing)) {
+        npc.partyTimer = 0;
+        npc.partyPhase = null;
+      }
+
+      // Gather around Valeko, drink together, then dance on a whole-bar round!
+      let inParty = false;
+      if (!moving && npc.partyTimer > 0 && !inBrawl && !(npc === this.bouncer && this.bouncerChasing)) {
+        inParty = true;
+        npc.partyTimer = Math.max(0, npc.partyTimer - dt);
+        npc.partyElapsed = (npc.partyElapsed || 0) + dt;
+        const tx = this.playerPos.x - npc.pos.x;
+        const tz = this.playerPos.z - npc.pos.z;
+        const toHeroYaw = Math.atan2(-tx, -tz);
+
+        if (npc.partyPhase === 'gather' && npc.partySlot) {
+          const dx = npc.partySlot.x - npc.pos.x;
+          const dz = npc.partySlot.z - npc.pos.z;
+          const d = Math.hypot(dx, dz);
+          if (d <= 0.24 || npc.partyElapsed > 3.6) {
+            npc.partyPhase = 'drink';
+            npc.partyDrinkTimer = 2.4;
+            npc.yaw = angleLerp(npc.yaw, toHeroYaw, 0.7);
+          } else {
+            const step = Math.min(d, 2.05 * dt);
+            const prevX = npc.pos.x;
+            const prevZ = npc.pos.z;
+            npc.pos.x += (dx / d) * step;
+            npc.pos.z += (dz / d) * step;
+            this._resolveCollisions(npc.pos, GAME_TUNING.npcRadius);
+            if (Math.hypot(npc.pos.x - prevX, npc.pos.z - prevZ) < step * 0.2) {
+              npc.partyPhase = 'drink';
+              npc.partyDrinkTimer = 2.4;
+            } else {
+              npc.yaw = angleLerp(npc.yaw, Math.atan2(-dx, -dz), Math.min(1, dt * 8));
+              moving = true;
+            }
+          }
+        } else if (npc.partyPhase === 'drink') {
+          npc.yaw = angleLerp(npc.yaw, toHeroYaw, Math.min(1, dt * 6));
+          npc.partyDrinkTimer -= dt;
+          if (npc.partyDrinkTimer <= 0) {
+            npc.partyPhase = 'dance';
+            if (!npc.partyChanted) {
+              npc.partyChanted = true;
+              const q = danceQuotes[Math.floor((npc.partySeed * 10 + this.time) % danceQuotes.length)];
+              this.spawnBubble(npc, npc.name, q, npc.id === 'npc_bouncer' ? 'bouncer' : 'npc', 2.4);
+            }
+          }
+        } else if (npc.partyPhase === 'dance') {
+          const sway = Math.sin(this.time * 5.8 + (npc.partySeed || 0)) * 0.36;
+          npc.yaw = angleLerp(npc.yaw, toHeroYaw + sway, Math.min(1, dt * 8));
+        }
+
+        if (npc.partyTimer <= 0) {
+          npc.partyPhase = null;
+          npc.partySlot = null;
+        }
+      }
+
+      if (!moving && !inParty && patrol && !isEngaged && !inBrawl && !(npc === this.bouncer && this.bouncerChasing)) {
         if (npc.talkingTimer > 0) {
           const tx = this.playerPos.x - npc.pos.x;
           const tz = this.playerPos.z - npc.pos.z;
@@ -2356,9 +2469,12 @@ export class GameSimulation {
 
       let animName = 'Idle';
       if (moving && npc.actor.anim.has('Walk')) animName = 'Walk';
-      else if (npc.talkingTimer > 0 && npc.actor.anim.has('Talk')) animName = 'Talk';
+      else if (npc.partyPhase === 'drink' && npc.actor.anim.has('Drink')) animName = 'Drink';
+      else if (npc.partyPhase === 'dance' && npc.actor.anim.has('Wave')) animName = 'Wave';
+      else if ((npc.talkingTimer > 0 || npc.partyPhase === 'drink' || npc.partyPhase === 'dance') && npc.actor.anim.has('Talk')) animName = 'Talk';
 
-      npc.actor.anim.play(animName, { fade: 0.22, timeScale: this.bouncerChasing && npc === this.bouncer ? 1.25 : 1.0 });
+      const ts = this.bouncerChasing && npc === this.bouncer ? 1.25 : npc.partyPhase === 'dance' ? 1.35 : 1.0;
+      npc.actor.anim.play(animName, { fade: 0.22, timeScale: ts });
       npc.actor.anim.update(dt);
       updateFallbackPose(npc.actor, dt, 0);
     }
@@ -2369,13 +2485,29 @@ export class GameSimulation {
     this.player.root.rotation.y = this.playerYaw + (this.player.modelOffset ?? 0);
 
     for (const npc of this.npcs) {
-      npc.actor.root.position.set(npc.pos.x, 0, npc.pos.z);
-      npc.actor.root.rotation.y = npc.yaw + (npc.actor.modelOffset ?? 0);
+      let partyY = 0;
+      let partyRotX = 0;
+      let partyRotZ = 0;
+      const offsetSign = (npc.actor.modelOffset ?? 0) === 0 ? -1 : 1;
       // Dramatic recoil tilt when punched!
       const recoilK = npc.recoilTimer > 0 ? Math.sin((npc.recoilTimer / 0.65) * Math.PI) : 0;
-      const offsetSign = (npc.actor.modelOffset ?? 0) === 0 ? -1 : 1;
-      npc.actor.root.rotation.x = recoilK * 0.36 * offsetSign;
-      npc.actor.root.rotation.z = recoilK * Math.sin(this.time * 28) * 0.10;
+      if (recoilK <= 0 && npc.partyTimer > 0) {
+        if (npc.partyPhase === 'drink') {
+          const sipWave = Math.max(0, Math.sin(((2.4 - (npc.partyDrinkTimer || 0)) / 2.4) * Math.PI * 2));
+          partyRotX = -sipWave * 0.22 * offsetSign;
+          partyY = sipWave * 0.02;
+        } else if (npc.partyPhase === 'dance') {
+          const beat = this.sound?.beatEnergy || 0;
+          const phase = this.time * 7.8 + (npc.partySeed || 0);
+          partyY = Math.abs(Math.sin(phase)) * (0.09 + beat * 0.06);
+          partyRotZ = Math.sin(phase * 0.5) * 0.14;
+          partyRotX = Math.sin(phase) * 0.07;
+        }
+      }
+      npc.actor.root.position.set(npc.pos.x, partyY, npc.pos.z);
+      npc.actor.root.rotation.y = npc.yaw + (npc.actor.modelOffset ?? 0);
+      npc.actor.root.rotation.x = recoilK > 0 ? recoilK * 0.36 * offsetSign : partyRotX;
+      npc.actor.root.rotation.z = recoilK > 0 ? recoilK * Math.sin(this.time * 28) * 0.10 : partyRotZ;
     }
 
     // Keep held beer glass upright while holding/walking, and tilt naturally when sipping!
