@@ -56,6 +56,8 @@ export class GameSimulation {
     this.stepTimer = 0;
     this.burpTimer = 11;
     this.stumblePhase = Math.random() * 10;
+    this.isCrawling = false;
+    this.crawlPoseBlend = 0;
 
     // Bouncer AI
     this.bouncerChasing = false;
@@ -139,6 +141,8 @@ export class GameSimulation {
     this.respect = 0;
     this.buzz = 0;
     this.heat = 0;
+    this.isCrawling = false;
+    this.crawlPoseBlend = 0;
     this.peakStars = 0;
     this.pintsOrdered = 0;
     this.legendReached = false;
@@ -1032,6 +1036,22 @@ export class GameSimulation {
       this.heat = Math.max(0, this.heat - dt * 0.085);
     }
 
+    // Toggle crawling mode at >= 50% buzz (with 2% hysteresis so it doesn't flicker)
+    if (!this.isCrawling && this.buzz >= GAME_TUNING.crawlBuzz) {
+      this.isCrawling = true;
+      this.hud.pushToast('50% BUZZ — CRAWLING MODE!', 'warning', 3.0);
+      this.spawnPlayerBubble('Floor... feels so cozy...', 2.8);
+    } else if (this.isCrawling && this.buzz < GAME_TUNING.crawlBuzz - 2) {
+      this.isCrawling = false;
+      this.hud.pushToast('BACK ON YOUR FEET!', 'success', 2.4);
+      this.spawnPlayerBubble('Whoa... I can stand again!', 2.4);
+    }
+    this.crawlPoseBlend = THREE.MathUtils.lerp(
+      this.crawlPoseBlend,
+      this.isCrawling ? 1 : 0,
+      Math.min(1, dt * 4.5)
+    );
+
     // Movement input relative to camera yaw
     let inFwd = 0;
     let inRight = 0;
@@ -1070,7 +1090,14 @@ export class GameSimulation {
         moveZ /= nLen;
       }
 
-      const speed = (sprinting ? GAME_TUNING.sprintSpeed : GAME_TUNING.walkSpeed) * (1 - drunkNorm * 0.12);
+      const baseSpeed = this.isCrawling
+        ? sprinting
+          ? GAME_TUNING.crawlSprintSpeed
+          : GAME_TUNING.crawlSpeed
+        : sprinting
+          ? GAME_TUNING.sprintSpeed
+          : GAME_TUNING.walkSpeed;
+      const speed = baseSpeed * (1 - (this.isCrawling ? 0 : drunkNorm * 0.12));
       this.playerPos.x += moveX * speed * dt;
       this.playerPos.z += moveZ * speed * dt;
 
@@ -1124,7 +1151,10 @@ export class GameSimulation {
     // Player animation selection with smooth crossfading
     let animName = 'Idle';
     let animSpeed = 1.0;
-    if (this.drinkTimer > 0.05 && this.player.anim.has('Drink')) {
+    if (this.isCrawling && this.player.anim.has('Crawl')) {
+      animName = 'Crawl';
+      animSpeed = moving ? (sprinting ? 1.45 : 1.0) : 0.06;
+    } else if (this.drinkTimer > 0.05 && this.player.anim.has('Drink')) {
       animName = 'Drink';
       animSpeed = 1.15;
     } else if (this.waveTimer > 0.05 && this.player.anim.has('Wave')) {
@@ -1276,6 +1306,15 @@ export class GameSimulation {
       mesh.quaternion.copy(sockWorldQ).invert().multiply(desiredWorldQ);
       const upInSock = new THREE.Vector3(0, -0.055, 0).applyQuaternion(mesh.quaternion);
       mesh.position.copy(upInSock);
+      // Keep glass from clipping beneath the wooden floor while crawling
+      if (this.isCrawling) {
+        const wpos = new THREE.Vector3();
+        mesh.getWorldPosition(wpos);
+        if (wpos.y < 0.14) {
+          const lift = new THREE.Vector3(0, 0.14 - wpos.y, 0);
+          mesh.position.add(lift.applyQuaternion(sockWorldQ.clone().invert()));
+        }
+      }
     }
   }
 
@@ -1295,14 +1334,16 @@ export class GameSimulation {
   }
 
   _updateFollowCamera(dt) {
+    const crawlT = this.crawlPoseBlend || 0;
+    const camTargetY = THREE.MathUtils.lerp(GAME_TUNING.cameraTargetHeight, 0.56, crawlT);
     const target = this.focusOverride
       ? this.focusOverride.clone()
-      : new THREE.Vector3(this.playerPos.x, GAME_TUNING.cameraTargetHeight, this.playerPos.z);
+      : new THREE.Vector3(this.playerPos.x, camTargetY, this.playerPos.z);
 
-    const dist = this.focusOverride ? 2.15 : GAME_TUNING.cameraDist;
-    const pitch = this.focusOverride ? 0.32 : this.cameraPitch;
+    const dist = this.focusOverride ? 2.15 : THREE.MathUtils.lerp(GAME_TUNING.cameraDist, 2.35, crawlT);
+    const pitch = this.focusOverride ? 0.32 : THREE.MathUtils.lerp(this.cameraPitch, 0.24, crawlT);
     const horizDist = Math.cos(pitch) * dist;
-    const vertOffset = Math.sin(pitch) * dist + 0.14;
+    const vertOffset = Math.sin(pitch) * dist + THREE.MathUtils.lerp(0.14, 0.08, crawlT);
 
     const desired = new THREE.Vector3(
       target.x + Math.sin(this.cameraYaw) * horizDist,
@@ -1314,7 +1355,7 @@ export class GameSimulation {
     const { minX, maxX, minZ, maxZ, ceilingY } = this.layout.room;
     desired.x = THREE.MathUtils.clamp(desired.x, minX + 0.38, maxX - 0.38);
     desired.z = THREE.MathUtils.clamp(desired.z, minZ + 0.38, maxZ - 0.38);
-    desired.y = THREE.MathUtils.clamp(desired.y, 0.55, Math.min(ceilingY - 0.28, 2.04));
+    desired.y = THREE.MathUtils.clamp(desired.y, crawlT > 0.3 ? 0.45 : 0.55, Math.min(ceilingY - 0.28, 2.04));
 
     // Drunken camera sway & dutch roll scaling smoothly with Buzz!
     const drunkNorm = Math.min(1, this.buzz / 100);
