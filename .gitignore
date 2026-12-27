@@ -1,7 +1,23 @@
-# Dependencies & build output
+# Dependencies, env & build output
+game/node_modules
 game/node_modules/
 game/dist/
+.env
+.env.*
 .playwright-cli/
+
+# Personal reference photos & face previews (keep local only)
+assets/reference_photo.jpg
+assets/*_reference.jpg
+assets/textures/face_*.png
+assets/previews/face_landmarks_check.png
+assets/previews/grid_face.png
+assets/previews/grid_igor_face.png
+assets/previews/grid_alexey_face.png
+assets/previews/grid_full.png
+assets/previews/grid_hoodie.png
+assets/previews/detail_mirror.png
+assets/previews/textures_contact_sheet.png
 
 # Blender runtime & backup artifacts
 blender/*.blend1
