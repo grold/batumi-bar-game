@@ -2,15 +2,13 @@
 
 Complete reference of all in-game features in **ПИНТА БАР • ბათუმი** (`game/src/`).
 
-> Features marked ***(local WIP)*** exist as uncommitted modules in the local workspace and are not yet on `origin/master`.
-
 ---
 
 ## 1. Starting State & Core Loop
 
 You play as **Valeko** during an evening out at Pinta Bar in Batumi, Georgia.
 
-- **Starting stats:** `120₾` cash · `0` Respect · `100` HP *(local WIP)* · `0%` Buzz · `0` Trouble Stars · `0%` Hangover.
+- **Starting stats:** `120₾` cash · `0` Respect · `100` HP · `0%` Buzz · `0` Trouble Stars · `0%` Hangover.
 - **Batumi Legend milestone:** Reaching `200` Respect grants a one-time **`+50₾` bar credit** and a Legend toast.
 - **Core loop:** Order pours from Mikhail `'grold'` → sip to build Respect and Buzz → play mini-games to earn or bet `₾` → handle trouble/brawls with Boris and regulars → step outside or wake up on **Batumi Boulevard** to clear Hangover.
 
@@ -30,14 +28,14 @@ You play as **Valeko** during an evening out at Pinta Bar in Batumi, Georgia.
 | `F` or `Space` | Take a sip of the held drink |
 | `G` | Punch (right cross with hit-stop & knockback; disabled while seated or crawling) |
 | `H` | Wave & drop a toast bubble |
-| `V` *(local WIP)* | **Tap** while moving to dodge-dash (with i-frames); **hold** to block (`75%` damage reduction) |
+| `V` | **Tap** while moving to dodge-dash (with i-frames); **hold** to block (`75%` damage reduction) |
 | `1`–`9` | Pick numbered option in any open menu |
 | `M` | Mute / unmute all audio |
 | `Esc` | Close menu → Pause → Resume |
 | `Enter` / `Space` | Start on Title screen; Wake Up on `WASTED` / `KO'D`; Restart on `BUSTED` |
 | `R` | Restart a fresh night on `WASTED` / `KO'D` / `BUSTED` |
 
-### Mobile / Touch Controls *(local WIP — `touch_controls.js`)*
+### Mobile / Touch Controls (`touch_controls.js`)
 Auto-shown on touch/coarse-pointer devices or viewports `<= 820px` wide (hidden when menus, mini-games, pause, or end overlays are open):
 - **Left virtual analog joystick:** Move (`0.12` deadzone); pushing to outer ring (`>= 0.86`) sprints.
 - **Empty canvas drag:** Orbit camera (multi-touch safe).
@@ -57,7 +55,7 @@ Order at the bar counter (wide zone: `x ∈ [-4.5, 3.5]`, `z ∈ [-2.4, -0.85]`)
 | **Hazy Wheat** | `14₾` | 4 | `+4.0%` | `+5` | `-0.10` | Unfiltered citrus wheat (`+16%` total buzz) |
 | **Golden Lager** | `10₾` | 4 | `+3.0%` | `+3.5` | `-0.10` | Crisp Batumi pour (`+12%` total buzz) |
 | **Tasting Flight (4)** | `32₾` | 6 | `+6.0%` | `+9` | `-0.30` | Hero pine board (`+36%` total buzz, `+54` sip rep) |
-| **Borjomi & Khachapuri** | `6₾` | 3 | `-7.5%` | `+2` | `-0.45` | Sobers up, cools Boris, `-65%` Hangover & `+35 HP` *(local WIP)* on order |
+| **Borjomi & Khachapuri** | `6₾` | 3 | `-7.5%` | `+2` | `-0.45` | Sobers up, cools Boris, `-65%` Hangover & `+35 HP` on order |
 
 Ordering grants `+8` Respect (`+4` for Borjomi & Khachapuri), or `+16` when ordering your own flight at Booth #2.
 
@@ -83,7 +81,7 @@ Ordering grants `+8` Respect (`+4` for Borjomi & Khachapuri), or `+16` when orde
 
 All 5 NPCs roam autonomously along collision-safe patrol loops, pause and face Valeko when spoken to, and emit ambient chatter bubbles when you linger nearby.
 
-| NPC | Role | Held Prop *(local WIP)* | Special Menu Options |
+| NPC | Role | Held Prop | Special Menu Options |
 |---|---|---|---|
 | **Mikhail `'grold'`** | Bartender | Stainless cocktail shaker + draped forearm towel | Draft beer menu, **Work a Pour Shift** (`0₾` entry), **Borjomi & Khachapuri** |
 | **Igor** | Regular | `PILSNER • ბათუმი` beer bottle | **Arm-Wrestle Igor** (`25₾`, Medium) |
@@ -108,7 +106,7 @@ Standard NPC options (for everyone except Boris):
 - **Sneak a Cheeky Sip:** Free `+8%` Buzz, `+12` Respect, **`+1.0★`** risk.
 - **Order Your Own Flight (`32₾`):** Equips the 4-glass flight (`+16` Respect on order).
 
-### Booth Seating *(local WIP — `booth_seating.js`)*
+### Booth Seating (`booth_seating.js`)
 Four clickable/interactable west-wall booth seats:
 - `Booth #1` (back bench)
 - `Hero Booth #2 (Photo Seat)` — switches to a dedicated photo-angle camera framing Valeko behind the tasting flight
@@ -138,14 +136,14 @@ Accessible via the South Door (`-10%` Buzz and `-0.35★` on exit) or by waking 
 | Target | Trouble Δ | Respect Δ | Hit Range | Extra Effect |
 |---|---:|---:|---:|---|
 | **Boris** | `+3.0★` | `-25` | `2.00 m` | Enraged chase / heavy counter-fighter |
-| **Mikhail `'grold'`** | `+2.5★` | `-30` | `2.55 m` | Calls Boris; throws coasters/towels behind bar *(local WIP)* |
-| **Lena** | `+1.5★` | `-20` | `1.95 m` | Skips jukebox track (syncs in MP); flees & records *(local WIP)* |
+| **Mikhail `'grold'`** | `+2.5★` | `-30` | `2.55 m` | Calls Boris; throws coasters/towels behind bar |
+| **Lena** | `+1.5★` | `-20` | `1.95 m` | Skips jukebox track (syncs in MP); flees & records |
 | **Alexey** | `+1.25★` | `-15` | `1.95 m` | Knockback & angry reaction |
 | **Igor** | `+1.25★` | `-12` | `1.95 m` | Knockback & angry reaction |
 
 ---
 
-## 7. Brawl Combat, Dodge/Block & Bystanders *(local WIP — `brawl.js`)*
+## 7. Brawl Combat, Dodge/Block & Bystanders (`brawl.js`)
 
 - **Player HP:** `100` max. Regenerates at **`4.5 HP / s`** after `8.0s` calm out of combat. `Borjomi & Khachapuri` heals `+35 HP`.
 - **Dodge (`V` tap while moving):** `0.30s` dash at `7.4 m/s` with full invulnerability frames (`0.65s` cooldown).
@@ -187,21 +185,21 @@ All four mini-games scale wobble/difficulty with your current **Buzz** level and
 - **Jukebox controls:** Pick any track or Pause/Resume bar music. Switching grants `+4` Respect (and syncs in multiplayer).
 - **`cliamp` Remote Queue Deck** (from Jukebox or Lena): Play/Pause, Next, Previous, Toggle Shuffle, and browse/jump directly to any song in the live queue (up to 100 entries; local file paths & provider tokens stripped by `cliamp-stream.mjs`).
 - **Procedural SFX (`audio.js`):** UI tick, buzz/sprint-scaled footsteps, cash ding, glass clink, beer pour, gulp, burp, cheers, bouncer alert, punch swing, punch hit, pitch-varied NPC oof, and WASTED/BUSTED drop.
-- **Live Media Screens *(local WIP — `media_screens.js`)*:** Replaces the bar TV screen and adds a hanging **Jukebox Now Playing marquee** featuring a spinning vinyl disc with tonearm, album artwork (`/api/cliamp/art`), track/artist/album metadata, live clock, and scrolling Batumi ticker (accent color adapts to live/paused/local/offline state).
+- **Live Media Screens (`media_screens.js`):** Replaces the bar TV screen and adds a hanging **Jukebox Now Playing marquee** featuring a spinning vinyl disc with tonearm, album artwork (`/api/cliamp/art`), track/artist/album metadata, live clock, and scrolling Batumi ticker (accent color adapts to live/paused/local/offline state).
 
 ---
 
 ## 10. HUD & Circular Radar
 
-- **Top-left:** Dynamic zone badge (`MAIN BAR`, `WEST BOOTHS`, `JUKEBOX CORNER`, `BOULEVARD DOOR`, `BATUMI BOULEVARD`), active track badge, and multiplayer pill *(local WIP — click to change nickname, max 18 chars, saved in `localStorage` as `pinta_mp_name`)*.
-- **Top-right stats panel:** Cash (`₾`), HP bar *(local WIP)*, 5 Trouble Stars (flashing during chase), Respect, Buzz meter, conditional Hangover meter (shown when `> 0%`), and Held Drink card (live liquid fill + remaining sips).
-- **Bottom-left camera-up radar:** Room & walls, Batumi Boulevard terrace/benches/Black Sea, east twilight windows, furniture/colliders, beer tap (`🍺`), flight dot, jukebox (`♪`), dartboard & beer pong icons, NPC blips (Boris blinks red/blue during chase), remote player diamonds *(local WIP)*, directional player arrow, and North compass badge (`N`).
+- **Top-left:** Dynamic zone badge (`MAIN BAR`, `WEST BOOTHS`, `JUKEBOX CORNER`, `BOULEVARD DOOR`, `BATUMI BOULEVARD`), active track badge, and multiplayer pill (click to change nickname, max 18 chars, saved in `localStorage` as `pinta_mp_name`).
+- **Top-right stats panel:** Cash (`₾`), HP bar, 5 Trouble Stars (flashing during chase), Respect, Buzz meter, conditional Hangover meter (shown when `> 0%`), and Held Drink card (live liquid fill + remaining sips).
+- **Bottom-left camera-up radar:** Room & walls, Batumi Boulevard terrace/benches/Black Sea, east twilight windows, furniture/colliders, beer tap (`🍺`), flight dot, jukebox (`♪`), dartboard & beer pong icons, NPC blips (Boris blinks red/blue during chase), remote player diamonds, directional player arrow, and North compass badge (`N`).
 - **Bottom-center:** Up to 3 stacked toasts, clickable contextual `[E]` interact prompt, and controls legend.
 - **World-space overlays:** Floating speech bubbles (clamped clear of the top-right stats panel), drunk/hangover CSS distortion layers, and bouncer alert flash border.
 
 ---
 
-## 11. Multiplayer *(local WIP — `multiplayer.js` + `multiplayer-server.mjs`)*
+## 11. Multiplayer (`multiplayer.js` + `multiplayer-server.mjs`)
 
 - **Server:** Zero-dependency Node WebSocket server on `127.0.0.1:5175` (proxied by Vite at `/api/mp` and `/api/mp/health`, launched automatically by `start.sh`).
 - **Capacity & throttling:** Up to **`24` concurrent clients**, `~12 Hz` position/yaw/anim/buzz/sitting/outside updates, rate limit `30 msg/window`, max frame `4 KB`, exponential reconnect backoff (`2s–15s`).
@@ -214,5 +212,5 @@ All four mini-games scale wobble/difficulty with your current **Buzz** level and
 
 - **Phases:** `title` → `playing` ↔ `menu` / `paused` → `wasting` (`1.65s` ragdoll collapse) → `wasted` (`WASTED` or `KO'D`) or `busted`.
 - **Read-only inspection hooks** (`game/src/main.js`, used by `npm run verify`):
-  - `window.__pintaState()` — phase, cash, respect, buzz, hangover, `hp`/`maxHp`/`blocking`/`dodging`/`activeFighters` *(local WIP)*, `seated`/`seatedId`/`mpPlayers` *(local WIP)*, outside, heat, stars, pintsOrdered, legendReached, bouncerChasing, track, heldDrink, playerPos/Yaw, cameraYaw, activePrompt, bouncerPos, NPC coordinates.
+  - `window.__pintaState()` — phase, cash, respect, buzz, hangover, `hp`/`maxHp`/`blocking`/`dodging`/`activeFighters`, `seated`/`seatedId`/`mpPlayers`, outside, heat, stars, pintsOrdered, legendReached, bouncerChasing, track, heldDrink, playerPos/Yaw, cameraYaw, activePrompt, bouncerPos, NPC coordinates.
   - `window.__pintaInfo` — GLB fallback flags, `playerHasSocket`, heights, animation clip lists, and `getRenderStats()` (`calls`, `triangles`, `geometries`, `textures`).
