@@ -1,5 +1,5 @@
-// Shared coordinate contract defaults (Three.js Y-up), beer menu, NPC data & tuning.
-// Overridden automatically when /bar_layout.json loads from @blender.
+// Shared coordinate contract defaults (Three.js Y-up, sim -Z forward).
+// Mirrors normalizeLayout(game/public/bar_layout.json); checked by game/scripts/verify.mjs.
 
 export const DEFAULT_LAYOUT = {
   room: {
@@ -15,78 +15,87 @@ export const DEFAULT_LAYOUT = {
     yaw: 0.0, // facing -Z toward bar
   },
   colliders: [
-    // Main Bar Counter (x in [-4.7, 3.7], z in [-3.35, -2.4])
-    { id: 'bar_counter', type: 'box', minX: -4.75, maxX: 3.75, minZ: -3.45, maxZ: -2.35 },
-    // Backbar shelf area (keeps player behind counter blocked nicely)
-    { id: 'backbar', type: 'box', minX: -5.2, maxX: 4.1, minZ: -5.5, maxZ: -4.6 },
-    // West booths (x ~ -5.5 at z = -0.5, 1.8, 4.0)
-    { id: 'booth_1', type: 'box', minX: -7.0, maxX: -4.85, minZ: -1.35, maxZ: 0.35 },
-    { id: 'booth_2', type: 'box', minX: -7.0, maxX: -4.85, minZ: 0.95, maxZ: 2.65 },
-    { id: 'booth_3', type: 'box', minX: -7.0, maxX: -4.85, minZ: 3.15, maxZ: 4.85 },
-    // Brick pillar + TV
-    { id: 'pillar', type: 'box', minX: 3.45, maxX: 4.15, minZ: -0.35, maxZ: 0.35 },
-    // High-top tables
-    { id: 'hightop_1', type: 'circle', x: 1.8, z: 1.6, r: 0.56 },
-    { id: 'hightop_2', type: 'circle', x: 4.2, z: 2.8, r: 0.56 },
-    { id: 'hightop_3', type: 'circle', x: 4.8, z: -2.6, r: 0.56 },
-    // Jukebox
-    { id: 'jukebox', type: 'box', minX: 5.25, maxX: 6.45, minZ: -4.85, maxZ: -3.75 },
+    { id: 'bar_counter', type: 'box', minX: -4.81, maxX: 3.81, minZ: -3.455, maxZ: -2.305 },
+    { id: 'backbar', type: 'box', minX: -4.7, maxX: 3.7, minZ: -5.47, maxZ: -4.85 },
+    { id: 'brick_pillar', type: 'box', minX: 3.475, maxX: 4.125, minZ: -0.325, maxZ: 0.325 },
+    { id: 'booth_0', type: 'box', minX: -6.93, maxX: -5.07, minZ: -1.59, maxZ: 0.59 },
+    { id: 'booth_1', type: 'box', minX: -6.93, maxX: -5.07, minZ: 0.71, maxZ: 2.89 },
+    { id: 'booth_2', type: 'box', minX: -6.93, maxX: -5.07, minZ: 3.01, maxZ: 4.99 },
+    { id: 'jukebox', type: 'box', minX: 5.2485, maxX: 6.3515, minZ: -4.8515, maxZ: -3.7485 },
+    { id: 'hightop_0', type: 'circle', x: 1.8, z: 1.6, r: 0.48 },
+    { id: 'hightop_1', type: 'circle', x: 4.2, z: 2.8, r: 0.48 },
+    { id: 'hightop_2', type: 'circle', x: 4.8, z: -2.6, r: 0.48 },
+    { id: 'bar_stool_0', type: 'circle', x: -3.7, z: -1.66, r: 0.24 },
+    { id: 'bar_stool_1', type: 'circle', x: -2.2, z: -1.66, r: 0.24 },
+    { id: 'bar_stool_2', type: 'circle', x: 1.0, z: -1.66, r: 0.24 },
+    { id: 'bar_stool_3', type: 'circle', x: 2.5, z: -1.66, r: 0.24 },
   ],
   npcs: [
     {
       id: 'npc_bartender',
       name: "Mikhail 'grold'",
-      role: 'Bartender',
+      role: 'bartender',
       pos: [-0.5, 0.0, -4.15],
-      yaw: Math.PI, // faces +Z toward players
+      yaw: -Math.PI, // bar_layout.json 0.0 - PI
+      seated: false,
       model: './models/npc_bartender.glb',
     },
     {
       id: 'npc_regular',
       name: 'Igor',
-      role: 'Regular',
+      role: 'regular',
       pos: [-2.2, 0.0, -1.32],
-      yaw: 0.0, // faces bar
+      yaw: 0.0, // bar_layout.json 3.1416 - PI
+      seated: false,
       model: './models/npc_regular.glb',
     },
     {
       id: 'npc_buddy',
       name: 'Alexey',
-      role: 'Booth Buddy',
+      role: 'buddy',
       pos: [-4.4, 0.0, 1.8],
-      yaw: Math.PI * 0.5, // faces booth table / room
+      yaw: -0.7854 - Math.PI,
+      seated: false,
       model: './models/npc_buddy.glb',
     },
     {
       id: 'npc_jukebox',
       name: 'Lena',
-      role: 'Jukebox Regular',
+      role: 'music_fan',
       pos: [4.7, 0.0, -3.8],
-      yaw: -Math.PI * 0.35,
+      yaw: -0.9273 - Math.PI,
+      seated: false,
       model: './models/npc_jukebox.glb',
     },
     {
       id: 'npc_bouncer',
       name: 'Boris',
-      role: 'Bouncer',
+      role: 'bouncer',
       pos: [1.2, 0.0, 4.4],
-      yaw: 0.0, // faces room -Z
+      yaw: -2.9442 - Math.PI,
+      seated: false,
       model: './models/npc_bouncer.glb',
     },
   ],
   interactables: [
-    { id: 'bartender', type: 'bartender', label: "Order Beer (Mikhail 'grold')", pos: [-0.5, 0.0, -2.0], radius: 3.1 },
-    { id: 'jukebox', type: 'jukebox', label: 'Switch Jukebox', pos: [5.5, 0.0, -3.8], radius: 2.0 },
-    { id: 'flight_table', type: 'flight_table', label: 'Inspect ПИНТА ТЕМНОЕ Flight', pos: [-5.1, 0.0, 1.8], radius: 2.1 },
-    { id: 'door', type: 'door', label: 'Batumi Boulevard Door', pos: [-0.2, 0.0, 5.2], radius: 1.9 },
+    { id: 'bartender', type: 'bartender', label: "Order Beer (Mikhail 'grold')", pos: [-0.5, 1.1, -2.55], radius: 2.1 },
+    { id: 'jukebox', type: 'jukebox', label: 'Switch Jukebox Track', pos: [5.45, 1.1, -3.95], radius: 2.0 },
+    { id: 'flight_table', type: 'flight_table', label: 'Inspect Tasting Flight', pos: [-5.15, 0.85, 1.8], radius: 1.9 },
+    { id: 'door', type: 'door', label: 'Exit Bar', pos: [-0.2, 1.1, 5.25], radius: 1.6 },
   ],
   lights: [
-    { pos: [-2.6, 2.8, -2.85], color: '#ffbe6b', intensity: 1.8 },
-    { pos: [1.4, 2.8, -2.85], color: '#ffbe6b', intensity: 1.8 },
-    { pos: [-5.3, 2.65, 1.8], color: '#ffc97b', intensity: 2.0 },
-    { pos: [1.8, 2.75, 1.6], color: '#ffbe66', intensity: 1.5 },
-    { pos: [4.2, 2.75, 2.8], color: '#ffba66', intensity: 1.4 },
-    { pos: [4.8, 2.75, -2.6], color: '#ffb96a', intensity: 1.3 },
+    { pos: [-3.2, 2.26, -2.9], color: '#ffb85c', intensity: 4.33 },
+    { pos: [-1.4, 2.26, -2.9], color: '#ffb85c', intensity: 4.83 },
+    { pos: [0.4, 2.26, -2.9], color: '#ffb85c', intensity: 4.83 },
+    { pos: [2.2, 2.26, -2.9], color: '#ffb85c', intensity: 4.33 },
+    { pos: [-5.65, 2.14, -0.5], color: '#ffb85c', intensity: 3.17 },
+    { pos: [-5.65, 2.14, 1.8], color: '#ffb85c', intensity: 4.17 },
+    { pos: [-5.65, 2.14, 4.0], color: '#ffb85c', intensity: 3.17 },
+    { pos: [1.8, 2.28, 1.6], color: '#ffb85c', intensity: 3.33 },
+    { pos: [4.2, 2.28, 2.8], color: '#ffb85c', intensity: 3.17 },
+    { pos: [4.8, 2.28, -2.6], color: '#ffb85c', intensity: 3.17 },
+    { pos: [-0.2, 2.5, 1.2], color: '#ffb85c', intensity: 4.67 },
+    { pos: [-0.2, 2.4, 4.3], color: '#ffb85c', intensity: 3.5 },
   ],
 };
 
