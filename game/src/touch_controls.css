@@ -1,0 +1,656 @@
+/* Pinta Bar Batumi — Mobile Touch Controls */
+/* Theme: dark walnut #18110c / #0e0b09, aged brass #f2be60, Batumi teal #4cc2c9, crimson #e05344 */
+
+.tc-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 22;
+  display: none;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  font-family: var(--font-ui, 'Inter', 'Noto Sans Georgian', 'Liberation Sans', system-ui, sans-serif);
+}
+
+.tc-layer.is-visible {
+  display: block;
+}
+
+/* When touch controls are active during gameplay, adapt surrounding HUD cleanly
+   without altering desktop mouse/keyboard viewports at all. */
+#game-root.tc-active #scene-canvas {
+  touch-action: none;
+}
+
+#game-root.tc-active #controls-hint {
+  display: none !important;
+}
+
+#game-root.tc-active #mute-btn {
+  display: none !important;
+}
+
+#game-root.tc-active #radar-wrap {
+  top: calc(84px + env(safe-area-inset-top, 0px));
+  left: calc(12px + env(safe-area-inset-left, 0px));
+  bottom: auto;
+  width: 112px;
+  height: 112px;
+  opacity: 0.92;
+  transition: width 0.2s ease, height 0.2s ease, top 0.2s ease, left 0.2s ease;
+}
+
+#game-root.tc-active #radar-alert-tag {
+  bottom: 5px;
+  font-size: 8px;
+  padding: 1px 6px;
+}
+
+#game-root.tc-active #top-left-stack {
+  top: calc(10px + env(safe-area-inset-top, 0px));
+  left: calc(12px + env(safe-area-inset-left, 0px));
+  gap: 5px;
+  max-width: calc(100vw - 260px);
+}
+
+#game-root.tc-active #location-pill {
+  padding: 5px 10px;
+  font-size: 10px;
+  gap: 6px;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+#game-root.tc-active #mp-pill {
+  padding: 3px 9px;
+  font-size: 10px;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+#game-root.tc-active #track-badge {
+  max-width: 120px;
+  font-size: 9px;
+  padding-left: 7px;
+}
+
+#game-root.tc-active #bottom-center {
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  width: min(360px, 50vw);
+}
+
+#game-root.tc-active #interact-prompt {
+  padding: 6px 12px;
+  font-size: 12px;
+}
+
+/* Portrait phone tuning so HUD & controls stay completely unobstructed */
+@media (max-width: 600px) {
+  #game-root.tc-active #top-left-stack {
+    left: calc(10px + env(safe-area-inset-left, 0px));
+    max-width: calc(100vw - 118px);
+  }
+
+  #game-root.tc-active #location-pill {
+    max-width: 100%;
+  }
+
+  #game-root.tc-active #track-badge {
+    display: none;
+  }
+
+  .tc-pill-btn {
+    min-width: 40px;
+    padding: 0 10px;
+  }
+
+  .tc-pill-btn > span:not(.tc-pill-icon) {
+    display: none;
+  }
+
+  #game-root.tc-active #stats-panel {
+    top: calc(56px + env(safe-area-inset-top, 0px));
+    right: calc(10px + env(safe-area-inset-right, 0px));
+    width: 164px;
+    padding: 8px 10px;
+    gap: 4px;
+    border-radius: 12px;
+  }
+
+  #game-root.tc-active .stat-value {
+    font-size: 18px;
+  }
+
+  #game-root.tc-active .stars-row {
+    font-size: 16px;
+  }
+
+  #game-root.tc-active #radar-wrap {
+    top: calc(82px + env(safe-area-inset-top, 0px));
+    left: calc(10px + env(safe-area-inset-left, 0px));
+    width: 96px;
+    height: 96px;
+  }
+
+  #game-root.tc-active #bottom-center {
+    bottom: calc(198px + env(safe-area-inset-bottom, 0px));
+    width: min(320px, 90vw);
+  }
+}
+
+/* Compact top-bar pill buttons: Pause (II) & Mute (M) */
+.tc-topbar {
+  position: fixed;
+  top: calc(10px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+@media (max-width: 600px) {
+  .tc-topbar {
+    left: auto;
+    right: calc(10px + env(safe-area-inset-right, 0px));
+    transform: none;
+  }
+}
+
+.tc-pill-btn {
+  position: relative;
+  pointer-events: auto;
+  touch-action: none;
+  min-width: 48px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(242, 190, 96, 0.5);
+  background: linear-gradient(160deg, rgba(28, 19, 13, 0.84), rgba(14, 10, 8, 0.88));
+  color: var(--cream, #fff3dd);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 232, 185, 0.14);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.1s ease, border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+}
+
+/* Invisible generous finger target (>= 48x48px) while keeping pill sleek */
+.tc-pill-btn::before {
+  content: '';
+  position: absolute;
+  inset: -6px -2px;
+}
+
+.tc-pill-btn .tc-pill-icon {
+  font-size: 12px;
+  color: var(--amber, #f2be60);
+  line-height: 1;
+}
+
+.tc-pill-btn.is-pressed {
+  transform: scale(0.93);
+  border-color: var(--amber-hot, #ff9c2e);
+  background: linear-gradient(160deg, rgba(58, 38, 19, 0.94), rgba(28, 18, 11, 0.96));
+  box-shadow: 0 0 16px rgba(242, 190, 96, 0.48), inset 0 0 10px rgba(255, 190, 96, 0.25);
+}
+
+.tc-pill-btn.is-muted {
+  border-color: rgba(224, 83, 68, 0.65);
+  color: rgba(255, 210, 200, 0.85);
+}
+
+.tc-pill-btn.is-muted .tc-pill-icon {
+  color: #e05344;
+}
+
+/* Bottom-left Virtual Analog Joystick */
+.tc-joystick-zone {
+  position: fixed;
+  left: calc(10px + env(safe-area-inset-left, 0px));
+  bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  width: 168px;
+  height: 168px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tc-joystick-base {
+  position: relative;
+  width: 124px;
+  height: 124px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 50% 42%,
+    rgba(38, 26, 17, 0.52) 0%,
+    rgba(16, 11, 8, 0.72) 72%,
+    rgba(10, 7, 5, 0.84) 100%
+  );
+  border: 2px solid rgba(242, 190, 96, 0.48);
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.55),
+    inset 0 0 22px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 232, 185, 0.16);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
+  will-change: transform;
+}
+
+/* Subtle cardinal brass ticks & sprint ring hint */
+.tc-joystick-base::before {
+  content: '';
+  position: absolute;
+  inset: 10px;
+  border-radius: 50%;
+  border: 1px dashed rgba(242, 190, 96, 0.24);
+  pointer-events: none;
+}
+
+.tc-joystick-base::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background:
+    linear-gradient(to bottom, rgba(242, 190, 96, 0.55) 0 6px, transparent 6px calc(100% - 6px), rgba(242, 190, 96, 0.42) calc(100% - 6px)) center / 2px 100% no-repeat,
+    linear-gradient(to right, rgba(242, 190, 96, 0.42) 0 6px, transparent 6px calc(100% - 6px), rgba(242, 190, 96, 0.42) calc(100% - 6px)) center / 100% 2px no-repeat;
+  pointer-events: none;
+}
+
+.tc-joystick-zone.is-active .tc-joystick-base {
+  border-color: rgba(242, 190, 96, 0.82);
+  box-shadow:
+    0 10px 30px rgba(0, 0, 0, 0.6),
+    0 0 22px rgba(242, 190, 96, 0.26),
+    inset 0 0 18px rgba(242, 190, 96, 0.14);
+}
+
+.tc-joystick-zone.is-sprinting .tc-joystick-base {
+  border-color: #ff9c2e;
+  box-shadow:
+    0 10px 30px rgba(0, 0, 0, 0.62),
+    0 0 28px rgba(255, 156, 46, 0.52),
+    inset 0 0 20px rgba(255, 156, 46, 0.22);
+}
+
+.tc-joystick-sprint-tag {
+  position: absolute;
+  top: -16px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: var(--font-mono, monospace);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  color: #ffbd59;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85);
+  opacity: 0;
+  transition: opacity 0.12s ease;
+  pointer-events: none;
+}
+
+.tc-joystick-zone.is-sprinting .tc-joystick-sprint-tag {
+  opacity: 1;
+}
+
+.tc-joystick-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 52px;
+  height: 52px;
+  margin-left: -26px;
+  margin-top: -26px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 34% 28%,
+    rgba(255, 224, 150, 0.92) 0%,
+    rgba(202, 142, 58, 0.88) 42%,
+    rgba(66, 42, 20, 0.94) 100%
+  );
+  border: 2px solid rgba(255, 232, 178, 0.82);
+  box-shadow:
+    0 6px 16px rgba(0, 0, 0, 0.65),
+    inset 0 2px 4px rgba(255, 245, 220, 0.45);
+  pointer-events: none;
+  will-change: transform;
+  transition: box-shadow 0.12s ease, border-color 0.12s ease;
+}
+
+.tc-joystick-knob::after {
+  content: '';
+  position: absolute;
+  inset: 14px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(24, 16, 10, 0.55), rgba(24, 16, 10, 0.18));
+  border: 1px solid rgba(255, 236, 186, 0.35);
+}
+
+.tc-joystick-zone.is-sprinting .tc-joystick-knob {
+  border-color: #fff0c2;
+  box-shadow:
+    0 0 20px rgba(255, 156, 46, 0.72),
+    0 6px 16px rgba(0, 0, 0, 0.65),
+    inset 0 2px 6px rgba(255, 248, 225, 0.65);
+}
+
+/* Bottom-right Action Button Cluster */
+.tc-actions {
+  position: fixed;
+  right: calc(14px + env(safe-area-inset-right, 0px));
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  width: 214px;
+  height: 194px;
+  pointer-events: none;
+}
+
+.tc-btn {
+  position: absolute;
+  pointer-events: auto;
+  touch-action: none;
+  border-radius: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  cursor: pointer;
+  color: var(--cream, #fff3dd);
+  background: radial-gradient(
+    circle at 35% 28%,
+    rgba(46, 31, 20, 0.86) 0%,
+    rgba(22, 15, 10, 0.88) 72%,
+    rgba(12, 8, 6, 0.92) 100%
+  );
+  border: 2px solid rgba(242, 190, 96, 0.62);
+  box-shadow:
+    0 8px 22px rgba(0, 0, 0, 0.58),
+    inset 0 1px 0 rgba(255, 238, 198, 0.25),
+    inset 0 -3px 8px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.08s ease, box-shadow 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+}
+
+.tc-btn-key {
+  font-family: var(--font-display, 'Impact', 'Arial Narrow', sans-serif);
+  font-size: 20px;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.7);
+}
+
+.tc-btn-label {
+  font-family: var(--font-mono, monospace);
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(255, 236, 198, 0.86);
+  line-height: 1;
+}
+
+.tc-btn.is-pressed {
+  transform: scale(0.91);
+}
+
+/* E — Interact / Sit / Order (Prominent Amber) */
+.tc-btn-e {
+  right: 4px;
+  bottom: 48px;
+  width: 66px;
+  height: 66px;
+  border-color: rgba(242, 190, 96, 0.88);
+  background: radial-gradient(
+    circle at 35% 28%,
+    rgba(130, 82, 24, 0.86) 0%,
+    rgba(48, 30, 12, 0.88) 70%,
+    rgba(22, 14, 8, 0.94) 100%
+  );
+  box-shadow:
+    0 10px 24px rgba(0, 0, 0, 0.6),
+    0 0 16px rgba(242, 190, 96, 0.28),
+    inset 0 1px 0 rgba(255, 240, 200, 0.4);
+}
+
+.tc-btn-e .tc-btn-key {
+  font-size: 24px;
+  color: #ffe39a;
+}
+
+.tc-btn-e.is-pressed {
+  border-color: #fff0be;
+  box-shadow:
+    0 0 26px rgba(255, 174, 52, 0.78),
+    inset 0 0 14px rgba(255, 210, 110, 0.38);
+}
+
+.tc-btn-e.has-hint {
+  border-color: #ffe17d;
+  animation: tcInteractPulse 1.15s ease-in-out infinite alternate;
+}
+
+@keyframes tcInteractPulse {
+  from {
+    box-shadow:
+      0 8px 22px rgba(0, 0, 0, 0.58),
+      0 0 14px rgba(242, 190, 96, 0.42),
+      inset 0 1px 0 rgba(255, 242, 206, 0.45);
+  }
+  to {
+    box-shadow:
+      0 8px 24px rgba(0, 0, 0, 0.58),
+      0 0 28px rgba(255, 190, 72, 0.82),
+      inset 0 0 14px rgba(255, 212, 112, 0.35);
+  }
+}
+
+.tc-interact-badge {
+  position: absolute;
+  right: 0;
+  bottom: 122px;
+  max-width: 196px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(242, 190, 96, 0.75);
+  background: rgba(20, 13, 9, 0.92);
+  color: #ffe6a6;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.52);
+  opacity: 0;
+  transform: translateY(4px);
+  pointer-events: none;
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.tc-interact-badge.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* F — Drink (Teal / Amber) */
+.tc-btn-f {
+  right: 72px;
+  bottom: 112px;
+  width: 56px;
+  height: 56px;
+  border-color: rgba(76, 194, 201, 0.78);
+  background: radial-gradient(
+    circle at 35% 28%,
+    rgba(28, 78, 82, 0.86) 0%,
+    rgba(20, 40, 42, 0.88) 65%,
+    rgba(16, 14, 12, 0.94) 100%
+  );
+  box-shadow:
+    0 8px 20px rgba(0, 0, 0, 0.56),
+    0 0 12px rgba(76, 194, 201, 0.2),
+    inset 0 1px 0 rgba(190, 245, 248, 0.3);
+}
+
+.tc-btn-f .tc-btn-key {
+  color: #a6f2f6;
+}
+
+.tc-btn-f.is-pressed {
+  border-color: #9bf7fc;
+  box-shadow:
+    0 0 24px rgba(76, 194, 201, 0.75),
+    inset 0 0 14px rgba(130, 232, 238, 0.35);
+}
+
+/* G — Punch (Crimson Accent) */
+.tc-btn-g {
+  right: 76px;
+  bottom: 10px;
+  width: 58px;
+  height: 58px;
+  border-color: rgba(224, 83, 68, 0.82);
+  background: radial-gradient(
+    circle at 35% 28%,
+    rgba(116, 30, 24, 0.88) 0%,
+    rgba(52, 16, 14, 0.9) 68%,
+    rgba(18, 9, 8, 0.95) 100%
+  );
+  box-shadow:
+    0 8px 20px rgba(0, 0, 0, 0.58),
+    0 0 12px rgba(224, 83, 68, 0.24),
+    inset 0 1px 0 rgba(255, 198, 190, 0.3);
+}
+
+.tc-btn-g .tc-btn-key {
+  color: #ffb8b0;
+}
+
+.tc-btn-g.is-pressed {
+  border-color: #ff9488;
+  box-shadow:
+    0 0 24px rgba(255, 76, 62, 0.78),
+    inset 0 0 14px rgba(255, 128, 114, 0.36);
+}
+
+/* V — Dodge (Tap) / Block (Hold) */
+.tc-btn-v {
+  right: 144px;
+  bottom: 52px;
+  width: 54px;
+  height: 54px;
+  border-color: rgba(242, 190, 96, 0.68);
+  background: radial-gradient(
+    circle at 35% 28%,
+    rgba(54, 48, 34, 0.86) 0%,
+    rgba(24, 20, 14, 0.9) 70%,
+    rgba(12, 10, 8, 0.94) 100%
+  );
+}
+
+.tc-btn-v .tc-btn-key {
+  font-size: 19px;
+  color: #f5df9c;
+}
+
+.tc-btn-v.is-pressed {
+  border-color: #4cc2c9;
+  box-shadow:
+    0 0 20px rgba(76, 194, 201, 0.58),
+    inset 0 0 12px rgba(76, 194, 201, 0.28);
+}
+
+.tc-btn-v.is-blocking {
+  border-color: #6ce8f0;
+  background: radial-gradient(
+    circle at 35% 28%,
+    rgba(36, 104, 112, 0.92) 0%,
+    rgba(18, 48, 54, 0.94) 72%,
+    rgba(10, 20, 24, 0.96) 100%
+  );
+  box-shadow:
+    0 0 28px rgba(76, 194, 201, 0.82),
+    inset 0 0 16px rgba(132, 240, 246, 0.42);
+}
+
+.tc-btn-v.is-dodging {
+  border-color: #ffe385;
+  box-shadow:
+    0 0 26px rgba(255, 204, 78, 0.85),
+    inset 0 0 14px rgba(255, 232, 140, 0.45);
+}
+
+/* Move badge gracefully slightly above F when F is close */
+@media (max-height: 440px) {
+  .tc-joystick-base {
+    width: 112px;
+    height: 112px;
+  }
+
+  .tc-joystick-zone {
+    width: 148px;
+    height: 148px;
+  }
+
+  .tc-joystick-knob {
+    width: 46px;
+    height: 46px;
+    margin-left: -23px;
+    margin-top: -23px;
+  }
+
+  .tc-actions {
+    width: 204px;
+    height: 174px;
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .tc-btn-f {
+    bottom: 102px;
+  }
+
+  .tc-interact-badge {
+    bottom: 114px;
+  }
+}
+
+/* Small portrait safety: tuck joystick slightly closer to corner */
+@media (max-width: 400px) {
+  .tc-joystick-zone {
+    left: calc(2px + env(safe-area-inset-left, 0px));
+    width: 150px;
+    height: 150px;
+  }
+
+  .tc-joystick-base {
+    width: 112px;
+    height: 112px;
+  }
+
+  .tc-actions {
+    right: calc(6px + env(safe-area-inset-right, 0px));
+    transform: scale(0.92);
+    transform-origin: bottom right;
+  }
+}
