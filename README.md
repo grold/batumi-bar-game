@@ -1,0 +1,106 @@
+# Pinta Bar Batumi (`ПИНТА БАР • ბათუმი`)
+
+A GTA-inspired 3D bar hangout game set in Batumi, Georgia, built with **Blender** and **Three.js / Vite**. Play as **Valeko** inside Pinta Bar: order pints from **Mikhail 'grold'**, grab Kakheti chacha from **Lena**, throw a round for the entire bar and watch everyone gather, drink, and dance, play mini-games for `₾`, survive brawls with **Boris**, stream live `cliamp` music and album art to the TV & jukebox, and hang out with friends over WebSockets.
+
+![Pinta Bar Batumi gameplay](docs/screenshots/gameplay.png)
+
+## Screenshots
+
+| Title Screen | Hero Booth & Props |
+| :---: | :---: |
+| ![Title screen](docs/screenshots/title.png) | ![Booths and props](docs/screenshots/booth-and-props.png) |
+
+| Multiplayer Hangout | Mobile Touch Controls |
+| :---: | :---: |
+| ![Multiplayer hangout](docs/screenshots/multiplayer.png) | ![Mobile touch controls](docs/screenshots/mobile-touch.png) |
+
+## Features
+
+- **Batumi Bar & Custom Cast**: 3D Blender interior with Georgian/Batumi signage, glowing jukebox, tasting flight table, booths, and a walkable Batumi Boulevard terrace outside.
+- **Signature Props in Hands**: Igor carries a craft beer bottle, Alexey holds an Adjarian khachapuri board with a tasting shot, Mikhail `'grold'` carries a cocktail shaker and bar towel, Lena carries a Georgian **Chacha serving tray**, and Boris carries a security flashlight. Bystanders swap to `REC ●` phones during brawls.
+- **Booth Seating**: Sit down with **`E`** at the west booths (including Hero Booth #2 with a photo-angle camera overlooking the tasting flight) and sip drinks while seated.
+- **Chacha Rounds & Bar Parties**: Lena roams the bar offering Chacha shots (`10₾`) and rounds (`35₾`). Ordering a whole-bar round (from Lena or Mikhail `'grold'`) gathers everyone around Valeko to toast, drink, and dance to the beat.
+- **Mini-Games & Pour Shift**: Play **Darts**, **Beer Pong**, and **Arm-Wrestling** for `₾` bets, or work a pour shift behind the bar with Mikhail `'grold'` when you run low on cash.
+- **Buzz, Crawl, Brawl & WASTED/KO**: Above `50%` Buzz, Valeko drops to a crawl. Punch (`G`) starts real reactions — dodge/block (`V`), watch HP (`100 → 0`), and wake up outside on the Batumi Boulevard with a hangover meter after a `WASTED` or `KO'D` collapse.
+- **Live `cliamp` Audio & Album Art**: Bridges local PipeWire `cliamp` playback over `/api/cliamp/*` with queue controls at the jukebox and SSRF-allowlisted album art painted live onto the mounted bar TV and jukebox marquee (with spinning Batumi vinyl fallback).
+- **Zero-Dep WebSocket Multiplayer**: Pure Node RFC6455 server (`game/multiplayer-server.mjs`) proxied at `/api/mp` for live friend avatars, name tags, speech bubbles, jukebox sync, and radar blips.
+- **Mobile Touch Controls**: Responsive virtual analog joystick (outer ring sprints), multi-touch camera drag, and `E`/`F`/`G`/`V` action cluster auto-shown on touch or narrow (`<= 820px`) viewports.
+
+## Controls
+
+| Input | Action |
+| --- | --- |
+| `WASD` / Left Joystick | Walk (`Shift` or outer ring to sprint) |
+| `Q` / `C` / Mouse or Touch Drag | Orbit camera |
+| `E` | Interact, order, sit/stand in booths, Chacha & jukebox |
+| `F` / `Space` | Drink / sip held beverage |
+| `G` | Punch |
+| `V` | Tap while moving to dodge, hold to block |
+| `M` | Toggle audio mute |
+| `Esc` / `II` | Pause menu |
+
+## Quick Start
+
+Requires **Node.js** (20+ recommended). Optional: **PipeWire** + `ffmpeg` + `cliamp` for live music streaming.
+
+```bash
+./start.sh
+```
+
+This starts:
+- **Vite preview server** on `http://0.0.0.0:5173` (builds `game/dist/` automatically if missing)
+- **`cliamp` stream & art bridge** (`game/cliamp-stream.mjs`) on `127.0.0.1:5174`
+- **Multiplayer WebSocket server** (`game/multiplayer-server.mjs`) on `127.0.0.1:5175`
+
+For development with hot reload:
+
+```bash
+./start.sh --dev
+```
+
+### Environment Variables
+
+Configure external hosts without hardcoding them in the repository:
+
+```bash
+VITE_ALLOWED_HOSTS=example.com,.example.com \
+PUBLIC_URL=https://bar.example.com \
+./start.sh
+```
+
+Optional overrides: `CLIAMP_BRIDGE_PORT` (`5174`), `CLIAMP_PW_TARGET` (`alsa_playback.cliamp`), `MP_PORT` (`5175`).
+
+## Project Layout
+
+```text
+game/
+  src/                  # Three.js app, gameplay, HUD, audio, props, brawl, seating, MP, touch UI
+  public/models/        # Exported GLB avatars, bar interior, and beer props
+  public/bar_layout.json# Shared room/collider/NPC/light contract
+  cliamp-stream.mjs     # Local PipeWire cliamp MP3, queue control & album art proxy
+  multiplayer-server.mjs# Zero-dependency RFC6455 WebSocket server
+  scripts/verify.mjs    # Static contract + GLB budget + Playwright smoke verifier
+blender/
+  bar_game.blend        # Source Blender scene
+  scripts/              # Reproducible build, animation, export & optimize scripts
+docs/
+  PRODUCT.md            # Product overview
+  DESIGN.md             # Architecture & design notes
+  MANUAL.md             # Detailed player manual
+  SECURITY.md           # Security model & proxy rules
+  screenshots/          # Gameplay screenshots
+start.sh                # Launches preview, cliamp bridge, and multiplayer server
+```
+
+## Verification
+
+```bash
+cd game
+npm run build
+npm run verify -- --static-only   # Layout contract sync & GLB validity/size budget (<= 10 MB)
+npm run verify                    # Full check including headless Playwright smoke test
+```
+
+## Roadmap
+
+Open feature ideas are tracked in [GitHub Issues](https://github.com/grold/batumi-bar-game/issues).
