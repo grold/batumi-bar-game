@@ -16,6 +16,11 @@ const CLIAMP_PROXY = {
     target: 'http://127.0.0.1:5174',
     changeOrigin: false,
   },
+  '/api/mp': {
+    target: 'http://127.0.0.1:5175',
+    ws: true,
+    changeOrigin: false,
+  },
 };
 
 export default defineConfig({

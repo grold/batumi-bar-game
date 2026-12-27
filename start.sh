@@ -14,8 +14,15 @@ fi
 # Start local read-only cliamp PipeWire -> MP3 stream bridge on 127.0.0.1:5174
 node "$GAME_DIR/cliamp-stream.mjs" &
 BRIDGE_PID=$!
+# Start local zero-dep WebSocket multiplayer server on 127.0.0.1:5175
+MP_PID=""
+if [[ -f "$GAME_DIR/multiplayer-server.mjs" ]]; then
+  node "$GAME_DIR/multiplayer-server.mjs" &
+  MP_PID=$!
+fi
 cleanup() {
   kill "$BRIDGE_PID" 2>/dev/null || true
+  [[ -n "$MP_PID" ]] && kill "$MP_PID" 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM
 
