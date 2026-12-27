@@ -1,14 +1,19 @@
-// Procedural Web Audio engine: 3 Jukebox music loops, pub ambient murmur, and rich SFX.
+// Procedural Web Audio engine + live local cliamp MP3 stream (via /api/cliamp/*).
+
+export const LIVE_CLIAMP_TRACK_ID = 0;
+const TOTAL_TRACKS = 4;
 
 export class SoundEngine {
   constructor() {
     this.ctx = null;
     this.master = null;
     this.musicGain = null;
+    this.cliampGain = null;
     this.sfxGain = null;
     this.ambientGain = null;
     this.muted = false;
-    this.trackIndex = 0; // 0 = Warm Bar Jazz, 1 = Synth Pub, 2 = Classic Rock Bass
+    this.trackIndex = 1; // 0 = Live cliamp, 1 = Warm Bar Jazz, 2 = Synth Pub, 3 = Classic Rock Bass
+    this.userChoseTrack = false;
     this.musicPlaying = true;
     this.stepTimer = null;
     this.step = 0;
@@ -16,6 +21,51 @@ export class SoundEngine {
     this.beatEnergy = 0;
     this.unlocked = false;
     this.noiseBuffer = null;
+
+    this.cliampEl = null;
+    this.cliampSource = null;
+    this.cliampAnalyser = null;
+    this.cliampBins = null;
+    this.cliampStatus = {
+      online: false,
+      state: 'offline',
+      title: '',
+      artist: '',
+      album: '',
+      listeners: 0,
+    };
+    this._pollCliamp();
+    this._statusTimer = setInterval(() => this._pollCliamp(), 3000);
+  }
+
+  async _pollCliamp() {
+    try {
+      const res = await fetch('/api/cliamp/status', { cache: 'no-store' });
+      if (!res.ok) throw new Error('status unavailable');
+      const data = await res.json();
+      this.cliampStatus = {
+        online: Boolean(data.online),
+        state: String(data.state || 'offline'),
+        title: String(data.title || ''),
+        artist: String(data.artist || ''),
+        album: String(data.album || ''),
+        listeners: Number(data.listeners || 0),
+      };
+    } catch {
+      this.cliampStatus = { online: false, state: 'offline', title: '', artist: '', album: '', listeners: 0 };
+    }
+  }
+
+  getTrackLabel(tracks) {
+    if (this.trackIndex === LIVE_CLIAMP_TRACK_ID) {
+      if (!this.cliampStatus.online) return 'Live cliamp (offline)';
+      const parts = [this.cliampStatus.artist, this.cliampStatus.title].filter(Boolean).join(' — ');
+      if (this.cliampStatus.state === 'playing') {
+        return parts ? `cliamp: ${parts}` : 'Live cliamp';
+      }
+      return parts ? `cliamp (${this.cliampStatus.state}): ${parts}` : `Live cliamp (${this.cliampStatus.state})`;
+    }
+    return tracks[this.trackIndex]?.name || 'Warm Bar Jazz';
   }
 
   unlock() {
@@ -23,10 +73,18 @@ export class SoundEngine {
       if (this.ctx && this.ctx.state === 'suspended') {
         this.ctx.resume().catch(() => {});
       }
+      if (this.trackIndex === LIVE_CLIAMP_TRACK_ID && this.musicPlaying) {
+        this._startCliampStream();
+      }
       return;
     }
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
+
+    // Prefer live cliamp automatically if it is actively playing when the player starts.
+    if (!this.userChoseTrack && this.cliampStatus.online && this.cliampStatus.state === 'playing') {
+      this.trackIndex = LIVE_CLIAMP_TRACK_ID;
+    }
 
     this.ctx = new AudioCtx();
     this.master = this.ctx.createGain();
@@ -34,21 +92,67 @@ export class SoundEngine {
     this.master.connect(this.ctx.destination);
 
     this.musicGain = this.ctx.createGain();
-    this.musicGain.gain.value = this.musicPlaying ? 0.28 : 0;
+    this.musicGain.gain.value = this.musicPlaying && this.trackIndex !== LIVE_CLIAMP_TRACK_ID ? 0.28 : 0;
     this.musicGain.connect(this.master);
+
+    this.cliampGain = this.ctx.createGain();
+    this.cliampGain.gain.value = this.musicPlaying && this.trackIndex === LIVE_CLIAMP_TRACK_ID ? 0.95 : 0;
+    this.cliampGain.connect(this.master);
 
     this.sfxGain = this.ctx.createGain();
     this.sfxGain.gain.value = 0.68;
     this.sfxGain.connect(this.master);
 
     this.ambientGain = this.ctx.createGain();
-    this.ambientGain.gain.value = 0.14;
+    // Keep pub noise bed silent while streaming real cliamp music so zero hiss competes with it.
+    this.ambientGain.gain.value = this.trackIndex === LIVE_CLIAMP_TRACK_ID ? 0 : 0.025;
     this.ambientGain.connect(this.master);
 
+    this._initCliampElement();
     this.noiseBuffer = this._createNoiseBuffer(2.0);
     this._startAmbientMurmur();
     this._startSequencer();
     this.unlocked = true;
+
+    if (this.trackIndex === LIVE_CLIAMP_TRACK_ID && this.musicPlaying) {
+      this._startCliampStream();
+    }
+  }
+
+  _initCliampElement() {
+    if (this.cliampEl || !this.ctx) return;
+    const el = document.createElement('audio');
+    el.preload = 'none';
+    el.crossOrigin = 'anonymous';
+    el.addEventListener('error', () => {
+      // Quietly avoid stuck silence if bridge is temporarily unreachable.
+      if (this.trackIndex === LIVE_CLIAMP_TRACK_ID && !this.cliampStatus.online && this.musicPlaying) {
+        this.setTrack(1, true);
+      }
+    });
+    this.cliampEl = el;
+    this.cliampSource = this.ctx.createMediaElementSource(el);
+    this.cliampAnalyser = this.ctx.createAnalyser();
+    this.cliampAnalyser.fftSize = 128;
+    this.cliampBins = new Uint8Array(this.cliampAnalyser.frequencyBinCount);
+    this.cliampSource.connect(this.cliampAnalyser);
+    this.cliampAnalyser.connect(this.cliampGain);
+  }
+
+  _startCliampStream() {
+    if (!this.cliampEl) return;
+    const targetSrc = `/api/cliamp/stream?t=${Date.now()}`;
+    if (!this.cliampEl.src || this.cliampEl.paused) {
+      this.cliampEl.src = targetSrc;
+      this.cliampEl.play().catch(() => {});
+    }
+  }
+
+  _stopCliampStream() {
+    if (!this.cliampEl) return;
+    this.cliampEl.pause();
+    this.cliampEl.removeAttribute('src');
+    try { this.cliampEl.load(); } catch {}
   }
 
   _createNoiseBuffer(seconds) {
@@ -102,25 +206,38 @@ export class SoundEngine {
   }
 
   setTrack(index, play = true) {
-    this.trackIndex = ((index % 3) + 3) % 3;
+    this.userChoseTrack = true;
+    this.trackIndex = ((index % TOTAL_TRACKS) + TOTAL_TRACKS) % TOTAL_TRACKS;
     this.musicPlaying = play;
     this.step = 0;
+    const isLive = this.trackIndex === LIVE_CLIAMP_TRACK_ID;
     if (this.ctx && this.musicGain) {
-      this.musicGain.gain.setTargetAtTime(play ? 0.28 : 0, this.ctx.currentTime, 0.08);
+      this.musicGain.gain.setTargetAtTime(play && !isLive ? 0.28 : 0, this.ctx.currentTime, 0.08);
+    }
+    if (this.ctx && this.cliampGain) {
+      this.cliampGain.gain.setTargetAtTime(play && isLive ? 0.95 : 0, this.ctx.currentTime, 0.08);
+    }
+    if (this.ctx && this.ambientGain) {
+      this.ambientGain.gain.setTargetAtTime(play && isLive ? 0 : 0.025, this.ctx.currentTime, 0.12);
     }
     if (this.unlocked) {
+      if (play && isLive) {
+        this._startCliampStream();
+      } else {
+        this._stopCliampStream();
+      }
       this.playUiTick();
       this._restartSequencer();
     }
   }
 
   nextTrack() {
-    this.setTrack((this.trackIndex + 1) % 3, true);
+    this.setTrack((this.trackIndex + 1) % TOTAL_TRACKS, true);
     return this.trackIndex;
   }
 
   _getStepMs() {
-    const bpms = [92, 114, 122];
+    const bpms = [96, 92, 114, 122];
     const bpm = bpms[this.trackIndex] || 96;
     return (60000 / bpm) / 2; // 8th-note steps
   }
@@ -137,10 +254,11 @@ export class SoundEngine {
 
   _tickMusic() {
     if (!this.ctx || !this.musicPlaying || this.muted || this.ctx.state !== 'running') return;
+    if (this.trackIndex === LIVE_CLIAMP_TRACK_ID) return;
     const now = this.ctx.currentTime;
     const s = this.step % 16;
 
-    if (this.trackIndex === 0) {
+    if (this.trackIndex === 1) {
       // Warm Bar Jazz: walking upright bass + Rhodes chords + brushed ride
       const bassNotes = [110, 0, 130.8, 0, 146.8, 0, 138.6, 0, 98, 0, 123.5, 0, 130.8, 0, 116.5, 0];
       const bn = bassNotes[s];
@@ -157,7 +275,7 @@ export class SoundEngine {
       if (s === 4 || s === 12) {
         this._playTone(170, 'triangle', 0.08, 0.07, now, this.musicGain, 400);
       }
-    } else if (this.trackIndex === 1) {
+    } else if (this.trackIndex === 2) {
       // Synth Pub: twilight analog arpeggio + sub pulse
       const arp = [220, 261.6, 329.6, 392, 329.6, 261.6, 196, 246.9, 174.6, 220, 261.6, 349.2, 261.6, 220, 196, 246.9];
       this._playTone(arp[s], 'sawtooth', 0.14, 0.09, now, this.musicGain, 1150);
@@ -195,6 +313,14 @@ export class SoundEngine {
   }
 
   decayBeat(dt) {
+    if (this.trackIndex === LIVE_CLIAMP_TRACK_ID && this.musicPlaying && !this.muted && this.cliampAnalyser && this.cliampBins) {
+      this.cliampAnalyser.getByteFrequencyData(this.cliampBins);
+      let bass = 0;
+      for (let i = 0; i < 6; i++) bass += this.cliampBins[i];
+      const norm = Math.min(1, bass / (6 * 190));
+      this.beatEnergy = Math.max(norm, this.beatEnergy - dt * 3.0);
+      return this.beatEnergy;
+    }
     this.beatEnergy = Math.max(0, this.beatEnergy - dt * 3.4);
     return this.beatEnergy;
   }
@@ -404,6 +530,9 @@ export class SoundEngine {
     if (this.musicGain) {
       this.musicGain.gain.setTargetAtTime(0.04, now, 0.25);
     }
+    if (this.cliampGain && this.trackIndex === LIVE_CLIAMP_TRACK_ID) {
+      this.cliampGain.gain.setTargetAtTime(0.12, now, 0.25);
+    }
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'sawtooth';
@@ -428,8 +557,16 @@ export class SoundEngine {
   }
 
   restoreMusic() {
-    if (this.ctx && this.musicGain && this.musicPlaying) {
-      this.musicGain.gain.setTargetAtTime(0.28, this.ctx.currentTime, 0.15);
+    if (!this.ctx || !this.musicPlaying) return;
+    const isLive = this.trackIndex === LIVE_CLIAMP_TRACK_ID;
+    if (this.musicGain) {
+      this.musicGain.gain.setTargetAtTime(isLive ? 0 : 0.28, this.ctx.currentTime, 0.15);
+    }
+    if (this.cliampGain) {
+      this.cliampGain.gain.setTargetAtTime(isLive ? 0.95 : 0, this.ctx.currentTime, 0.15);
+    }
+    if (this.ambientGain) {
+      this.ambientGain.gain.setTargetAtTime(isLive ? 0 : 0.025, this.ctx.currentTime, 0.15);
     }
   }
 }

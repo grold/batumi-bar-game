@@ -1002,7 +1002,7 @@ export function buildAtmosphere(scene, layout) {
       tvLight.intensity = 2.6 + Math.sin(t * 9.5) * 0.35 + Math.cos(t * 21.0) * 0.25;
 
       // Jukebox color pulse synced to track mood
-      const trackColors = [0xffa142, 0x45d6e0, 0xff4b4b];
+      const trackColors = [0x6dff8e, 0xffa142, 0x45d6e0, 0xff4b4b];
       jukeboxLight.color.setHex(trackColors[trackIndex] || 0xffa142);
       jukeboxLight.intensity = 3.2 + beatEnergy * 4.5;
     },

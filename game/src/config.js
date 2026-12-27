@@ -173,9 +173,10 @@ export const BEER_MENU = [
 ];
 
 export const JUKEBOX_TRACKS = [
-  { id: 0, name: 'Warm Bar Jazz', bpm: 92, desc: 'Walking upright bass & smoky keys' },
-  { id: 1, name: 'Synth Pub', bpm: 114, desc: 'Twilight neon arpeggios & punchy sub' },
-  { id: 2, name: 'Classic Rock Bass', bpm: 122, desc: 'Gritty pub bassline & kick stomp' },
+  { id: 0, name: 'Live cliamp', bpm: 0, desc: 'Streams your local desktop cliamp live', isLive: true },
+  { id: 1, name: 'Warm Bar Jazz', bpm: 92, desc: 'Walking upright bass & smoky keys' },
+  { id: 2, name: 'Synth Pub', bpm: 114, desc: 'Twilight neon arpeggios & punchy sub' },
+  { id: 3, name: 'Classic Rock Bass', bpm: 122, desc: 'Gritty pub bassline & kick stomp' },
 ];
 
 export const GAME_TUNING = {

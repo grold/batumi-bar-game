@@ -609,24 +609,40 @@ export class GameSimulation {
   _openJukeboxMenu() {
     this.phase = 'menu';
     this.hud.setPhase('menu');
-    const options = JUKEBOX_TRACKS.map((t) => ({
-      title: `${t.name}${this.sound.trackIndex === t.id && this.sound.musicPlaying ? ' • PLAYING' : ''}`,
-      subtitle: `${t.desc} (${t.bpm} BPM)`,
-      swatch: t.id === 0 ? '#f2be60' : t.id === 1 ? '#4cc2c9' : '#e05344',
-      badge: 'PLAY',
-      badgeClass: 'gold',
-      onSelect: () => {
-        this.sound.setTrack(t.id, true);
-        this.addRespect(4);
-        this.hud.pushToast(`NOW PLAYING: ${t.name.toUpperCase()}`, 'default', 2.5);
-        const lena = this.npcs.find((n) => n.id === 'npc_jukebox');
-        if (lena) {
-          lena.talkingTimer = 2.2;
-          this.spawnBubble(lena, 'Lena', `Yes!! ${t.name} hits different!`, 'npc', 2.8);
+    const options = JUKEBOX_TRACKS.map((t) => {
+      let subtitle = `${t.desc} (${t.bpm} BPM)`;
+      if (t.isLive) {
+        const cs = this.sound.cliampStatus;
+        if (!cs.online) {
+          subtitle = 'cliamp is offline — start cliamp locally to stream';
+        } else {
+          const trackText = [cs.artist, cs.title].filter(Boolean).join(' — ') || 'Current queue';
+          subtitle = `${cs.state.toUpperCase()}: ${trackText}`;
         }
-        this.closeMenu();
-      },
-    }));
+      }
+      return {
+        title: `${t.name}${this.sound.trackIndex === t.id && this.sound.musicPlaying ? ' • PLAYING' : ''}`,
+        subtitle,
+        swatch: t.id === 0 ? '#6dff8e' : t.id === 1 ? '#f2be60' : t.id === 2 ? '#4cc2c9' : '#e05344',
+        badge: t.isLive ? 'LIVE' : 'PLAY',
+        badgeClass: 'gold',
+        onSelect: () => {
+          this.sound.setTrack(t.id, true);
+          this.addRespect(4);
+          const label = this.sound.getTrackLabel(JUKEBOX_TRACKS);
+          this.hud.pushToast(`NOW PLAYING: ${label.toUpperCase()}`, 'default', 2.6);
+          const lena = this.npcs.find((n) => n.id === 'npc_jukebox');
+          if (lena) {
+            lena.talkingTimer = 2.2;
+            const line = t.isLive
+              ? 'Piping live music straight from cliamp!'
+              : `Yes!! ${t.name} hits different!`;
+            this.spawnBubble(lena, 'Lena', line, 'npc', 2.8);
+          }
+          this.closeMenu();
+        },
+      };
+    });
     options.push({
       title: this.sound.musicPlaying ? 'Pause Music' : 'Resume Music',
       subtitle: 'Let the cozy bar murmur breathe',
@@ -830,10 +846,10 @@ export class GameSimulation {
           subtitle: 'Let Lena spin the next pub anthem',
           badge: '♪ NEXT',
           onSelect: () => {
-            const idx = this.sound.nextTrack();
-            const tr = JUKEBOX_TRACKS[idx];
-            this.hud.pushToast(`♪ ${tr.name.toUpperCase()}`, 'default', 2.4);
-            this.spawnBubble(npc, 'Lena', `Switching to ${tr.name}!`, 'npc', 3.0);
+            this.sound.nextTrack();
+            const label = this.sound.getTrackLabel(JUKEBOX_TRACKS);
+            this.hud.pushToast(`♪ ${label.toUpperCase()}`, 'default', 2.4);
+            this.spawnBubble(npc, 'Lena', `Switching to ${label}!`, 'npc', 3.0);
             this.closeMenu();
           },
         });
@@ -982,9 +998,9 @@ export class GameSimulation {
     this._syncTransforms(dt);
     this._updateFollowCamera(dt);
 
-    const track = JUKEBOX_TRACKS[this.sound.trackIndex];
+    const trackLabel = this.sound.getTrackLabel(JUKEBOX_TRACKS);
     const zoneLabel = this._getZoneLabel();
-    this.hud.updateStats(this, track.name, zoneLabel);
+    this.hud.updateStats(this, trackLabel, zoneLabel);
     this.hud.drawRadar(this.layout, this, this.npcs);
     this.hud.updateBubbles(this.bubbles, this.camera, window.innerWidth, window.innerHeight);
   }

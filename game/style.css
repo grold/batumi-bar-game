@@ -247,6 +247,10 @@ body,
   color: var(--twilight-teal);
   font-family: var(--font-mono);
   font-size: 11px;
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Mute Button */
