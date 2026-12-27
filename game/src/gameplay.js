@@ -4,6 +4,7 @@ import {
   GAME_TUNING,
   JUKEBOX_TRACKS,
   NPC_LINES,
+  NPC_PATROLS,
   SLURRED_TOASTS,
   SOBER_TOASTS,
 } from './config.js';
@@ -20,6 +21,10 @@ export class GameSimulation {
     this.layout = layout;
     this.player = player; // { root, handSocket, height, anim, isFallback, modelOffset }
     this.npcs = npcs; // array of { id, name, role, pos: Vector3, homePos: Vector3, yaw, homeYaw, actor, bubbleCooldown, talkingTimer }
+    for (const npc of this.npcs) {
+      if (npc.patrolIndex === undefined) npc.patrolIndex = 0;
+      if (npc.patrolPause === undefined) npc.patrolPause = 0.8 + Math.random() * 2.2;
+    }
     this.sound = sound;
     this.hud = hud;
     this.camera = camera;
@@ -1175,21 +1180,53 @@ export class GameSimulation {
             const lines = NPC_LINES.npc_bouncer.chaseLines;
             this.spawnBubble(npc, 'Boris', lines[Math.floor(Math.random() * lines.length)], 'bouncer', 2.4);
           }
+        }
+      }
+
+      // Autonomous roaming/pacing for ALL NPCs (pauses politely and faces Valeko when chatting/ordering)
+      const isEngaged =
+        this.phase === 'menu' &&
+        Math.hypot(this.playerPos.x - npc.pos.x, this.playerPos.z - npc.pos.z) < GAME_TUNING.interactDistance + 0.5;
+      const patrol = NPC_PATROLS[npc.id];
+      if (!moving && patrol && !isEngaged && !(npc === this.bouncer && this.bouncerChasing)) {
+        if (npc.talkingTimer > 0) {
+          const tx = this.playerPos.x - npc.pos.x;
+          const tz = this.playerPos.z - npc.pos.z;
+          npc.yaw = angleLerp(npc.yaw, Math.atan2(-tx, -tz), Math.min(1, dt * 5));
+        } else if (npc.patrolPause > 0) {
+          npc.patrolPause -= dt;
+          if (npc.id === 'npc_bartender') {
+            npc.yaw = angleLerp(npc.yaw, 0, Math.min(1, dt * 4));
+          }
         } else {
-          // Walk smoothly back to door post
-          const dx = npc.homePos.x - npc.pos.x;
-          const dz = npc.homePos.z - npc.pos.z;
+          const wp = patrol.waypoints[npc.patrolIndex % patrol.waypoints.length];
+          const dx = wp.x - npc.pos.x;
+          const dz = wp.z - npc.pos.z;
           const d = Math.hypot(dx, dz);
-          if (d > 0.12) {
-            npc.pos.x += (dx / d) * GAME_TUNING.bouncerWalkSpeed * dt;
-            npc.pos.z += (dz / d) * GAME_TUNING.bouncerWalkSpeed * dt;
-            this._resolveCollisions(npc.pos, GAME_TUNING.npcRadius);
-            npc.yaw = angleLerp(npc.yaw, Math.atan2(-dx, -dz), Math.min(1, dt * 6));
-            moving = true;
+          if (d < 0.16) {
+            npc.patrolIndex = (npc.patrolIndex + 1) % patrol.waypoints.length;
+            const [pMin, pMax] = patrol.pauseRange;
+            npc.patrolPause = pMin + Math.random() * (pMax - pMin);
           } else {
-            npc.yaw = angleLerp(npc.yaw, npc.homeYaw, Math.min(1, dt * 4));
+            const step = Math.min(d, patrol.speed * dt);
+            const prevX = npc.pos.x;
+            const prevZ = npc.pos.z;
+            npc.pos.x += (dx / d) * step;
+            npc.pos.z += (dz / d) * step;
+            this._resolveCollisions(npc.pos, GAME_TUNING.npcRadius);
+            if (Math.hypot(npc.pos.x - prevX, npc.pos.z - prevZ) < step * 0.25) {
+              npc.patrolIndex = (npc.patrolIndex + 1) % patrol.waypoints.length;
+              npc.patrolPause = 1.0 + Math.random() * 1.2;
+            } else {
+              npc.yaw = angleLerp(npc.yaw, Math.atan2(-dx, -dz), Math.min(1, dt * 6));
+              moving = true;
+            }
           }
         }
+      } else if (isEngaged && !moving) {
+        const tx = this.playerPos.x - npc.pos.x;
+        const tz = this.playerPos.z - npc.pos.z;
+        npc.yaw = angleLerp(npc.yaw, Math.atan2(-tx, -tz), Math.min(1, dt * 6));
       }
 
       if (npc.talkingTimer > 0) npc.talkingTimer -= dt;

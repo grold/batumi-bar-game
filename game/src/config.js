@@ -197,6 +197,62 @@ export const GAME_TUNING = {
   cameraTargetHeight: 1.28,
 };
 
+// Autonomous collision-safe roaming loops for every NPC (Three.js x, z coordinates).
+export const NPC_PATROLS = {
+  npc_bartender: {
+    speed: 0.95,
+    pauseRange: [2.2, 4.8],
+    faceDir: 0, // +Z toward patrons
+    waypoints: [
+      { x: -2.4, z: -4.15 },
+      { x: -0.5, z: -4.15 },
+      { x: 1.6, z: -4.15 },
+      { x: 0.2, z: -4.15 },
+    ],
+  },
+  npc_regular: {
+    speed: 1.15,
+    pauseRange: [2.5, 5.2],
+    waypoints: [
+      { x: -2.2, z: -1.32 },
+      { x: -0.4, z: -0.4 },
+      { x: 2.3, z: -0.6 },
+      { x: 0.6, z: 1.0 },
+      { x: -3.2, z: 0.9 },
+    ],
+  },
+  npc_buddy: {
+    speed: 1.05,
+    pauseRange: [3.0, 6.0],
+    waypoints: [
+      { x: -4.3, z: 1.8 },
+      { x: -3.6, z: 0.2 },
+      { x: -2.8, z: -1.0 },
+      { x: -3.8, z: 2.4 },
+    ],
+  },
+  npc_jukebox: {
+    speed: 1.18,
+    pauseRange: [2.4, 5.0],
+    waypoints: [
+      { x: 4.7, z: -3.8 },
+      { x: 5.5, z: -1.4 },
+      { x: 3.1, z: -1.6 },
+      { x: 4.5, z: -3.0 },
+    ],
+  },
+  npc_bouncer: {
+    speed: 0.9,
+    pauseRange: [2.8, 5.5],
+    waypoints: [
+      { x: -1.6, z: 4.3 },
+      { x: 1.2, z: 4.4 },
+      { x: 2.8, z: 4.0 },
+      { x: 0.4, z: 4.35 },
+    ],
+  },
+};
+
 export const NPC_LINES = {
   npc_bartender: {
     greeting: "გაუმარჯოს, Valeko! Fresh Пинта Тёмное straight from the tap.",
