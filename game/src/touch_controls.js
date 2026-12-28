@@ -622,6 +622,11 @@ export class TouchControls {
     );
   }
 
+  setMuted(muted) {
+    this._muted = Boolean(muted);
+    this._syncMuteVisual();
+  }
+
   setEnabled(enabled) {
     this._forcedEnabled = enabled == null ? null : Boolean(enabled);
     this._syncVisibility();

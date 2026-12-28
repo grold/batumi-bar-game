@@ -51,6 +51,14 @@ import {
   tickBoothTables,
 } from '../src/booth_tables.js';
 import { createLoadingTracker } from '../src/loading.js';
+import {
+  DEFAULT_JUKEBOX_POS,
+  DEFAULT_TV_POS,
+  computeSeaAmbience,
+  computeSpatialAudio,
+  detectFootstepSurface,
+  resolveJukeboxPos,
+} from '../src/spatial_audio.js';
 
 const GAME_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = path.join(GAME_DIR, 'public');
@@ -282,6 +290,81 @@ function checkLoadingTracker() {
   console.log('[ok] Loading progress tracker (bytes, step fallback, monotonicity, error state)');
 }
 
+function checkSpatialAudio() {
+  const jbPos = resolveJukeboxPos(DEFAULT_LAYOUT);
+  assert.deepEqual(jbPos, DEFAULT_JUKEBOX_POS, 'jukebox position should match layout');
+
+  // Distance attenuation (Jukebox & TV)
+  const jbNear = computeSpatialAudio({ playerPos: { x: jbPos.x, z: jbPos.z + 0.5 }, cameraYaw: 0, outside: false, jukeboxPos: jbPos, tvPos: DEFAULT_TV_POS });
+  const jbMid = computeSpatialAudio({ playerPos: { x: 0, z: 1.5 }, cameraYaw: 0, outside: false, jukeboxPos: jbPos, tvPos: DEFAULT_TV_POS });
+  const jbFar = computeSpatialAudio({ playerPos: { x: -6.5, z: 4.5 }, cameraYaw: 0, outside: false, jukeboxPos: jbPos, tvPos: DEFAULT_TV_POS });
+  assert.equal(jbNear.jukeboxGain, 1, 'jukebox gain should peak near the jukebox');
+  assert.ok(jbNear.jukeboxGain > jbMid.jukeboxGain && jbMid.jukeboxGain > jbFar.jukeboxGain, 'jukebox should attenuate with distance');
+  assert.ok(jbFar.jukeboxGain >= 0.4 && jbFar.jukeboxGain <= 1, 'indoor jukebox should remain audible in far booths');
+
+  const tvNear = computeSpatialAudio({ playerPos: { x: DEFAULT_TV_POS.x, z: DEFAULT_TV_POS.z + 0.8 }, cameraYaw: 0, outside: false });
+  const tvFar = computeSpatialAudio({ playerPos: { x: -6.0, z: 2.0 }, cameraYaw: 0, outside: false });
+  const tvOut = computeSpatialAudio({ playerPos: { x: 0, z: 12.0 }, cameraYaw: Math.PI, outside: true });
+  assert.equal(tvNear.tvGain, 1, 'tv gain should peak directly beside TV');
+  assert.ok(tvFar.tvGain < 0.15, `tv gain should fade across room, got ${tvFar.tvGain}`);
+  assert.equal(tvOut.tvGain, 0, 'tv murmur should be silent outdoors');
+
+  // Stereo pan signs (facing -Z means +X is right; facing +Z means +X is left)
+  const rightBar = computeSpatialAudio({ playerPos: { x: 0, z: 0 }, cameraYaw: 0, outside: false });
+  assert.ok(rightBar.jukeboxPan > 0.25, `jukebox at +X should pan right when facing -Z, got ${rightBar.jukeboxPan}`);
+  assert.ok(rightBar.tvPan > 0.5, `TV at +X should pan right when facing -Z, got ${rightBar.tvPan}`);
+  const facingSea = computeSpatialAudio({ playerPos: { x: 0, z: 0 }, cameraYaw: Math.PI, outside: false });
+  assert.ok(facingSea.jukeboxPan < -0.25, `jukebox at +X should pan left when facing +Z, got ${facingSea.jukeboxPan}`);
+  assert.ok(facingSea.tvPan < -0.5, `TV at +X should pan left when facing +Z, got ${facingSea.tvPan}`);
+  const centeredTv = computeSpatialAudio({ playerPos: { x: DEFAULT_TV_POS.x, z: 3.0 }, cameraYaw: 0, outside: false });
+  assert.ok(Math.abs(centeredTv.tvPan) < 1e-3, `TV directly ahead should center-pan, got ${centeredTv.tvPan}`);
+
+  // Indoor sea silence (strictly zero hiss competing with live cliamp)
+  for (const z of [-4.0, 0.0, 1.5, 4.35, 4.8]) {
+    const seaIn = computeSeaAmbience({ playerPos: { x: 0, z }, outside: false });
+    assert.equal(seaIn.seaGain, 0, `seaGain must be strictly 0 indoors at z=${z}`);
+    assert.equal(seaIn.gullGain, 0, `gullGain must be strictly 0 indoors at z=${z}`);
+    assert.equal(seaIn.facadeMuffle, 0, `facadeMuffle must be strictly 0 indoors at z=${z}`);
+  }
+
+  // Smooth monotonic doorway crossfade
+  const zs = [4.0, 4.8, 5.25, 5.55, 6.2, 7.25, 8.5, 9.5, 14.0];
+  let prevSea = -1;
+  for (const z of zs) {
+    const sample = computeSeaAmbience({ playerPos: { x: -0.2, z }, outside: z > 5.55 });
+    assert.ok(sample.seaGain >= prevSea, `seaGain must be monotonic across doorway at z=${z}`);
+    if (prevSea >= 0) {
+      assert.ok(sample.seaGain - prevSea <= 0.35, `seaGain step too abrupt ending at z=${z}: ${sample.seaGain - prevSea}`);
+    }
+    prevSea = sample.seaGain;
+  }
+  const terrace = computeSpatialAudio({ playerPos: { x: 0, z: 14.0 }, cameraYaw: Math.PI, outside: true });
+  assert.equal(terrace.seaGain, 1, 'seaGain should reach 1.0 out on the terrace');
+  assert.ok(terrace.gullGain > 0.8, `gullGain should be active on the terrace, got ${terrace.gullGain}`);
+  assert.ok(terrace.jukeboxFilterHz < 2500, `jukebox should muffle outdoors, got ${terrace.jukeboxFilterHz}`);
+  assert.ok(terrace.jukeboxGain < jbFar.jukeboxGain, 'outdoor jukebox should be quieter than indoor far booth');
+
+  // Surface detection (wood indoors, stone outdoors)
+  assert.equal(detectFootstepSurface({ x: 0, z: 1.5 }, false), 'wood');
+  assert.equal(detectFootstepSurface({ x: -0.2, z: 4.35 }, false), 'wood');
+  assert.equal(detectFootstepSurface({ x: -0.2, z: 7.25 }, true), 'stone');
+  assert.equal(detectFootstepSurface({ x: 3.8, z: 13.8 }), 'stone');
+  assert.equal(detectFootstepSurface({ x: NaN, z: Infinity }), 'wood');
+
+  // NaN & missing-input safety
+  const bad = computeSpatialAudio({ playerPos: { x: NaN, z: undefined }, cameraYaw: Infinity, outside: false });
+  for (const [k, v] of Object.entries(bad)) {
+    if (typeof v === 'number') assert.ok(Number.isFinite(v), `non-finite spatial field ${k}: ${v}`);
+  }
+  assert.ok(bad.jukeboxGain >= 0 && bad.jukeboxGain <= 1);
+  assert.ok(bad.jukeboxPan >= -1 && bad.jukeboxPan <= 1);
+  assert.ok(bad.tvGain >= 0 && bad.tvGain <= 1);
+  assert.ok(bad.tvPan >= -1 && bad.tvPan <= 1);
+  assert.equal(bad.seaGain, 0);
+  assert.equal(bad.gullGain, 0);
+  console.log('[ok] Spatial audio attenuation, pan signs, sea crossfade, surface & NaN safety');
+}
+
 function pw(...pwArgs) {
   return execFileSync('playwright-cli', [`-s=${SESSION}`, ...pwArgs], {
     encoding: 'utf8',
@@ -420,6 +503,7 @@ checkTbcAtm();
 checkHeroBoothPrompt();
 checkBarStoolsAndDance();
 checkLoadingTracker();
+checkSpatialAudio();
 if (!staticOnly) {
   await runSmokeTest();
 }
