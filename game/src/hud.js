@@ -440,13 +440,37 @@ export class HudController {
     // Room floor
     drawPolyBox(layout.room.minX, layout.room.maxX, layout.room.minZ, layout.room.maxZ, '#352519', '#f2be60');
 
-    // Batumi Boulevard seafront terrace & Black Sea hint south of the door
-    drawPolyBox(-9.5, 9.5, 5.5, 16.2, '#2d323b', 'rgba(76,194,201,0.55)');
-    drawPolyBox(-14, 14, 16.2, 26, '#14315c', null);
+    // Expanded Batumi Boulevard seafront promenade & Black Sea hint south of the door
+    drawPolyBox(-19.5, 19.5, 5.5, 17.5, '#2d323b', 'rgba(76,194,201,0.55)');
+    drawPolyBox(-24, 24, 17.5, 29, '#14315c', null);
     // Boulevard benches
-    [[-4.2, 13.8], [3.8, 13.8]].forEach(([bx, bz]) => {
+    [[-4.2, 14.0], [3.8, 14.0], [-12.8, 14.8], [10.6, 14.8]].forEach(([bx, bz]) => {
       drawPolyBox(bx - 0.8, bx + 0.8, bz - 0.3, bz + 0.3, '#58412b', '#4cc2c9');
     });
+    // Khinkali & Shawarma stand (west)
+    drawPolyBox(-13.25, -9.55, 6.15, 8.15, '#8f3a29', '#ffcb74');
+    const [fsX, fsY] = toRadar(-11.4, 7.2);
+    ctx.fillStyle = '#ffdf8c';
+    ctx.font = 'bold 10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('K', fsX, fsY);
+    // Alphabet Tower Viewpoint (east)
+    const [vpX, vpY] = toRadar(14.8, 15.65);
+    ctx.fillStyle = '#5ef2ee';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText('✦', vpX, vpY);
+    // Roaming Batumi stray dog blip
+    if (state.dogPos) {
+      const [dgX, dgY] = toRadar(state.dogPos.x, state.dogPos.z);
+      ctx.beginPath();
+      ctx.arc(dgX, dgY, 4.2, 0, Math.PI * 2);
+      ctx.fillStyle = state.dogPos.mood === 'happy' ? '#5ef2ee' : '#e0a25a';
+      ctx.fill();
+      ctx.strokeStyle = '#1c1208';
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+    }
 
     // East twilight windows highlight
     const w1 = toRadar(layout.room.maxX, layout.room.minZ + 0.5);

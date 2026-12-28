@@ -83,6 +83,18 @@ import {
   sampleMatchState,
   shouldEmitEventPopup,
 } from '../src/atmosphere.js';
+import {
+  DOG_FEED_COST,
+  STREET_BOUNDS,
+  STREET_COLLIDERS,
+  STREET_FOOD_MENU,
+  STRAY_DOG_WAYPOINTS,
+  applyDogInteraction,
+  applyStreetFoodOrder,
+  clampToStreetBounds,
+  createStrayDogState,
+  tickStrayDog,
+} from '../src/boulevard_street.js';
 
 const GAME_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = path.join(GAME_DIR, 'public');
@@ -562,6 +574,76 @@ function checkAtmosphereAndMatchEvents() {
   console.log('[ok] Atmosphere cycle, Happy Hour discounts, Dinamo match lifecycle, and popup gating');
 }
 
+function checkBoulevardStreet() {
+  assert.ok(STREET_BOUNDS.maxX - STREET_BOUNDS.minX >= 36, 'expected expanded walkable street width');
+  const clampedEdge = clampToStreetBounds({ x: 99, z: 99 }, 0.36);
+  assert.ok(clampedEdge.x <= STREET_BOUNDS.maxX && clampedEdge.z <= STREET_BOUNDS.maxZ, 'street clamp failed edge bounds');
+
+  // Ensure player never clips into the khinkali/shawarma food stand box
+  const foodBox = STREET_COLLIDERS.find((c) => c.id === 'food_stand');
+  assert.ok(foodBox, 'missing food_stand collider');
+  const insideFood = clampToStreetBounds(
+    { x: (foodBox.minX + foodBox.maxX) * 0.5, z: (foodBox.minZ + foodBox.maxZ) * 0.5 },
+    0.36
+  );
+  const stillInside =
+    insideFood.x > foodBox.minX &&
+    insideFood.x < foodBox.maxX &&
+    insideFood.z > foodBox.minZ &&
+    insideFood.z < foodBox.maxZ;
+  assert.equal(stillInside, false, 'clampToStreetBounds did not eject from food_stand collider');
+
+  // Street food orders restore HP and cut buzz/hangover while validating cash
+  const khinkali = STREET_FOOD_MENU.find((m) => m.id === 'khinkali');
+  assert.ok(khinkali, 'missing khinkali menu item');
+  const fed = applyStreetFoodOrder({
+    cash: 40,
+    hp: 40,
+    maxHp: 100,
+    buzz: 65,
+    hangover: 80,
+    respect: 10,
+    heat: 1.5,
+    item: khinkali,
+  });
+  assert.equal(fed.ok, true);
+  assert.equal(fed.cash, 40 - khinkali.price);
+  assert.ok(fed.hp > 40 && fed.buzz < 65 && fed.hangover < 80, 'khinkali did not restore HP / reduce buzz & hangover');
+  const brokeFood = applyStreetFoodOrder({ cash: 2, hp: 50, buzz: 50, hangover: 50, item: khinkali });
+  assert.equal(brokeFood.ok, false);
+  assert.equal(brokeFood.reason, 'insufficient_cash');
+  assert.equal(brokeFood.cash, 2);
+
+  // Stray dog patrol stays inside bounds and clears all colliders
+  const dog = createStrayDogState();
+  assert.ok(STRAY_DOG_WAYPOINTS.length >= 4, 'expected stray dog patrol waypoints');
+  for (let i = 0; i < 400; i++) {
+    tickStrayDog(dog, 0.08);
+    assert.ok(
+      dog.x >= STREET_BOUNDS.minX &&
+        dog.x <= STREET_BOUNDS.maxX &&
+        dog.z >= STREET_BOUNDS.minZ &&
+        dog.z <= STREET_BOUNDS.maxZ,
+      `stray dog escaped street bounds: ${dog.x}, ${dog.z}`
+    );
+  }
+  const petRes = applyDogInteraction({ state: dog, action: 'pet', cash: 20, hp: 70, buzz: 40, hangover: 50, respect: 0 });
+  assert.equal(petRes.ok, true);
+  assert.ok(petRes.respect > 0 && petRes.hp > 70 && petRes.hangover < 50);
+  const cdRes = applyDogInteraction({ state: dog, action: 'pet', cash: 20, hp: 70, buzz: 40, hangover: 50, respect: 8 });
+  assert.equal(cdRes.ok, false);
+  assert.equal(cdRes.reason, 'cooldown');
+  dog.interactCooldown = 0;
+  const brokeDog = applyDogInteraction({ state: dog, action: 'feed', cash: DOG_FEED_COST - 1, hp: 70, respect: 8 });
+  assert.equal(brokeDog.ok, false);
+  assert.equal(brokeDog.reason, 'insufficient_cash');
+  const feedRes = applyDogInteraction({ state: dog, action: 'feed', cash: 20, hp: 70, buzz: 40, hangover: 50, respect: 8 });
+  assert.equal(feedRes.ok, true);
+  assert.equal(feedRes.cash, 20 - DOG_FEED_COST);
+  assert.ok(feedRes.respect > 8 && feedRes.buzz < 40 && feedRes.hangover < 50);
+  console.log('[ok] Batumi Boulevard bounds, street food stand, and stray dog helpers');
+}
+
 function pw(...pwArgs) {
   return execFileSync('playwright-cli', [`-s=${SESSION}`, ...pwArgs], {
     encoding: 'utf8',
@@ -737,6 +819,7 @@ checkLoadingTracker();
 checkSpatialAudio();
 checkPartyFx();
 checkAtmosphereAndMatchEvents();
+checkBoulevardStreet();
 if (!staticOnly) {
   await runSmokeTest();
 }

@@ -16,6 +16,16 @@ import {
 } from './config.js';
 import { createBeerInstance, updateFallbackPose } from './assets.js';
 import { applyRagdollPose, resetRagdollPose } from './boulevard.js';
+import {
+  ALPHABET_TOWER_POS,
+  DOG_FEED_COST,
+  DOG_INTERACT_RADIUS,
+  FOOD_STAND_POS,
+  STREET_BOUNDS,
+  STREET_FOOD_MENU,
+  applyDogInteraction,
+  applyStreetFoodOrder,
+} from './boulevard_street.js';
 import { ATM_START_BALANCE, ATM_WITHDRAWALS, applyAtmWithdraw } from './atm.js';
 import {
   HERO_PHOTO_SEAT_ID,
@@ -222,6 +232,18 @@ export class GameSimulation {
               ? `${this.atmosphereState.match.homeScore}-${this.atmosphereState.match.awayScore}`
               : null,
           }
+        : null,
+      dogPos: this.boulevard
+        ? (() => {
+            const d = this.boulevard.getDogState();
+            return {
+              x: Number(d.x.toFixed(2)),
+              z: Number(d.z.toFixed(2)),
+              mood: d.mood,
+              petCount: d.petCount || 0,
+              fedCount: d.fedCount || 0,
+            };
+          })()
         : null,
       partyActive: this.partyTimer > 0,
       partyDancing: Boolean(this.partyFx?.getState?.().dancing),
@@ -1004,7 +1026,7 @@ export class GameSimulation {
     this.playerPos.set(...this.boulevard.wakePos);
     this.playerYaw = this.boulevard.wakeYaw;
     this.cameraYaw = this.boulevard.wakeYaw;
-    this.cameraPitch = 0.16;
+    this.cameraPitch = 0.06;
     this.focusOverride = null;
     this.bubbles = [];
     this.phase = 'playing';
@@ -1091,13 +1113,28 @@ export class GameSimulation {
       }
     }
 
-    // Outside on Batumi Boulevard: door back inside + sea air benches
+    // Outside on Batumi Boulevard: door back inside, stray dog, food stand, viewpoint & sea air benches
     if (this.boulevard?.isOutside(this.playerPos)) {
       const [dx0, , dz0] = this.boulevard.doorOutsidePos;
       const dDoor = Math.hypot(this.playerPos.x - dx0, this.playerPos.z - dz0);
       if (dDoor <= 2.35) {
         best = { id: 'door_enter', type: 'door_enter', label: 'Enter ПИНТА БАР', dist: dDoor };
         bestDist = dDoor;
+      }
+      const dog = this.boulevard.getDogState?.();
+      if (dog) {
+        const dDog = Math.hypot(this.playerPos.x - dog.x, this.playerPos.z - dog.z);
+        if (dDog <= DOG_INTERACT_RADIUS && dDog < bestDist) {
+          best = { id: 'stray_dog', type: 'stray_dog', label: `Pet / Feed ${dog.name} (Stray Dog)`, dist: dDog };
+          bestDist = dDog;
+        }
+      }
+      for (const item of this.boulevard.interactables || []) {
+        const d = Math.hypot(this.playerPos.x - item.pos[0], this.playerPos.z - item.pos[2]);
+        if (d <= (item.radius || 2.6) && d < bestDist) {
+          best = { ...item, dist: d };
+          bestDist = d;
+        }
       }
       for (const zone of this.boulevard.seaAirZones || []) {
         const d = Math.hypot(this.playerPos.x - zone.x, this.playerPos.z - zone.z);
@@ -1267,6 +1304,26 @@ export class GameSimulation {
         2.5
       );
       this.spawnPlayerBubble(prevH > 0 ? 'Ahhh... salty Batumi breeze cures everything!' : 'Best night view in Georgia.', 3.0);
+    } else if (p.type === 'street_food') {
+      this._openStreetFoodMenu();
+    } else if (p.type === 'stray_dog') {
+      this._openDogMenu();
+    } else if (p.type === 'alphabet_viewpoint') {
+      const prevH = this.hangover;
+      this.hangover = Math.max(0, this.hangover - 15);
+      this.addRespect(6);
+      // Aim smoothly across the Black Sea toward the illuminated Alphabet Tower
+      const lookYaw = Math.atan2(-(ALPHABET_TOWER_POS.x - this.playerPos.x), -(ALPHABET_TOWER_POS.z - this.playerPos.z));
+      this.playerYaw = lookYaw;
+      this.cameraYaw = lookYaw;
+      this.cameraPitch = 0.08;
+      this.sound.playCheers();
+      this.hud.pushToast(
+        prevH > 0 ? 'ALPHABET TOWER VIEW! +6 REP • -15% HANGOVER' : 'ALPHABET TOWER VIEW! +6 REP',
+        'legend',
+        2.8
+      );
+      this.spawnPlayerBubble('33 Georgian letters glowing over the Black Sea... unreal.', 3.2);
     } else if (p.type === 'darts') {
       this._openBetMenu('darts');
     } else if (p.type === 'beer_pong') {
@@ -2638,6 +2695,147 @@ export class GameSimulation {
     });
   }
 
+  _openStreetFoodMenu() {
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    this.focusOverride = new THREE.Vector3(FOOD_STAND_POS.x, 1.35, FOOD_STAND_POS.z + 0.1);
+    const bs = this.brawl ? this.brawl.getState() : null;
+    const hp = bs ? bs.health : 100;
+    const maxHp = bs ? bs.maxHealth : 100;
+
+    const options = STREET_FOOD_MENU.map((item) => ({
+      title: item.name,
+      subtitle: item.subtitle,
+      swatch: item.swatch,
+      badge: `${item.price}₾`,
+      disabled: this.cash < item.price,
+      onSelect: () => {
+        const curHp = this.brawl ? this.brawl.getState().health : 100;
+        const curMaxHp = this.brawl ? this.brawl.getState().maxHealth : 100;
+        const res = applyStreetFoodOrder({
+          cash: this.cash,
+          hp: curHp,
+          maxHp: curMaxHp,
+          buzz: this.buzz,
+          hangover: this.hangover,
+          respect: this.respect,
+          heat: this.heat,
+          item,
+        });
+        if (!res.ok) {
+          this.hud.pushToast('NOT ENOUGH ₾!', 'danger', 2.0);
+          return;
+        }
+        this.cash = res.cash;
+        this.buzz = res.buzz;
+        this.hangover = res.hangover;
+        this.heat = res.heat;
+        if (item.hpRestore > 0) this.brawl?.heal(item.hpRestore);
+        if (item.respectDelta > 0) this.addRespect(item.respectDelta);
+        this.sound.playCashDing();
+        setTimeout(() => this.sound.playGulp(), 120);
+        this.hud.pushToast(
+          `${item.name.toUpperCase()} • +${item.hpRestore} HP ${item.buzzDelta}% BUZZ`,
+          'success',
+          2.8
+        );
+        if (this.boulevard?.vendorPos) {
+          this.spawnWorldBubble('street_vendor', 'Dato (Vendor)', item.vendorLine, 'npc', 3.4, () => ({
+            x: this.boulevard.vendorPos[0],
+            y: this.boulevard.vendorPos[1],
+            z: this.boulevard.vendorPos[2],
+          }));
+        }
+        this.spawnPlayerBubble(item.playerLine, 2.8);
+        this.closeMenu();
+      },
+    }));
+
+    this.hud.openMenu({
+      kicker: 'BATUMI BOULEVARD • 24H STREET FOOD',
+      title: 'Khinkali & Shawarma Stand',
+      quote: `Steaming copper pots and char-grilled shawarma right off the seafront. (HP ${Math.round(hp)}/${maxHp})`,
+      options,
+      cash: this.cash,
+    });
+  }
+
+  _openDogMenu() {
+    const dog = this.boulevard?.getDogState?.();
+    if (!dog) return;
+    if (dog.interactCooldown > 0) {
+      this.hud.pushToast(`${dog.name.toUpperCase()} IS STILL VIBING!`, 'default', 1.6);
+      return;
+    }
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    const runAction = (action) => {
+      const curHp = this.brawl ? this.brawl.getState().health : 100;
+      const curMaxHp = this.brawl ? this.brawl.getState().maxHealth : 100;
+      const res = applyDogInteraction({
+        state: dog,
+        action,
+        cash: this.cash,
+        hp: curHp,
+        maxHp: curMaxHp,
+        buzz: this.buzz,
+        hangover: this.hangover,
+        respect: this.respect,
+        heat: this.heat,
+      });
+      if (!res.ok) {
+        this.hud.pushToast(
+          res.reason === 'insufficient_cash' ? `NEED ${DOG_FEED_COST}₾ FOR SNACK!` : `${dog.name.toUpperCase()} NEEDS A MOMENT`,
+          res.reason === 'insufficient_cash' ? 'danger' : 'default',
+          2.0
+        );
+        return;
+      }
+      this.cash = res.cash;
+      this.buzz = res.buzz;
+      this.hangover = res.hangover;
+      this.heat = res.heat;
+      if (res.hpDelta > 0) this.brawl?.heal(res.hpDelta);
+      this.addRespect(res.respect - this.respect);
+      this.sound.playCheers();
+      this.hud.pushToast(res.toast, 'legend', 2.8);
+      this.spawnWorldBubble('stray_dog', dog.name, res.bubble, 'npc', 3.4, () => this.boulevard.getDogWorldPos());
+      this.spawnPlayerBubble(
+        action === 'feed' ? 'Who is the best Batumi boulevard boy? You are!' : 'Good boy, Kupata!',
+        2.6
+      );
+      this.closeMenu();
+    };
+
+    this.hud.openMenu({
+      kicker: 'BATUMI STRAY MASCOT • FRIENDLY DOG',
+      title: `${dog.name} the Boulevard Dog`,
+      quote: 'A golden-tan local legend keeping an eye on the promenade.',
+      options: [
+        {
+          title: `Pet ${dog.name}`,
+          subtitle: 'Scritches behind floppy ears • +8 Rep, +8 HP, -12% Hangover',
+          swatch: '#45f5ec',
+          badge: 'FREE',
+          badgeClass: 'gold',
+          onSelect: () => runAction('pet'),
+        },
+        {
+          title: 'Feed Khinkali Scrap',
+          subtitle:
+            this.cash < DOG_FEED_COST
+              ? `Need ${DOG_FEED_COST}₾ for a dog snack!`
+              : 'Happy zoomies! • +18 Rep, +14 HP, -6% Buzz, -20% Hangover',
+          swatch: '#e8d5b5',
+          badge: `${DOG_FEED_COST}₾`,
+          disabled: this.cash < DOG_FEED_COST,
+          onSelect: () => runAction('feed'),
+        },
+      ],
+      cash: this.cash,
+    });
+  }
+
   _openDoorMenu() {
     this.phase = 'menu';
     this.hud.setPhase('menu');
@@ -2657,7 +2855,7 @@ export class GameSimulation {
               this.playerPos.set(...this.boulevard.doorOutsidePos);
               this.playerYaw = Math.PI;
               this.cameraYaw = Math.PI;
-              this.cameraPitch = 0.16;
+              this.cameraPitch = 0.06;
             }
             this.buzz = Math.max(0, this.buzz - 10);
             this.heat = Math.max(0, this.heat - 0.35);
@@ -3083,6 +3281,24 @@ export class GameSimulation {
     else this.bubbles.push(entry);
   }
 
+  spawnWorldBubble(id, speaker, text, kind = 'npc', duration = 3.2, followFn = null) {
+    const pos = followFn ? followFn() : { x: 0, y: 1.5, z: 0 };
+    const existing = this.bubbles.find((b) => b.id === id);
+    const entry = {
+      id,
+      speaker,
+      text,
+      kind,
+      x: pos.x,
+      y: pos.y,
+      z: pos.z,
+      ttl: duration,
+      followFn,
+    };
+    if (existing) Object.assign(existing, entry);
+    else this.bubbles.push(entry);
+  }
+
   spawnPlayerBubble(text, duration = 2.8) {
     const id = 'player';
     const existing = this.bubbles.find((b) => b.id === id);
@@ -3119,6 +3335,11 @@ export class GameSimulation {
         b.x = b.followNpc.pos.x;
         b.y = b.followNpc.actor.height + 0.34;
         b.z = b.followNpc.pos.z;
+      } else if (b.followFn) {
+        const p = b.followFn();
+        b.x = p.x;
+        b.y = p.y;
+        b.z = p.z;
       }
       if (b.ttl <= 0) this.bubbles.splice(i, 1);
     }
@@ -3152,7 +3373,7 @@ export class GameSimulation {
       this.barProps?.update(this.time, this.playerPos);
       this.atm?.update(this.time, this.playerPos);
       const wastingOutside = this.boulevard ? this.boulevard.isOutside(this.playerPos) : false;
-      this.boulevard?.update(this.time, wastingOutside, this.hangover / 100);
+      this.boulevard?.update(this.time, wastingOutside, this.hangover / 100, this.atmosphereState);
       this._updateSpatialAudio(dt, wastingOutside);
       // Dramatic low-angle slow-mo collapse camera pull
       const side = Math.sin(k * 0.9) * 0.9;
@@ -3217,7 +3438,7 @@ export class GameSimulation {
         this.spawnPlayerBubble('The glass is gone. Should have stayed under two stars.', 2.8);
       }
     }
-    this.boulevard?.update(this.time, isOutside, this.hangover / 100, this.atmosphereState);
+    this.boulevard?.update(this.time, isOutside, this.hangover / 100, this.atmosphereState, dt, this.playerPos);
     this._updateSpatialAudio(dt, isOutside);
 
     const brawlState = this.brawl ? this.brawl.getState() : null;
@@ -3913,11 +4134,11 @@ export class GameSimulation {
       target.z + Math.cos(this.cameraYaw) * horizDist
     );
 
-    // Clamp cleanly inside room walls indoors, or keep open seafront framing on Batumi Boulevard!
+    // Clamp cleanly inside room walls indoors, or keep open seafront framing along the expanded boulevard!
     const outside = this.boulevard ? this.boulevard.isOutside(this.playerPos) : false;
     if (outside) {
-      desired.x = THREE.MathUtils.clamp(desired.x, -9.2, 9.2);
-      desired.z = THREE.MathUtils.clamp(desired.z, 6.05, 16.2);
+      desired.x = THREE.MathUtils.clamp(desired.x, STREET_BOUNDS.minX - 0.3, STREET_BOUNDS.maxX + 0.3);
+      desired.z = THREE.MathUtils.clamp(desired.z, STREET_BOUNDS.minZ - 0.15, STREET_BOUNDS.maxZ + 0.55);
       desired.y = THREE.MathUtils.clamp(desired.y, 0.85, 6.2);
     } else {
       const { minX, maxX, minZ, maxZ, ceilingY } = this.layout.room;
