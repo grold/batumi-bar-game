@@ -125,7 +125,25 @@ Four clickable/interactable west-wall booth seats:
 - `Booth #2 (Side Seat)`
 - `Booth #3` (back bench)
 
-While seated, you can still sip (`F`/`Space`) and wave (`H`). Booths #1 and #3 use `E` to stand up. Booth #2 uses `E` to reopen the table menu (flight, Alexey, Stand Up). Sitting auto-stands on pause, `WASTED`, `KO'D`, or `BUSTED`.
+While seated, you can still sip (`F`/`Space`) and wave (`H`). Booth #2 uses `E` to reopen the table menu (flight, Alexey, Stand Up). Booth #1 and Booth #3 use `E` to open the table menu. Sitting auto-stands on pause, `WASTED`, `KO'D`, or `BUSTED`.
+
+### Booth #1 Regulars Table (`booth_tables.js`)
+- **Order a Pint to the Table:** same draft prices as the bar, `+10` Respect (`+6` for Borjomi), Mikhail walks the pint over.
+- **Read House Specials:** first read `+4` Respect.
+- **Flip a Coaster / Slide a Coaster:** cycles stamped booth lines.
+- **Read the Napkin Note:** first read `+6` Respect.
+- **Settle In / Quiet Sit:** stay seated `18s` for `-8%` Buzz, `-10%` Hangover, `+8` Respect (once per night).
+- **Lean In and Listen:** nearest NPC ambient line, `+3` Respect, `8s` cooldown.
+- **Play Pub Nardi:** bets `10 / 15 / 20₾` vs Igor. Simplified long nardi, 5 checkers, no hitting. Win: `+bet` and Respect. Loss: `-bet`, `-2` Respect.
+- **Leave a Tip:** `2₾` (`+4` Respect) or `5₾` (`+10` Respect).
+
+### Booth #3 Door Table (`booth_tables.js`)
+- **People-Watch the Door:** `+4` Respect. **Wave at Arrivals:** `+2` Respect. **Duck Down:** `-0.55★`, faster heat cooldown, brief hide from Boris while seated.
+- **Leftover Pint:** sneak the last sip (`+8%` Buzz, `+6` Respect, `+1.0★`) or send it back (`+10` Respect, `-0.35★`).
+- **Invite a Friend:** saves the spare seat and broadcasts a `booth_invite` if anyone is online.
+- **Leave Your Drink on the Table:** park the held pint, walk the boulevard, then pick it up. If you return with `>= 2★`, Boris has cleared the glass.
+- **Table Toast:** wave, pull nearby regulars over, `+3` Respect plus `+1` per guest.
+- Shared booth actions: table service, listen, slide a coaster, tips, stand up.
 
 ### Batumi Boulevard (`z > 5.55`)
 Accessible via the South Door (`-10%` Buzz and `-0.35★` on exit) or by waking up after `WASTED` / `KO'D`:
@@ -176,7 +194,7 @@ Accessible via the South Door (`-10%` Buzz and `-0.35★` on exit) or by waking 
 
 ## 8. Bar Mini-Games
 
-All four mini-games scale wobble/difficulty with your current **Buzz** level and support keyboard, mouse, and touch (`Esc` cancels/forfeits).
+Mini-games support keyboard, mouse, and touch (`Esc` cancels/forfeits). Darts, Beer Pong, Arm-Wrestle, and Pour Shift also scale wobble or timing pressure with your current **Buzz** level.
 
 | Mini-Game | Location / Trigger | Bets | Rules & Payout |
 |---|---|---|---|
@@ -184,6 +202,7 @@ All four mini-games scale wobble/difficulty with your current **Buzz** level and
 | **Beer Pong** | South-East corner table | `10 / 20 / 40₾` | 6 red cups (3-2-1 triangle), 4 balls. Lock aim then power (`Space`/Click). `2` cups: `+bet`, `+10` Respect. **`3+` cups: `+1.5× bet`**, `+18` Respect. `<2`: `-bet`, `-2` Respect. |
 | **Arm-Wrestle** | Alexey / Igor / Boris menus | `15 / 25 / 40₾` | Mash `Space`/Click rapidly. **Easy (Alexey):** `+15₾`, `+10 Rep` (`-2` loss). **Medium (Igor):** `+25₾`, `+16 Rep` (`-2` loss). **Boss (Boris):** `+40₾`, `+28 Rep` (`+2` loss) + clears **`1.5` Trouble Stars**. |
 | **Pour Shift** | Mikhail `'grold'` menu | **`0₾` entry** | Pour 3 orders (`Пинта Тёмное`, `Amber Ale`, `Hazy Wheat`). Hold `Space`/Mouse and release inside the **`82–90%` gold zone**. Anti-softlock minimum **`+6₾`** and `+3` Respect (up to `~45₾` for 3/3 perfect). |
+| **Pub Nardi** | Booth #1 table menu | `10 / 15 / 20₾` | 5 checkers, no hitting, first to bear off. Click a checker then a point, or `Space` to roll / auto-move. Win: `+bet`, `8 + round(bet/5)` Respect. Loss: `-bet`, `-2` Respect. |
 
 ---
 

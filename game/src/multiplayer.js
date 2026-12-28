@@ -23,6 +23,7 @@ const ALLOWED_SEND_EVENTS = new Set([
   'drink',
   'jukebox',
   'wave',
+  'booth_invite',
 ]);
 
 const STATE_SEND_MIN_MS = 82; // ~12 Hz throttle

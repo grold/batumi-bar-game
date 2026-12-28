@@ -11,6 +11,7 @@ import { buildTbcAtm } from './atm.js';
 import { buildBarMiniGameProps } from './bar_props.js';
 import { buildBarStools } from './bar_stools.js';
 import { buildBoothSeating } from './booth_seating.js';
+import { buildBoothTables } from './booth_tables.js';
 import { buildBatumiBoulevard } from './boulevard.js';
 import { BrawlSystem } from './brawl.js';
 import { BEER_MENU } from './config.js';
@@ -121,6 +122,7 @@ async function boot() {
   }
   const boothSeating = buildBoothSeating(scene, layout);
   const barStools = buildBarStools(layout);
+  const boothTables = buildBoothTables(scene);
   const npcProps = attachNpcProps(npcs);
   const brawl = new BrawlSystem(scene, sound, npcProps);
   const mediaScreens = buildMediaScreens(scene, barAsset.root);
@@ -160,6 +162,7 @@ async function boot() {
     npcProps,
     boothSeating,
     barStools,
+    boothTables,
     brawl,
     mediaScreens,
     multiplayer,

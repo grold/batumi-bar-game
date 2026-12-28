@@ -27,6 +27,18 @@ import {
   isInBarZone,
   nearestBarStool,
 } from './bar_stools.js';
+import {
+  BOOTH1_ID,
+  BOOTH3_ID,
+  BOOTH3_STAND,
+  HOUSE_SPECIALS,
+  NAPKIN_NOTE,
+  isSideBooth,
+  nextCoasterLine,
+  parkHeldDrink,
+  takeParkedDrink,
+  tickBoothTables,
+} from './booth_tables.js';
 
 function angleLerp(current, target, alpha) {
   let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -49,6 +61,7 @@ export class GameSimulation {
     npcProps = null,
     boothSeating = null,
     barStools = null,
+    boothTables = null,
     brawl = null,
     mediaScreens = null,
     multiplayer = null,
@@ -64,6 +77,7 @@ export class GameSimulation {
     this.npcProps = npcProps;
     this.boothSeating = boothSeating;
     this.barStools = barStools;
+    this.boothTables = boothTables;
     this.brawl = brawl;
     this.mediaScreens = mediaScreens;
     this.multiplayer = multiplayer;
@@ -172,6 +186,14 @@ export class GameSimulation {
       seated: Boolean(this.seatedSeat),
       seatedId: this.seatedSeat ? this.seatedSeat.id : null,
       dancingOnBar: Boolean(this.dancingOnBar),
+      boothTable: this.boothTables
+        ? {
+            leftoverPresent: Boolean(this.boothTables.state.leftoverPresent),
+            parkedDrink: Boolean(this.boothTables.state.parkedDrink),
+            reservedSeat: Boolean(this.boothTables.state.reservedSeat),
+            quietSitRewarded: Boolean(this.boothTables.state.quietSitRewarded),
+          }
+        : null,
       mpPlayers: this.multiplayer ? this.multiplayer.getRemotePlayers().length : 0,
       outside: this.boulevard ? this.boulevard.isOutside(this.playerPos) : false,
       partyActive: this.partyTimer > 0,
@@ -234,6 +256,7 @@ export class GameSimulation {
     this.isCrawling = false;
     this.crawlPoseBlend = 0;
     this.standUp(true);
+    this.boothTables?.reset();
     this.brawl?.reset();
     this.wastingKind = 'wasted';
     this.koBy = '';
@@ -310,7 +333,9 @@ export class GameSimulation {
         ? 'HERO BOOTH #2 • გაუმარჯოს!'
         : stool
           ? 'BAR STOOL • [E] ORDER / DANCE, [F] DRINK'
-          : 'SEATED • [E] STAND, [F] DRINK',
+          : isSideBooth(seat.boothId)
+            ? 'SEATED • [E] TABLE, [F] DRINK'
+            : 'SEATED • [E] STAND, [F] DRINK',
       'default',
       2.4
     );
@@ -447,6 +472,10 @@ export class GameSimulation {
       }
     } else if (ev.kind === 'join' && ev.name) {
       this.hud.pushToast(`${String(ev.name).slice(0, 18)} JOINED THE BAR`, 'success', 2.4);
+    } else if (ev.kind === 'booth_invite' && ev.name) {
+      const who = String(ev.name).slice(0, 18);
+      this.hud.pushToast(`${who.toUpperCase()} SAVED YOU BOOTH #3`, 'success', 2.8);
+      this.spawnPlayerBubble(`${who} saved me a seat at booth three.`, 2.6);
     }
   }
 
@@ -728,7 +757,7 @@ export class GameSimulation {
     mesh.position.copy(upInSock);
   }
 
-  equipDrink(beer) {
+  equipDrink(beer, restore = null) {
     this.clearHeldDrink();
     const token = (this._drinkSeq = (this._drinkSeq || 0) + 1);
 
@@ -736,8 +765,8 @@ export class GameSimulation {
     const drinkState = {
       id: beer.id,
       name: beer.name,
-      sipsLeft: beer.sips,
-      maxSips: beer.sips,
+      sipsLeft: restore?.sipsLeft ?? beer.sips,
+      maxSips: restore?.maxSips ?? beer.sips,
       buzzPerSip: beer.buzzPerSip,
       respectPerSip: beer.respectPerSip,
       liquidColor: beer.liquidColor,
@@ -956,10 +985,32 @@ export class GameSimulation {
           dist: 0,
         };
       }
+      if (isSideBooth(this.seatedSeat.boothId)) {
+        const boothNum = this.seatedSeat.boothId === BOOTH1_ID ? 1 : 3;
+        return {
+          id: 'booth_table',
+          type: 'booth_table',
+          label: `Booth #${boothNum} Table`,
+          seat: this.seatedSeat,
+          dist: 0,
+        };
+      }
       return { id: 'seat_stand', type: 'seat_stand', label: 'Stand Up', seat: this.seatedSeat, dist: 0 };
     }
     let best = null;
     let bestDist = Infinity;
+
+    if (this.boothTables?.state.parkedDrink || this.boothTables?.state.parkedCleared) {
+      const dPark = Math.hypot(this.playerPos.x - BOOTH3_STAND.x, this.playerPos.z - BOOTH3_STAND.z);
+      if (dPark <= 1.7) {
+        return {
+          id: 'booth3_parked',
+          type: 'booth3_parked',
+          label: this.boothTables.state.parkedDrink ? 'Pick Up Your Pint' : 'Check the Booth #3 Table',
+          dist: dPark,
+        };
+      }
+    }
 
     // Outside on Batumi Boulevard: door back inside + sea air benches
     if (this.boulevard?.isOutside(this.playerPos)) {
@@ -1154,6 +1205,10 @@ export class GameSimulation {
       this.hopDownFromBar();
     } else if (p.type === 'hero_booth') {
       this._openHeroBoothMenu();
+    } else if (p.type === 'booth_table') {
+      this._openBoothTableMenu();
+    } else if (p.type === 'booth3_parked') {
+      this._handleParkedDrinkPrompt();
     } else if (p.type === 'lena' && p.npc) {
       this._openLenaMenu(p.npc);
     } else if (p.type === 'npc' && p.npc) {
@@ -1717,6 +1772,625 @@ export class GameSimulation {
       options,
       cash: this.cash,
     });
+  }
+
+  _boothTableState() {
+    return this.boothTables?.state || null;
+  }
+
+  _openBoothTableMenu() {
+    if (!this.seatedSeat || !isSideBooth(this.seatedSeat.boothId)) {
+      this.standUp();
+      return;
+    }
+    if (this.seatedSeat.boothId === BOOTH1_ID) this._openBooth1Menu();
+    else this._openBooth3Menu();
+  }
+
+  _openBooth1Menu() {
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    this.hud.openMenu({
+      kicker: 'BOOTH #1 • REGULARS TABLE',
+      title: 'Candle, Coasters & Nardi',
+      quote: 'A quiet west-wall booth with a tent card, a napkin note, and a pocket nardi board.',
+      options: [
+        {
+          title: 'Order a Pint to the Table',
+          subtitle: "Mikhail 'grold' runs table service while you stay seated",
+          swatch: '#2c1208',
+          badge: 'MENU',
+          onSelect: () => this._openBoothTableOrderMenu(),
+        },
+        {
+          title: 'Read House Specials',
+          subtitle: 'Tent card with tonight\'s pours, games, and Chacha',
+          swatch: '#e0b15a',
+          badge: this._boothTableState()?.specialsRead ? 'READ' : '+4 REP',
+          badgeClass: 'gold',
+          onSelect: () => this._readBoothSpecials(),
+        },
+        {
+          title: 'Coasters & Napkin Note',
+          subtitle: 'Flip the stack or read the crumpled booth note',
+          swatch: '#1c2430',
+          badge: 'LOOK',
+          onSelect: () => this._openBooth1PaperMenu(),
+        },
+        {
+          title: 'Settle In & Listen',
+          subtitle: 'Quiet sit, lean in on nearby chatter, or slide a coaster',
+          swatch: '#6b3a2a',
+          badge: 'CHILL',
+          onSelect: () => this._openBoothChillMenu(),
+        },
+        {
+          title: 'Play Pub Nardi',
+          subtitle: 'Race Igor to bear off five checkers',
+          swatch: '#c9a15a',
+          badge: 'BET',
+          badgeClass: 'gold',
+          onSelect: () => this._openNardiBetMenu(),
+        },
+        {
+          title: 'Tip & Stand Up',
+          subtitle: 'Leave 2₾ or 5₾, or just get back on your feet',
+          swatch: '#c9a15a',
+          badge: 'LEAVE',
+          onSelect: () => this._openBoothLeaveMenu(),
+        },
+      ],
+      cash: this.cash,
+    });
+  }
+
+  _openBooth3Menu() {
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    const leftover = this._boothTableState()?.leftoverPresent;
+    this.hud.openMenu({
+      kicker: 'BOOTH #3 • DOOR TABLE',
+      title: 'Watch the Boulevard Door',
+      quote: 'South booth by the exit. A leftover pint sweats beside the candle.',
+      options: [
+        {
+          title: 'People-Watch the Door',
+          subtitle: 'Look toward Boris, wave at arrivals, or duck if you have stars',
+          swatch: '#4cc2c9',
+          badge: 'LOOK',
+          onSelect: () => this._openBooth3WatchMenu(),
+        },
+        {
+          title: leftover ? 'Leftover Pint' : 'Empty Ring on the Table',
+          subtitle: leftover ? 'Sip it or send the glass back' : 'Someone already cleared that glass',
+          swatch: '#2c1208',
+          badge: leftover ? 'RISK' : 'GONE',
+          badgeClass: leftover ? 'danger' : '',
+          disabled: !leftover,
+          onSelect: () => this._openBooth3LeftoverMenu(),
+        },
+        {
+          title: 'Invite a Friend',
+          subtitle: 'Save the spare seat and ping anyone online',
+          swatch: '#2ec4b6',
+          badge: 'SEAT',
+          onSelect: () => this._inviteBoothFriend(),
+        },
+        {
+          title: 'Leave Your Drink on the Table',
+          subtitle: 'Park the pint, walk the boulevard, then come back for it',
+          swatch: '#8fd5ff',
+          badge: 'COAT',
+          onSelect: () => this._parkBoothDrink(),
+        },
+        {
+          title: 'Table Toast',
+          subtitle: 'Raise a glass and pull nearby regulars into the booth',
+          swatch: '#f2be60',
+          badge: '+REP',
+          badgeClass: 'gold',
+          onSelect: () => this._boothTableToast(),
+        },
+        {
+          title: 'More / Stand Up',
+          subtitle: 'Listen, slide a coaster, tip, or leave the booth',
+          swatch: '#c9a15a',
+          badge: 'LEAVE',
+          onSelect: () => this._openBoothChillMenu(true),
+        },
+      ],
+      cash: this.cash,
+    });
+  }
+
+  _openBoothTableOrderMenu() {
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    const options = BEER_MENU.map((beer) => ({
+      title: beer.name,
+      subtitle: `${beer.subtitle} • table service`,
+      swatch: beer.liquidColor,
+      badge: `${beer.price}₾`,
+      disabled: this.cash < beer.price,
+      onSelect: () => this._orderDrinkToBooth(beer),
+    }));
+    this.hud.openMenu({
+      kicker: 'BOOTH #1 • TABLE SERVICE',
+      title: "Mikhail 'grold' Runs It Over",
+      quote: 'Stay seated. The pint comes to the candle.',
+      options,
+      cash: this.cash,
+    });
+  }
+
+  _orderDrinkToBooth(beer) {
+    if (!beer || this.cash < beer.price) return;
+    this.cash -= beer.price;
+    this.pintsOrdered += beer.isWater ? 0 : 1;
+    this.sound.playCashDing();
+    setTimeout(() => this.sound.playBeerPour(), 90);
+    this.equipDrink(beer);
+    this.addRespect(beer.isWater ? 6 : 10);
+    if (beer.starsDelta < 0) this.heat = Math.max(0, this.heat + beer.starsDelta);
+    if (beer.isWater) {
+      this.brawl?.heal(35);
+      if (this.hangover > 0) this.hangover = Math.max(0, this.hangover - 65);
+    }
+    const boothZ = this.seatedSeat?.boothId === BOOTH3_ID ? 4.0 : -0.5;
+    if (this.bartender) {
+      this.bartender.errand = { x: -4.35, z: boothZ, ttl: 7.5 };
+      this.bartender.talkingTimer = 2.4;
+      this.spawnBubble(
+        this.bartender,
+        "Mikhail 'grold'",
+        beer.isWater ? 'Borjomi for the booth, Valeko. Smart.' : `Table service — ${beer.name}, გაუმარჯოს!`,
+        'npc',
+        3.2
+      );
+    }
+    this.hud.pushToast(`TABLE SERVICE: ${beer.name.toUpperCase()}`, 'success', 2.4);
+    this.closeMenu();
+  }
+
+  _readBoothSpecials() {
+    const state = this._boothTableState();
+    const first = state && !state.specialsRead;
+    if (state) state.specialsRead = true;
+    if (first) this.addRespect(4);
+    this.spawnPlayerBubble(HOUSE_SPECIALS[0], 3.2);
+    this.hud.pushToast(first ? 'HOUSE SPECIALS • +4 RESPECT' : 'HOUSE SPECIALS', first ? 'success' : 'default', 2.4);
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    this.hud.openMenu({
+      kicker: 'BOOTH #1 • TENT CARD',
+      title: 'Tonight at Pinta',
+      quote: HOUSE_SPECIALS.join(' '),
+      options: [
+        {
+          title: 'Order Table Service',
+          subtitle: 'Open the booth drink list',
+          badge: 'MENU',
+          onSelect: () => this._openBoothTableOrderMenu(),
+        },
+        {
+          title: 'Back to the Table',
+          subtitle: 'Return to Booth #1 options',
+          onSelect: () => this._openBooth1Menu(),
+        },
+      ],
+      cash: this.cash,
+    });
+  }
+
+  _openBooth1PaperMenu() {
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    this.hud.openMenu({
+      kicker: 'BOOTH #1 • TABLE CLUTTER',
+      title: 'Coasters and a Napkin',
+      quote: 'Somebody left a stack of black Pinta coasters and a folded napkin.',
+      options: [
+        {
+          title: 'Flip a Coaster',
+          subtitle: 'Read the next line stamped on the stack',
+          badge: 'FLIP',
+          onSelect: () => this._flipBoothCoaster(false),
+        },
+        {
+          title: 'Read the Napkin Note',
+          subtitle: 'A regular left a warning about leftover glasses',
+          badge: this._boothTableState()?.napkinRead ? 'READ' : '+6 REP',
+          badgeClass: 'gold',
+          onSelect: () => this._readBoothNapkin(),
+        },
+        {
+          title: 'Back to the Table',
+          subtitle: 'Return to Booth #1 options',
+          onSelect: () => this._openBooth1Menu(),
+        },
+      ],
+      cash: this.cash,
+    });
+  }
+
+  _flipBoothCoaster(fromBooth3 = false) {
+    const state = this._boothTableState();
+    if (!state) return;
+    const line = nextCoasterLine(state);
+    this.sound.playUiTick();
+    this.spawnPlayerBubble(line, 3.0);
+    this.hud.pushToast('COASTER FLIPPED', 'default', 1.8);
+    if (fromBooth3) this._openBoothChillMenu(true);
+    else this._openBooth1PaperMenu();
+  }
+
+  _readBoothNapkin() {
+    const state = this._boothTableState();
+    const first = state && !state.napkinRead;
+    if (state) state.napkinRead = true;
+    if (first) this.addRespect(6);
+    this.spawnPlayerBubble(NAPKIN_NOTE, 3.6);
+    this.hud.pushToast(first ? 'NAPKIN NOTE • +6 RESPECT' : 'NAPKIN NOTE', first ? 'success' : 'default', 2.4);
+    this._openBooth1PaperMenu();
+  }
+
+  _openBoothChillMenu(fromBooth3 = false) {
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    this.hud.openMenu({
+      kicker: fromBooth3 ? 'BOOTH #3 • SMALL MOVES' : 'BOOTH #1 • SETTLE IN',
+      title: fromBooth3 ? 'Listen, Tip, or Leave' : 'Quiet Booth',
+      quote: fromBooth3
+        ? 'The door booth still hears the whole room.'
+        : 'Stay long enough and the stout fog lifts a little.',
+      options: [
+        {
+          title: fromBooth3 ? 'Order a Pint to the Table' : 'Settle In',
+          subtitle: fromBooth3
+            ? "Mikhail 'grold' runs table service to Booth #3"
+            : 'Stay seated for a quiet-sit reward, then listen if you want',
+          badge: fromBooth3 ? 'MENU' : 'WAIT',
+          onSelect: () => (fromBooth3 ? this._openBoothTableOrderMenu() : this._settleInBooth()),
+        },
+        {
+          title: 'Lean In and Listen',
+          subtitle: 'Pick up nearby chatter without leaving the cushion',
+          badge: '+3 REP',
+          onSelect: () => this._listenFromBooth(fromBooth3),
+        },
+        {
+          title: 'Slide a Coaster',
+          subtitle: 'A small fidget. The candle flickers.',
+          badge: 'FIDGET',
+          onSelect: () => this._flipBoothCoaster(fromBooth3),
+        },
+        {
+          title: 'Leave a 2₾ Tip',
+          subtitle: 'Small respect for the table',
+          badge: '2₾',
+          disabled: this.cash < 2,
+          onSelect: () => this._leaveBoothTip(2, fromBooth3),
+        },
+        {
+          title: 'Leave a 5₾ Tip',
+          subtitle: 'A proper booth tip',
+          badge: '5₾',
+          disabled: this.cash < 5,
+          onSelect: () => this._leaveBoothTip(5, fromBooth3),
+        },
+        {
+          title: 'Stand Up',
+          subtitle: 'Back to the aisle',
+          onSelect: () => {
+            this.closeMenu();
+            this.standUp();
+          },
+        },
+      ],
+      cash: this.cash,
+    });
+  }
+
+  _settleInBooth() {
+    const state = this._boothTableState();
+    if (state?.quietSitRewarded) {
+      this.hud.pushToast('ALREADY SETTLED IN THIS ROUND', 'default', 1.8);
+    } else {
+      const left = Math.max(0, 18 - (state?.quietSitTime || 0));
+      this.hud.pushToast(`SETTLE IN • ${Math.ceil(left)}s OF QUIET`, 'default', 2.2);
+      this.spawnPlayerBubble('No rush. Let the booth do the work.', 2.4);
+    }
+    this.closeMenu();
+  }
+
+  _listenFromBooth(fromBooth3 = false) {
+    const state = this._boothTableState();
+    if (state && this.time < state.listenReadyAt) {
+      this.hud.pushToast('STILL LISTENING...', 'default', 1.4);
+      this.closeMenu();
+      return;
+    }
+    let nearest = null;
+    let best = 6.2;
+    for (const npc of this.npcs) {
+      const d = Math.hypot(this.playerPos.x - npc.pos.x, this.playerPos.z - npc.pos.z);
+      if (d < best) {
+        best = d;
+        nearest = npc;
+      }
+    }
+    if (!nearest) {
+      this.hud.pushToast('THE BOOTHS ARE QUIET', 'default', 1.8);
+      this.closeMenu();
+      return;
+    }
+    const lines =
+      NPC_LINES[nearest.id]?.ambient ||
+      NPC_LINES[nearest.id]?.drunkLines ||
+      [NPC_LINES[nearest.id]?.greeting || '...'];
+    const line = lines[Math.floor(Math.random() * lines.length)] || '...';
+    nearest.talkingTimer = 2.0;
+    this.spawnBubble(nearest, nearest.name, line, nearest.id === 'npc_bouncer' ? 'bouncer' : 'npc', 3.0);
+    this.addRespect(3);
+    if (state) state.listenReadyAt = this.time + 8;
+    this.hud.pushToast(`LISTENED TO ${nearest.name.toUpperCase()} • +3 RESPECT`, 'success', 2.2);
+    this.closeMenu();
+  }
+
+  _leaveBoothTip(amount, fromBooth3 = false) {
+    if (this.cash < amount) return;
+    this.cash -= amount;
+    this.addRespect(amount >= 5 ? 10 : 4);
+    this.sound.playCashDing();
+    this.hud.pushToast(`TIP ${amount}₾ • +${amount >= 5 ? 10 : 4} RESPECT`, 'success', 2.2);
+    this.spawnPlayerBubble(amount >= 5 ? 'Keep the booth warm.' : 'For the candle.', 2.2);
+    this.closeMenu();
+  }
+
+  _openNardiBetMenu() {
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    const igor = this.npcs.find((n) => n.id === 'npc_regular');
+    this.hud.openMenu({
+      kicker: 'BOOTH #1 • PUB NARDI',
+      title: 'Pick a Stake',
+      quote: igor
+        ? 'Igor slides onto the opposite bench. Five checkers, no hitting, first to bear off.'
+        : 'A spare nardi board waits by the candle.',
+      options: [10, 15, 20].map((bet) => ({
+        title: `Play for ${bet}₾`,
+        subtitle: 'Win the stake back plus Respect. Loss costs the bet.',
+        badge: `${bet}₾`,
+        disabled: this.cash < bet,
+        onSelect: () => {
+          this.closeMenu();
+          if (!this.minigames) return;
+          const p = this.minigames.openNardi({ cash: this.cash, bet, buzz: this.buzz, opponentName: 'Igor' });
+          this._runMinigamePromise(p, { label: 'NARDI', npc: igor });
+          p.then((res) => {
+            if (res?.won && this.boothTables) this.boothTables.state.nardiWins += 1;
+          });
+        },
+      })),
+      cash: this.cash,
+    });
+  }
+
+  _openBooth3WatchMenu() {
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    this.focusOverride = new THREE.Vector3(-0.2, 1.15, 5.2);
+    const borisNear =
+      this.bouncer && Math.hypot(this.bouncer.pos.x - this.playerPos.x, this.bouncer.pos.z - this.playerPos.z) < 4.5;
+    this.hud.openMenu({
+      kicker: 'BOOTH #3 • DOOR WATCH',
+      title: 'People-Watch',
+      quote: borisNear
+        ? 'Boris is working the door. The boulevard glow leaks under the frame.'
+        : 'The south door keeps opening on Black Sea air.',
+      options: [
+        {
+          title: 'Watch the Door',
+          subtitle: 'Take in who comes and goes',
+          badge: '+4 REP',
+          badgeClass: 'gold',
+          onSelect: () => {
+            this.addRespect(4);
+            this.spawnPlayerBubble(
+              this.heat >= 2 ? 'If I stay small, maybe Boris walks past.' : 'Best seat for watching Batumi come in.',
+              2.8
+            );
+            this.hud.pushToast('DOOR WATCH • +4 RESPECT', 'success', 2.0);
+            this.closeMenu();
+          },
+        },
+        {
+          title: 'Wave at Arrivals',
+          subtitle: 'A small hello toward the entrance',
+          badge: 'WAVE',
+          onSelect: () => {
+            this.waveTimer = 1.4;
+            this.multiplayer?.sendEvent('wave', { x: this.playerPos.x, z: this.playerPos.z });
+            this.spawnPlayerBubble('Welcome in — booth three is open!', 2.4);
+            this.addRespect(2);
+            this.closeMenu();
+          },
+        },
+        {
+          title: 'Duck Down',
+          subtitle: this.heat > 0 ? 'Hide in the booth and cool trouble faster' : 'No stars to hide from, but the cushion is deep',
+          badge: this.heat > 0 ? 'HIDE' : 'REST',
+          onSelect: () => this._hideInBooth3(),
+        },
+        {
+          title: 'Back to the Table',
+          subtitle: 'Return to Booth #3 options',
+          onSelect: () => this._openBooth3Menu(),
+        },
+      ],
+      cash: this.cash,
+    });
+  }
+
+  _hideInBooth3() {
+    const state = this._boothTableState();
+    if (state) state.hidingTimer = 6.5;
+    if (this.heat > 0) {
+      this.heat = Math.max(0, this.heat - 0.55);
+      this.hud.pushToast('DUCKED INTO BOOTH #3 • TROUBLE COOLS', 'success', 2.4);
+      this.spawnPlayerBubble('Just a regular in the corner. Nothing to see.', 2.6);
+    } else {
+      this.hud.pushToast('YOU SINK INTO THE CUSHION', 'default', 1.8);
+    }
+    this.closeMenu();
+  }
+
+  _openBooth3LeftoverMenu() {
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    this.hud.openMenu({
+      kicker: 'BOOTH #3 • LEFTOVER PINT',
+      title: 'Half a Stout, Still Cold',
+      quote: 'Nobody claimed it. Boris would rather you did not.',
+      options: [
+        {
+          title: 'Sneak the Last Sip',
+          subtitle: 'Free taste, extra buzz, and a star of risk',
+          badge: 'RISK',
+          badgeClass: 'danger',
+          onSelect: () => this._sipLeftoverPint(),
+        },
+        {
+          title: 'Send It Back',
+          subtitle: 'Wave Mikhail over and clear the glass properly',
+          badge: '+REP',
+          badgeClass: 'gold',
+          onSelect: () => this._sendLeftoverBack(),
+        },
+        {
+          title: 'Back to the Table',
+          subtitle: 'Return to Booth #3 options',
+          onSelect: () => this._openBooth3Menu(),
+        },
+      ],
+      cash: this.cash,
+    });
+  }
+
+  _sipLeftoverPint() {
+    const state = this._boothTableState();
+    if (!state?.leftoverPresent) return;
+    state.leftoverPresent = false;
+    this.sound.playGulp();
+    this.buzz = THREE.MathUtils.clamp(this.buzz + 8, 0, 100);
+    this.addRespect(6);
+    this.addHeat(1.0, 'BORIS SAW THE LEFTOVER SIP! +1 STAR');
+    this.spawnPlayerBubble('*sip* Still tastes like someone else\'s night.', 2.6);
+    this.closeMenu();
+    if (this.buzz >= GAME_TUNING.wastedBuzz) this.triggerWastedSequence();
+  }
+
+  _sendLeftoverBack() {
+    const state = this._boothTableState();
+    if (!state?.leftoverPresent) return;
+    state.leftoverPresent = false;
+    this.addRespect(10);
+    this.heat = Math.max(0, this.heat - 0.35);
+    if (this.bartender) {
+      this.bartender.errand = { x: -4.35, z: 4.0, ttl: 6.5 };
+      this.spawnBubble(this.bartender, "Mikhail 'grold'", 'Good eye. I will clear that glass.', 'npc', 2.8);
+    }
+    this.hud.pushToast('GLASS SENT BACK • +10 RESPECT', 'success', 2.3);
+    this.closeMenu();
+  }
+
+  _inviteBoothFriend() {
+    const state = this._boothTableState();
+    if (state) state.reservedSeat = true;
+    const friends = this.multiplayer?.getRemotePlayers?.() || [];
+    this.multiplayer?.sendEvent('booth_invite', {
+      text: 'Booth #3 seat saved',
+      x: this.playerPos.x,
+      z: this.playerPos.z,
+    });
+    this.spawnPlayerBubble(
+      friends.length ? 'Saved you the side seat at booth three!' : 'Seat is saved. Bring a friend next round.',
+      2.8
+    );
+    this.hud.pushToast(
+      friends.length ? `INVITE SENT • ${friends.length} ONLINE` : 'SEAT SAVED AT BOOTH #3',
+      'success',
+      2.4
+    );
+    this.addRespect(friends.length ? 4 : 2);
+    this.closeMenu();
+  }
+
+  _parkBoothDrink() {
+    const state = this._boothTableState();
+    if (!state) return;
+    if (state.parkedDrink) {
+      this._handleParkedDrinkPrompt();
+      return;
+    }
+    if (!this.heldDrink) {
+      this.hud.pushToast('ORDER A PINT BEFORE YOU PARK ONE', 'default', 2.0);
+      this.closeMenu();
+      return;
+    }
+    parkHeldDrink(state, this.heldDrink);
+    this.clearHeldDrink();
+    this.hud.pushToast('PINT LEFT ON BOOTH #3', 'default', 2.2);
+    this.spawnPlayerBubble('I will be right back. Nobody touch that glass.', 2.6);
+    this.closeMenu();
+  }
+
+  _handleParkedDrinkPrompt() {
+    const state = this._boothTableState();
+    if (!state) return;
+    if (state.parkedCleared && !state.parkedDrink) {
+      state.parkedCleared = false;
+      this.hud.pushToast('YOUR PINT WAS CLEARED', 'warning', 2.2);
+      this.spawnPlayerBubble('Table is empty. Boris does not do lost-and-found.', 2.6);
+      return;
+    }
+    const parked = takeParkedDrink(state);
+    if (!parked) {
+      this.hud.pushToast('NOTHING WAITING ON THE TABLE', 'default', 1.6);
+      return;
+    }
+    const beer = BEER_MENU.find((b) => b.id === parked.id) || {
+      ...parked,
+      sips: parked.maxSips,
+      price: 0,
+    };
+    this.equipDrink(beer, parked);
+    this.hud.pushToast(`PICKED UP ${String(parked.name).toUpperCase()}`, 'success', 2.0);
+    this.spawnPlayerBubble('Still cold. Good.', 2.0);
+  }
+
+  _boothTableToast() {
+    this.waveTimer = 1.4;
+    this.multiplayer?.sendEvent('wave', { x: this.playerPos.x, z: this.playerPos.z });
+    this.spawnPlayerBubble(this.heldDrink ? 'Gaumarjos from booth three!' : 'Raise whatever you have — gaumarjos!', 2.6);
+    let pulled = 0;
+    for (const npc of this.npcs) {
+      const d = Math.hypot(this.playerPos.x - npc.pos.x, this.playerPos.z - npc.pos.z);
+      if (d > 6.4 || npc.id === 'npc_bartender') continue;
+      if (npc.id === 'npc_bouncer' && this.bouncerChasing) continue;
+      npc.talkingTimer = 2.2;
+      npc.errand = { x: -4.4, z: 4.0, ttl: 5.5 };
+      this.spawnBubble(npc, npc.name, 'Gaumarjos, Valeko!', npc.id === 'npc_bouncer' ? 'bouncer' : 'npc', 2.8);
+      pulled += 1;
+    }
+    this.addRespect(pulled ? 6 + pulled : 3);
+    this.sound.playCheers();
+    this.hud.pushToast(pulled ? `TABLE TOAST • ${pulled} JOINED` : 'TABLE TOAST', 'success', 2.2);
+    this.closeMenu();
+  }
+
+  _openBoothLeaveMenu() {
+    this._openBoothChillMenu(false);
   }
 
   _openFlightMenu() {
@@ -2317,7 +2991,27 @@ export class GameSimulation {
     this.barProps?.update(this.time, this.playerPos);
     this.atm?.update(this.time, this.playerPos);
     this.boothSeating?.update(this.time, this.playerPos, this.seatedSeat?.id || null);
+    this.boothTables?.update(this.time, this.playerPos, this.boothTables.state);
     const isOutside = this.boulevard ? this.boulevard.isOutside(this.playerPos) : false;
+    if (this.boothTables && (this.phase === 'playing' || this.phase === 'menu')) {
+      const tableEvents = tickBoothTables(this.boothTables.state, dt, {
+        seatedBoothId: this.seatedSeat?.boothId || null,
+        outside: isOutside,
+        heat: this.heat,
+      });
+      if (tableEvents.includes('quiet_sit')) {
+        this.buzz = Math.max(0, this.buzz - 8);
+        this.hangover = Math.max(0, this.hangover - 10);
+        this.addRespect(8);
+        this.sound.playCheers();
+        this.hud.pushToast('QUIET BOOTH • -8% BUZZ • +8 RESPECT', 'success', 2.6);
+        this.spawnPlayerBubble('This corner of the bar actually lets you breathe.', 2.8);
+      }
+      if (tableEvents.includes('coat_cleared')) {
+        this.hud.pushToast('BORIS CLEARED YOUR PINT FROM BOOTH #3', 'warning', 2.8);
+        this.spawnPlayerBubble('The glass is gone. Should have stayed under two stars.', 2.8);
+      }
+    }
     this.boulevard?.update(this.time, isOutside, this.hangover / 100);
 
     if (this.phase !== 'wasted' && this.phase !== 'busted') {
@@ -2384,6 +3078,9 @@ export class GameSimulation {
     }
     if (this.time - this.lastCoolTime > 11.0 && this.heat > 0) {
       this.heat = Math.max(0, this.heat - dt * 0.085);
+    }
+    if (this.boothTables?.state.hidingTimer > 0 && this.heat > 0) {
+      this.heat = Math.max(0, this.heat - dt * 0.22);
     }
 
     // Toggle crawling mode at >= 50% buzz (with 2% hysteresis so it doesn't flicker)
@@ -2622,8 +3319,12 @@ export class GameSimulation {
           const dz = this.playerPos.z - npc.pos.z;
           const d = Math.hypot(dx, dz);
           if (d <= GAME_TUNING.bouncerCatchDist) {
-            this.triggerEnd('busted');
-            return;
+            const hiding =
+              this.boothTables?.state.hidingTimer > 0 && this.seatedSeat?.boothId === BOOTH3_ID;
+            if (!hiding) {
+              this.triggerEnd('busted');
+              return;
+            }
           }
           const speed = this.heat >= 4.0 ? GAME_TUNING.bouncerRageSpeed : GAME_TUNING.bouncerChaseSpeed;
           npc.pos.x += (dx / d) * speed * dt;
@@ -2706,7 +3407,23 @@ export class GameSimulation {
         }
       }
 
-      if (!moving && !inParty && patrol && !isEngaged && !inBrawl && !(npc === this.bouncer && this.bouncerChasing)) {
+      if (npc.errand && npc.errand.ttl > 0 && !moving && !inParty && !inBrawl && !(npc === this.bouncer && this.bouncerChasing)) {
+        npc.errand.ttl -= dt;
+        const dx = npc.errand.x - npc.pos.x;
+        const dz = npc.errand.z - npc.pos.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 0.18) {
+          const step = Math.min(d, 1.85 * dt);
+          npc.pos.x += (dx / d) * step;
+          npc.pos.z += (dz / d) * step;
+          this._resolveCollisions(npc.pos, GAME_TUNING.npcRadius);
+          npc.yaw = angleLerp(npc.yaw, Math.atan2(-dx, -dz), Math.min(1, dt * 7));
+          moving = true;
+        } else {
+          npc.yaw = angleLerp(npc.yaw, Math.atan2(-(this.playerPos.x - npc.pos.x), -(this.playerPos.z - npc.pos.z)), Math.min(1, dt * 6));
+        }
+        if (npc.errand.ttl <= 0) npc.errand = null;
+      } else if (!moving && !inParty && patrol && !isEngaged && !inBrawl && !(npc === this.bouncer && this.bouncerChasing)) {
         if (npc.talkingTimer > 0) {
           const tx = this.playerPos.x - npc.pos.x;
           const tz = this.playerPos.z - npc.pos.z;

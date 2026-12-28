@@ -9,8 +9,10 @@
   - `assets.js` — `normalizeLayout`, GLB loader with stylized procedural fallbacks, shadows, atmosphere.
   - `gameplay.js` — `GameSimulation` state machine (`title | playing | menu | paused | wasted | busted`), collisions, NPC roaming/AI, camera, drinking/crawl/punch.
   - `bar_props.js` — 3D dartboard cabinet and Beer Pong table props + colliders appended at boot.
+  - `booth_seating.js` / `booth_tables.js` — west-booth sit poses plus Booth #1/#3 table props, menus, quiet-sit, coat-check, and pub nardi state.
+  - `nardi.js` — pure pub-nardi rules used by the Booth #1 mini-game and static verify checks.
   - `boulevard.js` — Batumi Boulevard seafront terrace (`isOutside`), WASTED ragdoll pose helper.
-  - `minigames.js` / `minigames.css` — Darts, Beer Pong, Arm-Wrestle, and Pour Shift overlays.
+  - `minigames.js` / `minigames.css` — Darts, Beer Pong, Arm-Wrestle, Pour Shift, and Booth #1 Pub Nardi overlays.
   - `audio.js` / `hud.js` — Procedural SFX + live `cliamp` playback, DOM HUD.
 - `game/cliamp-stream.mjs` — Local `127.0.0.1:5174` PipeWire (`alsa_playback.cliamp`) → MP3 + playback control bridge proxied by Vite at `/api/cliamp/*`.
 

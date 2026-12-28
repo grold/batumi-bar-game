@@ -47,6 +47,7 @@ const ALLOWED_EVENT_KINDS = new Set([
   'drink',
   'jukebox',
   'wave',
+  'booth_invite',
 ]);
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
