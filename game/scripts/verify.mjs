@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { normalizeLayout } from '../src/assets.js';
+import { normalizeLayout, updateFallbackPose } from '../src/assets.js';
 import { BEER_MENU, DEFAULT_LAYOUT } from '../src/config.js';
 import {
   ATM_COLLIDER,
@@ -735,11 +735,15 @@ function checkBoulevardStreet() {
   const jCd = applyJohnsonInteraction({ state: johnson, action: 'photo', cash: 20, hp: 80, respect: 6 });
   assert.equal(jCd.ok, false);
   assert.equal(jCd.reason, 'cooldown');
-  johnson.interactCooldown = 0;
+  // Advance real simulation ticks until chat cooldown expires (never reset cooldown manually)
+  for (let i = 0; i < 40; i++) tickJohnson(johnson, 0.1);
+  assert.equal(johnson.interactCooldown, 0, 'Johnson chat cooldown should expire via tickJohnson');
   const jPhoto = applyJohnsonInteraction({ state: johnson, action: 'photo', cash: 20, hp: 80, hangover: 40, respect: 6 });
   assert.equal(jPhoto.ok, true);
   assert.ok(jPhoto.respect > 6 && johnson.mood === 'pose' && johnson.photoCount === 1);
-  johnson.interactCooldown = 0;
+  // Advance real simulation ticks until pose cooldown expires
+  for (let i = 0; i < 45; i++) tickJohnson(johnson, 0.1);
+  assert.equal(johnson.interactCooldown, 0, 'Johnson photo cooldown should expire via tickJohnson');
   const jBroke = applyJohnsonInteraction({ state: johnson, action: 'tip', cash: JOHNSON_TIP_COST - 1, hp: 80, respect: 18 });
   assert.equal(jBroke.ok, false);
   assert.equal(jBroke.reason, 'insufficient_cash');
@@ -747,6 +751,47 @@ function checkBoulevardStreet() {
   assert.equal(jTip.ok, true);
   assert.equal(jTip.cash, 20 - JOHNSON_TIP_COST);
   assert.ok(jTip.respect > 18 && jTip.hp > 80 && jTip.buzz < 30 && jTip.hangover < 40);
+  // Advance past talkTimer + pauseTimer and assert Johnson resumes patrolling
+  const tipStartX = johnson.x;
+  const tipStartZ = johnson.z;
+  for (let i = 0; i < 120; i++) tickJohnson(johnson, 0.1);
+  assert.ok(
+    johnson.talkTimer === 0 &&
+      johnson.poseTimer === 0 &&
+      (johnson.moving || Math.hypot(johnson.x - tipStartX, johnson.z - tipStartZ) > 0.2),
+    `Johnson did not resume patrolling after tip: mood=${johnson.mood} pos=(${johnson.x},${johnson.z})`
+  );
+  // Fallback actor pose animation advances limbs when anim.current is 'walk'
+  const mockFallback = {
+    isFallback: true,
+    animTime: 0,
+    anim: { current: 'walk' },
+    parts: {
+      body: { position: { y: 0 }, rotation: { z: 0 } },
+      leftLeg: { rotation: { x: 0 } },
+      rightLeg: { rotation: { x: 0 } },
+      leftArm: { rotation: { x: 0, z: 0 } },
+      rightArm: { rotation: { x: 0, z: 0 } },
+      headGroup: { rotation: { x: 0, y: 0, z: 0 } },
+    },
+  };
+  updateFallbackPose(mockFallback, 0.1);
+  assert.ok(
+    Math.abs(mockFallback.parts.leftLeg.rotation.x) > 0.05 &&
+      mockFallback.parts.leftLeg.rotation.x === -mockFallback.parts.rightLeg.rotation.x,
+    'updateFallbackPose should swing fallback legs while walking'
+  );
+  const boulevardSrc = fs.readFileSync(path.join(GAME_DIR, 'src', 'boulevard.js'), 'utf8');
+  assert.ok(
+    boulevardSrc.includes('updateFallbackPose(johnsonVisual, dt)'),
+    'boulevard.js must call updateFallbackPose(johnsonVisual, dt) for fallback Johnson'
+  );
+  // Regression guard: 31_add_johnson_npc.py must honor --renders-dir (not hardcode /tmp/johnson-renders)
+  const jScriptSrc = fs.readFileSync(path.join(GAME_DIR, '..', 'blender', 'scripts', '31_add_johnson_npc.py'), 'utf8');
+  assert.ok(
+    jScriptSrc.includes('"--renders-dir"') && jScriptSrc.includes('render_previews(args.renders_dir)'),
+    '31_add_johnson_npc.py must parse --renders-dir and pass it to render_previews'
+  );
   // Regression guard: non-textured materials in npc_johnson.glb must export explicit baseColorFactor
   // (prevent Blender _v2_ao_mix preview node from washing solid velvet/brass/shades out to [1,1,1,1]).
   const jGlb = fs.readFileSync(path.join(PUBLIC_DIR, 'models', 'npc_johnson.glb'));

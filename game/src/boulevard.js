@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { updateFallbackPose } from './assets.js';
 import {
   ALPHABET_TOWER_POS,
   ALPHABET_VIEWPOINT_POS,
@@ -2543,6 +2544,7 @@ export function buildBatumiBoulevard(scene, { johnsonActor = null } = {}) {
             : 'idle';
         johnsonVisual.anim.play(clip, { fade: 0.25, timeScale: clip === 'walk' ? 0.92 : 1.0 });
         johnsonVisual.anim.update(dt);
+        if (johnsonVisual.isFallback) updateFallbackPose(johnsonVisual, dt);
       }
       if (playerPos) {
         const dJ = Math.hypot(playerPos.x - johnsonState.x, playerPos.z - johnsonState.z);
