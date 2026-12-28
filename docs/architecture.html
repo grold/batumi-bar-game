@@ -69,9 +69,14 @@
       border-radius: 10px;
       padding: 13px 14px;
       cursor: pointer;
+      font: inherit;
+      color: inherit;
+      text-align: left;
+      width: 100%;
       transition: transform 0.12s, border-color 0.15s;
     }
     .node:hover { transform: translateY(-2px); border-color: var(--teal); }
+    .node:focus-visible, .svg-box:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
     .node.selected { border-color: var(--teal); background: #1e2629; }
     .node.teal { border-left-color: var(--teal); }
     .node.coral { border-left-color: var(--coral); }
@@ -173,13 +178,13 @@
 
     <section class="card" id="tab-states">
       <div class="flow" id="state-nodes">
-        <div class="node" data-info="st-title"><div class="node-tag">entry</div><div class="node-title">title</div><div class="node-meta">Loading bar → hero orbit</div></div>
-        <div class="node teal" data-info="st-playing"><div class="node-tag">core loop</div><div class="node-title">playing</div><div class="node-meta">Bar + Batumi Boulevard</div></div>
-        <div class="node green" data-info="st-menu"><div class="node-tag">overlay</div><div class="node-title">menu / vip / photo</div><div class="node-meta">Bar, booths, ATM, wardrobe</div></div>
-        <div class="node blue" data-info="st-mini"><div class="node-tag">sub-modes</div><div class="node-title">minigames / karaoke / supra</div><div class="node-meta">Darts, Pong, Arm, Pour, Nardi</div></div>
-        <div class="node" data-info="st-paused"><div class="node-tag">Esc</div><div class="node-title">paused</div><div class="node-meta">Stats snapshot + resume</div></div>
-        <div class="node coral" data-info="st-wasting"><div class="node-tag">100% buzz / 0 HP</div><div class="node-title">wasting → wasted / ko</div><div class="node-meta">1.65s ragdoll → Wake Boulevard</div></div>
-        <div class="node coral" data-info="st-busted"><div class="node-tag">≥2★ caught</div><div class="node-title">busted</div><div class="node-meta">Boris catch ≤ 0.92m → R restart</div></div>
+        <button type="button" class="node" data-info="st-title"><div class="node-tag">entry</div><div class="node-title">title</div><div class="node-meta">Loading bar → hero orbit</div></button>
+        <button type="button" class="node teal" data-info="st-playing"><div class="node-tag">core loop</div><div class="node-title">playing</div><div class="node-meta">Bar + Batumi Boulevard</div></button>
+        <button type="button" class="node green" data-info="st-menu"><div class="node-tag">overlay</div><div class="node-title">menu / vip / photo</div><div class="node-meta">Bar, booths, ATM, wardrobe</div></button>
+        <button type="button" class="node blue" data-info="st-mini"><div class="node-tag">sub-modes</div><div class="node-title">minigames / karaoke / supra</div><div class="node-meta">Darts, Pong, Arm, Pour, Nardi</div></button>
+        <button type="button" class="node" data-info="st-paused"><div class="node-tag">Esc</div><div class="node-title">paused</div><div class="node-meta">Stats snapshot + resume</div></button>
+        <button type="button" class="node coral" data-info="st-wasting"><div class="node-tag">100% buzz / 0 HP</div><div class="node-title">wasting → wasted / ko</div><div class="node-meta">1.65s ragdoll → Wake Boulevard</div></button>
+        <button type="button" class="node coral" data-info="st-busted"><div class="node-tag">≥2★ caught</div><div class="node-title">busted</div><div class="node-meta">Boris catch ≤ 0.92m → R restart</div></button>
       </div>
       <div class="detail" id="detail-states">
         Click a phase card to see entry triggers, active subsystems, and exit transitions.
@@ -208,7 +213,7 @@
           <rect x="568" y="18" width="215" height="82" rx="10" fill="#241d17" stroke="#72cf8d"/>
           <text x="675" y="46" text-anchor="middle" fill="#b5a38d" font-size="11">/api/cliamp/* · 127.0.0.1:5174</text>
           <text x="675" y="68" text-anchor="middle" fill="#f3e8d8" font-size="14" font-weight="700">cliamp-stream.mjs</text>
-          <text x="675" y="86" text-anchor="middle" fill="#72cf8d" font-size="11">PipeWire → MP3 · Origin/Rate/Token</text>
+          <text x="675" y="86" text-anchor="middle" fill="#72cf8d" font-size="11">PipeWire → MP3 · local loopback</text>
         </g>
         <line x1="482" y1="132" x2="565" y2="160" stroke="#6aa7ff" stroke-width="2" marker-end="url(#arr2)"/>
         <g class="svg-box" data-info="svc-mp">
@@ -256,16 +261,16 @@
       'coord-norm': '<strong>normalizeLayout() (<code>game/src/assets.js</code>):</strong> Maps <code>height → ceilingY</code>, <code>min/max → minX/maxX/minZ/maxZ</code>, <code>radius → r</code>, and shifts <code>yaw</code> by <code>-Math.PI</code>. Checked against <code>DEFAULT_LAYOUT</code> by <code>verify.mjs</code>.',
       'coord-sim': '<strong>GameSimulation (<code>game/src/gameplay.js</code>):</strong> Uses Y-up with forward <code>-Z</code> at <code>yaw = 0</code>. Movement computes <code>atan2(-dx, -dz)</code>.',
       'coord-offset': '<strong>MODEL_FORWARD_OFFSET:</strong> Adds <code>+Math.PI</code> to GLB root meshes so <code>+Z</code>-exported characters face <code>-Z</code> at sim <code>yaw = 0</code>.',
-      'st-title': '<strong>title:</strong> Boots assets via <code>loading.js</code> byte-weighted progress overlay, then runs front-3/4 orbit until <code>#play-btn</code>, <code>Enter</code>, or <code>Space</code>.',
+      'st-title': '<strong>title:</strong> Boots assets via <code>loading.js</code> weighted task progress overlay, then runs front-3/4 orbit until <code>#play-btn</code>, <code>Enter</code>, or <code>Space</code>.',
       'st-playing': '<strong>playing:</strong> Full movement, buzz/crawl (50%), hangover decay (3× faster outdoors), NPC patrol/rounds, bouncer AI, spatial audio, day cycle, and multiplayer ~12 Hz sync.',
       'st-menu': '<strong>menu / vip / photo:</strong> Bartender, jukebox/cliamp queue, NPCs, booths (#1/#2/#3), TBC ATM, flight board. <code>P</code> toggles HUD-free Photo Mode; VIP pill opens wardrobe &amp; leaderboard.',
       'st-mini': '<strong>minigames / karaoke / supra:</strong> Modal/rhythm modes using Darts, Beer Pong, Arm-Wrestle, Pour Shift, Pub Nardi, Karaoke (jukebox corner), and Georgian Supra (45₾ Tamada mode at west booths).',
-      'st-paused': '<strong>paused:</strong> Triggered by <code>Esc</code> while playing; freezes input, clears blocking, auto-stands from seats/bar dance, shows cash/respect/buzz/stars snapshot.',
+      'st-paused': '<strong>paused:</strong> Triggered by <code>Esc</code> while playing; freezes input, clears blocking, preserves seating/bar dance, shows cash/respect/buzz/stars snapshot.',
       'st-wasting': '<strong>wasting → wasted / ko:</strong> Triggered at <code>100%</code> Buzz or <code>0</code> HP in brawl. Runs <code>1.65s</code> slow-mo ragdoll collapse, then lets player Wake Up on Batumi Boulevard (with hangover) or restart.',
       'st-busted': '<strong>busted:</strong> Triggered when Boris catches Valeko (<code>&lt;= 0.92m</code>) at <code>≥ 2★</code>. Offers <code>R</code> / button restart.',
       'svc-browser': '<strong>Browser Client:</strong> Vanilla Three.js WebGL2 app split into <code>three</code>, <code>world</code>, <code>minigames</code>, <code>social</code>, and <code>index</code> chunks. Stores progression in <code>localStorage</code>.',
       'svc-vite': '<strong>Vite :5173:</strong> Serves <code>game/dist/</code>, enforces <code>VITE_ALLOWED_HOSTS</code>, and proxies <code>/api/cliamp/*</code> → <code>:5174</code> and <code>/api/mp</code> (WS) → <code>:5175</code> with <code>changeOrigin: false</code>.',
-      'svc-cliamp': '<strong>cliamp-stream.mjs (:5174):</strong> Streams PipeWire <code>alsa_playback.cliamp</code> to MP3, proxies album art/queue (paths stripped). <code>POST /control</code> checks same-origin CSRF, 20/10s rate limit, and optional <code>CLIAMP_CONTROL_TOKEN</code>.',
+      'svc-cliamp': '<strong>cliamp-stream.mjs (:5174):</strong> Streams PipeWire <code>alsa_playback.cliamp</code> to MP3, proxies album art/queue (paths stripped). On <code>master</code>, <code>POST /control</code> validates allowlisted actions via <code>execFile</code> with no auth, Origin, or rate-limit check yet (see <code>docs/SECURITY.md</code>).',
       'svc-mp': '<strong>multiplayer-server.mjs (:5175):</strong> Zero-dep RFC 6455 WebSocket server + <code>/api/mp/health</code> + <code>/api/mp/leaderboard</code>. 24-client cap, 30 msg/s limit, 4 KB max frame, ~12 Hz coalesced snapshots, PvP duel &amp; party sync. Falls back to SOLO if offline.',
       'svc-blender': '<strong>Blender Live Bridge:</strong> Strictly local dev tooling (<code>blender/live_bridge.py</code> + <code>send.py</code>) using relative paths. Never exposed over HTTP or run in containers.',
     };
@@ -277,7 +282,7 @@
       { name: 'main.js', lines: 581, cat: 'core', desc: 'Renderer boot, loading overlay, wiring, read-only __pintaState/__pintaInfo hooks.' },
       { name: 'config.js', lines: 419, cat: 'core', desc: 'DEFAULT_LAYOUT mirror, BEER_MENU, JUKEBOX_TRACKS, tuning, patrols, dialogue.' },
       { name: 'atmosphere.js', lines: 458, cat: 'core', desc: '5-phase evening-to-sunrise cycle, Happy Hour (-25%), Dinamo match promo (-15%).' },
-      { name: 'loading.js', lines: 156, cat: 'core', desc: 'Monotonic byte-weighted loading progress tracker with error state.' },
+      { name: 'loading.js', lines: 156, cat: 'core', desc: 'Monotonic weighted loading progress tracker with error state.' },
       { name: 'boulevard.js', lines: 2594, cat: 'world', desc: 'Batumi Boulevard terrace, Alphabet Tower, Ferris Wheel, Ali & Nino, ragdoll.' },
       { name: 'npc_props.js', lines: 1738, cat: 'world', desc: 'Held props for all 5 NPCs, Lena shot tray, bystander REC smartphones.' },
       { name: 'media_screens.js', lines: 1495, cat: 'world', desc: 'Live bar TV + Jukebox Now Playing marquee with album art & spinning vinyl.' },
@@ -313,14 +318,25 @@
       });
     });
 
-    // Click handlers for SVG and phase nodes
+    // Click + keyboard handlers for SVG and phase nodes
     function bindInfo(selector, detailId) {
       document.querySelectorAll(selector).forEach((el) => {
-        el.addEventListener('click', () => {
+        const activate = () => {
           document.querySelectorAll(selector).forEach((x) => x.classList.remove('selected'));
           el.classList.add('selected');
           document.getElementById(detailId).innerHTML = INFO[el.dataset.info] || '';
-        });
+        };
+        if (el.tagName !== 'BUTTON') {
+          el.setAttribute('tabindex', '0');
+          el.setAttribute('role', 'button');
+          el.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              activate();
+            }
+          });
+        }
+        el.addEventListener('click', activate);
       });
     }
     bindInfo('#tab-coords [data-info]', 'detail-coords');
@@ -334,15 +350,16 @@
     function renderModules(cat) {
       grid.innerHTML = '';
       MODULES.filter((m) => cat === 'all' || m.cat === cat).forEach((m) => {
-        const div = document.createElement('div');
-        div.className = 'node ' + (catColor[m.cat] || '');
-        div.innerHTML = `<div class="node-tag">${m.cat} · ${m.lines} lines</div><div class="node-title">${m.name}</div><div class="node-meta">${m.desc}</div>`;
-        div.addEventListener('click', () => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'node ' + (catColor[m.cat] || '');
+        btn.innerHTML = `<div class="node-tag">${m.cat} · ${m.lines} lines</div><div class="node-title">${m.name}</div><div class="node-meta">${m.desc}</div>`;
+        btn.addEventListener('click', () => {
           grid.querySelectorAll('.node').forEach((x) => x.classList.remove('selected'));
-          div.classList.add('selected');
+          btn.classList.add('selected');
           modDetail.innerHTML = `<strong><code>game/src/${m.name}</code></strong> (${m.lines} lines, <em>${m.cat}</em>) — ${m.desc}`;
         });
-        grid.appendChild(div);
+        grid.appendChild(btn);
       });
     }
     renderModules('all');
