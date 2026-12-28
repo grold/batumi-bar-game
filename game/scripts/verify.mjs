@@ -1523,6 +1523,30 @@ function parseImageMaxDim(buf, mimeType) {
       return Math.max(w, h);
     }
   }
+  if (mimeType === 'image/jpeg' && buf.length >= 4 && buf[0] === 0xff && buf[1] === 0xd8) {
+    let off = 2;
+    while (off + 4 < buf.length) {
+      if (buf[off] !== 0xff) {
+        off += 1;
+        continue;
+      }
+      while (off < buf.length && buf[off] === 0xff) off += 1;
+      if (off >= buf.length) break;
+      const marker = buf[off++];
+      if (marker === 0xd9 || marker === 0xda) break; // EOI / SOS
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+      if (off + 2 > buf.length) break;
+      const segLen = buf.readUInt16BE(off);
+      if (segLen < 2 || off + segLen > buf.length) break;
+      const isSof = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+      if (isSof && off + 7 <= buf.length) {
+        const h = buf.readUInt16BE(off + 3);
+        const w = buf.readUInt16BE(off + 5);
+        return Math.max(w, h);
+      }
+      off += segLen;
+    }
+  }
   return 0;
 }
 
@@ -1539,6 +1563,11 @@ function checkNpcPipelineRegressions() {
   assert.ok(rebuildSrc.includes('if not arm.get("_v2_grold_polished"):') && rebuildSrc.includes('arm["_v2_grold_polished"] = True'), 'polish_grold must be idempotent');
   const clipsSection = rebuildSrc.slice(rebuildSrc.indexOf('def author_personality_clips'));
   assert.ok(!/t\s*\*\s*0\.5/.test(clipsSection.slice(0, clipsSection.indexOf('def export_npc_glb'))), 'NPC Idle/Talk/Walk clips must use full-cycle frequencies');
+
+  // Self-test JPEG SOF0 parsing and unreadable-header rejection
+  const fakeJpg = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x04, 0x00, 0x08, 0x00, 0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01]);
+  assert.equal(parseImageMaxDim(fakeJpg, 'image/jpeg'), 2048, 'JPEG SOF0 parser failed');
+  assert.equal(parseImageMaxDim(Buffer.from([0x00, 0x01]), 'image/jpeg'), 0, 'unreadable JPEG must return 0');
 
   // Verify every exported NPC GLB keeps embedded images <= 1024px, carries COLOR_0 AO, and declares Meshopt + WebP
   for (const name of ['npc_bartender.glb', 'npc_bouncer.glb', 'npc_buddy.glb', 'npc_jukebox.glb', 'npc_regular.glb']) {
@@ -1561,6 +1590,7 @@ function checkNpcPipelineRegressions() {
       if (!bv || bv.extensions) continue;
       const off = bv.byteOffset || 0;
       const dim = parseImageMaxDim(bin.subarray(off, off + bv.byteLength), im.mimeType);
+      assert.ok(dim > 0, `${name}/${im.name} has unreadable ${im.mimeType} dimensions`);
       assert.ok(dim <= 1024, `${name}/${im.name} exceeds 1024px cap (${dim}px)`);
     }
   }
