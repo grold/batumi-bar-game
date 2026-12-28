@@ -205,12 +205,139 @@ function enableShadows(root, cast = true, receive = true) {
       obj.receiveShadow = receive;
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       mats.forEach((m) => {
-        if (m && m.map) {
-          m.map.anisotropy = 4;
+        if (!m) return;
+        for (const key of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap']) {
+          if (m[key]) m[key].anisotropy = 4;
         }
       });
     }
   });
+}
+
+function findHeadBone(root) {
+  let exact = null;
+  let fallback = null;
+  root.traverse((obj) => {
+    if (!obj || !obj.isBone) return;
+    const n = (obj.name || '').toLowerCase();
+    if (n === 'head') exact = obj;
+    else if (n === 'def-spine.006' || n === 'def-spine006') exact = exact || obj;
+    else if (!fallback && (n.includes('head') || n.endsWith('spine.006'))) fallback = obj;
+  });
+  return exact || fallback || null;
+}
+
+export function buildPubEnvironment(renderer) {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  pmrem.compileEquirectangularShader?.();
+  const envScene = new THREE.Scene();
+  envScene.background = new THREE.Color('#181312');
+
+  const panel = (w, h, color, pos, rot) => {
+    const mesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(w, h),
+      new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide })
+    );
+    mesh.position.set(...pos);
+    if (rot) mesh.rotation.set(...rot);
+    envScene.add(mesh);
+  };
+
+  // Warm amber pendant softboxes overhead for lively hair/leather/metal speculars
+  panel(7.5, 2.4, new THREE.Color('#ffd08a').multiplyScalar(2.4), [-0.5, 4.4, -2.0], [Math.PI / 2, 0, 0]);
+  panel(4.8, 1.8, new THREE.Color('#ffb866').multiplyScalar(1.9), [1.5, 4.4, 2.0], [Math.PI / 2, 0, 0]);
+  // Cool Batumi twilight window wall (+X) for crisp rim separation on dark outfits
+  panel(8.5, 3.8, new THREE.Color('#6fb2ff').multiplyScalar(2.2), [6.2, 2.2, 0.0], [0, -Math.PI / 2, 0]);
+  // Warm mahogany wall bounce (-X / -Z) + subtle jukebox amber accent
+  panel(8.5, 3.6, new THREE.Color('#7a482b').multiplyScalar(0.95), [-6.2, 1.8, 0.0], [0, Math.PI / 2, 0]);
+  panel(10.0, 3.6, new THREE.Color('#5a3926').multiplyScalar(0.9), [0.0, 1.8, -5.8], [0, 0, 0]);
+  panel(1.8, 2.2, new THREE.Color('#ff923a').multiplyScalar(1.5), [4.5, 1.6, -4.8], [0, -0.6, 0]);
+  // Dark walnut floor bounce so undersides retain depth instead of washing out
+  panel(14.0, 12.0, new THREE.Color('#1d1410').multiplyScalar(0.75), [0.0, -0.4, 0.0], [-Math.PI / 2, 0, 0]);
+
+  const rt = pmrem.fromScene(envScene, 0.04);
+  pmrem.dispose();
+  envScene.traverse((obj) => {
+    if (obj.geometry) obj.geometry.dispose();
+    if (obj.material) obj.material.dispose();
+  });
+  return {
+    texture: rt.texture,
+    dispose() {
+      rt.dispose();
+    },
+  };
+}
+
+export function createContactShadowSystem(scene, playerActor, npcs) {
+  const size = 128;
+  const cvs = document.createElement('canvas');
+  cvs.width = size;
+  cvs.height = size;
+  const ctx = cvs.getContext('2d');
+  const grad = ctx.createRadialGradient(size / 2, size / 2, size * 0.06, size / 2, size / 2, size * 0.48);
+  grad.addColorStop(0, 'rgba(6, 4, 3, 0.72)');
+  grad.addColorStop(0.55, 'rgba(8, 5, 4, 0.36)');
+  grad.addColorStop(1, 'rgba(8, 5, 4, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(cvs);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const geo = new THREE.PlaneGeometry(1.0, 1.0);
+  geo.rotateX(-Math.PI / 2);
+
+  const makeBlob = (radius, opacity) => {
+    const mat = new THREE.MeshBasicMaterial({
+      map: tex,
+      transparent: true,
+      opacity,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.scale.set(radius * 2, 1, radius * 2);
+    mesh.position.y = 0.008;
+    mesh.renderOrder = 1;
+    scene.add(mesh);
+    return mesh;
+  };
+
+  const playerBlob = makeBlob(0.42, 0.56);
+  const npcBlobs = npcs.map((n) => ({
+    npc: n,
+    mesh: makeBlob(n.id === 'npc_bouncer' ? 0.48 : n.id === 'npc_jukebox' ? 0.38 : 0.42, 0.58),
+  }));
+
+  return {
+    update(sim) {
+      if (!sim) return;
+      const onBar = Boolean(sim.dancingOnBar);
+      playerBlob.position.set(sim.playerPos.x, onBar ? 1.106 : 0.008, sim.playerPos.z);
+      playerBlob.visible = !sim.isCrawling && !sim.seatedSeat;
+      for (const entry of npcBlobs) {
+        const n = entry.npc;
+        const airborne = Math.max(0, n.actor?.root?.position?.y || 0);
+        entry.mesh.position.set(n.pos.x, 0.008, n.pos.z);
+        const shrink = THREE.MathUtils.clamp(1.0 - airborne * 0.45, 0.65, 1.0);
+        const baseR = n.id === 'npc_bouncer' ? 0.48 : n.id === 'npc_jukebox' ? 0.38 : 0.42;
+        entry.mesh.scale.set(baseR * 2 * shrink, 1, baseR * 2 * shrink);
+        entry.mesh.material.opacity = 0.58 * shrink;
+        entry.mesh.visible = Boolean(n.actor?.root?.visible ?? true);
+      }
+    },
+    dispose() {
+      scene.remove(playerBlob);
+      for (const entry of npcBlobs) {
+        scene.remove(entry.mesh);
+        entry.mesh.material.dispose();
+      }
+      playerBlob.material.dispose();
+      geo.dispose();
+      tex.dispose();
+    },
+  };
 }
 
 function findHandSocket(root) {
@@ -524,11 +651,13 @@ export async function loadCharacterAsset(url, id, fallbackOpts, onProgress) {
     enableShadows(root, true, true);
     const { height } = groundAndMeasure(root);
     const handSocket = findHandSocket(root);
+    const headBone = findHeadBone(root);
     const anim = createAnimController(root, gltf.animations, false);
     console.info(`[assets] Loaded ${id} (${url}) — clips:`, gltf.animations.map((a) => a.name));
     return {
       root,
       handSocket,
+      headBone,
       height,
       anim,
       isFallback: false,
@@ -985,9 +1114,14 @@ export function buildAtmosphere(scene, layout, barRoot = null) {
   scene.add(twilightDir, twilightDir.target);
 
   // Subtle warm key light from bar center so avatars always read crisply
-  const warmKey = new THREE.DirectionalLight('#ffc980', 0.8);
+  const warmKey = new THREE.DirectionalLight('#ffc980', 0.84);
   warmKey.position.set(-3.0, 5.2, -1.0);
   scene.add(warmKey);
+
+  // Cool Batumi rim light behind the bar/south-west to separate dark outfits from wood panels
+  const rimLight = new THREE.DirectionalLight('#86baff', 0.62);
+  rimLight.position.set(4.5, 3.4, -6.5);
+  scene.add(rimLight);
 
   // Key pendant point lights (picked evenly so WebGL stays silky smooth everywhere)
   const sortedLights = [...layout.lights].sort((a, b) => (b.intensity || 0) - (a.intensity || 0));

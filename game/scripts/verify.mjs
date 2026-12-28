@@ -36,6 +36,7 @@ import {
   BAR_TOP_Y,
   clampToBarTop,
   createBarStoolSeats,
+  getPlayerLookTargetY,
   isInBarZone,
 } from '../src/bar_stools.js';
 import {
@@ -338,6 +339,10 @@ function checkBarStoolsAndDance() {
   assert.equal(clamped.x, BAR_TOP.maxX);
   assert.equal(clamped.z, BAR_TOP.minZ);
   assert.equal(BAR_TOP_Y, 1.08);
+  assert.equal(getPlayerLookTargetY({}), 1.56);
+  assert.equal(getPlayerLookTargetY({ isCrawling: true }), 0.52);
+  assert.equal(getPlayerLookTargetY({ seatedSeat: { id: 'bar_stool_0' } }), 1.18);
+  assert.equal(getPlayerLookTargetY({ dancingOnBar: true }), 1.56 + BAR_TOP_Y);
   console.log('[ok] Bar stool seats and bar-top dance clamp');
 }
 
