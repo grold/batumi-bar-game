@@ -1,4 +1,15 @@
 import './minigames.css';
+import {
+  applyNardiMove,
+  chooseNardiAiMove,
+  createNardiGame,
+  finishNardiTurn,
+  NARDI_CHECKERS,
+  nardiFilteredMoves,
+  nardiPayout,
+  rollNardiDice,
+  startNardiTurn,
+} from './nardi.js';
 
 // Logical HiDPI canvas dimensions (crisp across Retina / scaled displays)
 const CW = 560;
@@ -2512,6 +2523,270 @@ export class MinigameManager {
           ctx.font = `900 14px 'Inter', 'Noto Sans Georgian', sans-serif`;
           ctx.fillText(state.betweenMsg, 280, 360);
         }
+      },
+    });
+  }
+
+  // ===========================================================================
+  // 5. PUB NARDI (Booth #1)
+  // ===========================================================================
+  openNardi({ bet = 15, buzz = 0, opponentName = 'Igor' } = {}) {
+    const stake = Math.max(1, Math.round(Number(bet) || 15));
+    const buzzNorm = normalizeBuzz(buzz);
+
+    this._setHeader({
+      kicker: 'BOOTH #1 • WEST WALL NARDI',
+      title: `PUB NARDI VS ${String(opponentName).toUpperCase()}`,
+      stakeText: `STAKE ${stake}₾`,
+      buzzNorm,
+      hints: ['Click a checker, then a point', '<kbd>Space</kbd> Roll / auto-move', '<kbd>Esc</kbd> Forfeit'],
+    });
+
+    const state = {
+      game: createNardiGame(),
+      phase: 'roll',
+      selected: null,
+      aiTimer: 0,
+      message: 'Roll the dice. Circle the board, then bear off.',
+    };
+
+    const pointLayout = (index) => {
+      if (index < 6) return { x: 78 + index * 68, y: 248, bottom: true };
+      return { x: 78 + (11 - index) * 68, y: 118, bottom: false };
+    };
+
+    const hitPoint = (x, y) => {
+      if (x >= 470 && x <= 536 && y >= 96 && y <= 292) return 'off';
+      for (let i = 0; i < 12; i++) {
+        const p = pointLayout(i);
+        if (Math.hypot(x - p.x, y - p.y) <= 28) return i;
+      }
+      return null;
+    };
+
+    const canvasPoint = (e) => {
+      const rect = this.canvas.getBoundingClientRect();
+      return {
+        x: ((e.clientX - rect.left) / rect.width) * CW,
+        y: ((e.clientY - rect.top) / rect.height) * CH,
+      };
+    };
+
+    const syncStats = () => {
+      this._setStats([
+        { label: 'You', value: `${state.game.playerOff}/${NARDI_CHECKERS} off`, tone: 'green' },
+        { label: opponentName, value: `${state.game.aiOff}/${NARDI_CHECKERS} off`, tone: 'red' },
+        {
+          label: 'Dice',
+          value: state.game.dice.length ? state.game.dice.join(' · ') : state.phase === 'roll' ? 'ROLL' : '—',
+          tone: 'amber',
+        },
+        { label: 'Turn', value: state.game.turn === 'p' ? 'VALEKO' : opponentName.toUpperCase(), tone: 'teal' },
+      ]);
+    };
+
+    const finish = (s, won) => {
+      if (state.phase === 'done') return;
+      state.phase = 'done';
+      const pay = nardiPayout(won, stake);
+      this.sound?.playCheers?.();
+      this._showResult(
+        s,
+        {
+          won,
+          payout: pay.payout,
+          respectDelta: pay.respectDelta,
+          summary: won
+            ? `${opponentName} taps the board. Booth #1 nardi is yours.`
+            : `${opponentName} bears off first and grins over the candle.`,
+        },
+        {
+          kicker: won ? 'NARDI WIN' : 'NARDI LOSS',
+          headline: won ? 'BOARD CLEARED!' : 'IGOR TAKES THE TABLE',
+          pills: [
+            { text: `${pay.payout > 0 ? '+' : ''}${pay.payout}₾`, tone: pay.payout >= 0 ? 'gold' : 'red' },
+            { text: `${pay.respectDelta > 0 ? '+' : ''}${pay.respectDelta} REP`, tone: pay.respectDelta >= 0 ? 'green' : 'red' },
+          ],
+        }
+      );
+    };
+
+    const beginTurn = (owner) => {
+      const rolled = rollNardiDice();
+      state.game = startNardiTurn(state.game, rolled, owner);
+      state.selected = null;
+      if (!state.game.dice.length) {
+        state.message = owner === 'p' ? 'No legal move — Igor rolls.' : `${opponentName} cannot move.`;
+        state.game = finishNardiTurn(state.game);
+        state.phase = state.game.turn === 'p' ? 'roll' : 'ai';
+        state.aiTimer = 0.55;
+      } else if (owner === 'p') {
+        state.phase = 'move';
+        state.message = `Rolled ${rolled[0]} and ${rolled[1]}. Move your checkers.`;
+      } else {
+        state.phase = 'ai';
+        state.aiTimer = 0.45;
+        state.message = `${opponentName} rolled ${rolled[0]} and ${rolled[1]}.`;
+      }
+      syncStats();
+    };
+
+    const playPlayerMove = (move, s) => {
+      const next = applyNardiMove(state.game, move, 'p');
+      if (!next) return false;
+      state.game = next;
+      state.selected = null;
+      this.sound?.playUiTick?.();
+      if (state.game.winner === 'p') {
+        finish(s, true);
+        syncStats();
+        return true;
+      }
+      if (!state.game.dice.length || !nardiFilteredMoves(state.game, 'p').length) {
+        state.game = finishNardiTurn(state.game);
+        beginTurn('a');
+      } else {
+        syncStats();
+      }
+      return true;
+    };
+
+    const autoMove = (s) => {
+      const moves = nardiFilteredMoves(state.game, 'p');
+      if (!moves.length) return;
+      const preferred =
+        (state.selected != null && moves.find((m) => m.from === state.selected)) ||
+        moves.find((m) => m.bearOff) ||
+        moves[0];
+      playPlayerMove(preferred, s);
+    };
+
+    const handleAction = (s) => {
+      if (state.phase === 'done') return;
+      if (state.phase === 'roll' && state.game.turn === 'p') {
+        beginTurn('p');
+        return;
+      }
+      if (state.phase === 'move') autoMove(s);
+    };
+
+    return this._startSession('nardi', {
+      init: () => syncStats(),
+      onKeyDown: (_e, s) => handleAction(s),
+      onPointerDown: (e, s) => {
+        if (state.phase === 'done') return;
+        if (state.phase === 'roll') {
+          handleAction(s);
+          return;
+        }
+        if (state.phase !== 'move') return;
+        const pt = canvasPoint(e);
+        const hit = hitPoint(pt.x, pt.y);
+        const moves = nardiFilteredMoves(state.game, 'p');
+        if (hit === 'off') {
+          const bear = moves.find((m) => m.bearOff && (state.selected == null || m.from === state.selected));
+          if (bear) playPlayerMove(bear, s);
+          return;
+        }
+        if (typeof hit === 'number') {
+          const stack = state.game.points[hit];
+          if (state.selected == null) {
+            if (stack.owner === 'p' && moves.some((m) => m.from === hit)) state.selected = hit;
+            return;
+          }
+          const chosen = moves.find((m) => m.from === state.selected && (m.bearOff ? hit === 'off' : m.to === hit));
+          if (chosen) {
+            playPlayerMove(chosen, s);
+            return;
+          }
+          if (stack.owner === 'p' && moves.some((m) => m.from === hit)) state.selected = hit;
+          else state.selected = null;
+        }
+      },
+      update: (dt, s) => {
+        if (state.phase !== 'ai' || state.game.winner) return;
+        state.aiTimer -= dt;
+        if (state.aiTimer > 0) return;
+        if (!state.game.dice.length) {
+          beginTurn('a');
+          return;
+        }
+        const move = chooseNardiAiMove(state.game);
+        if (!move) {
+          state.game = finishNardiTurn(state.game);
+          state.phase = 'roll';
+          state.message = 'Your roll.';
+          syncStats();
+          return;
+        }
+        const next = applyNardiMove(state.game, move, 'a');
+        if (next) state.game = next;
+        this.sound?.playUiTick?.();
+        if (state.game.winner === 'a') {
+          finish(s, false);
+          syncStats();
+          return;
+        }
+        if (!state.game.dice.length || !nardiFilteredMoves(state.game, 'a').length) {
+          state.game = finishNardiTurn(state.game);
+          state.phase = 'roll';
+          state.message = 'Your roll.';
+        } else {
+          state.aiTimer = 0.42;
+        }
+        syncStats();
+      },
+      render: (ctx) => {
+        ctx.fillStyle = '#1a120c';
+        ctx.fillRect(0, 0, CW, CH);
+        ctx.fillStyle = '#3a2416';
+        ctx.fillRect(36, 78, 400, 230);
+        ctx.strokeStyle = '#c9a15a';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(36, 78, 400, 230);
+
+        for (let i = 0; i < 12; i++) {
+          const p = pointLayout(i);
+          const stack = state.game.points[i];
+          ctx.fillStyle = i % 2 === 0 ? '#d9c39a' : '#6b2a2a';
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.bottom ? p.y - 34 : p.y + 34);
+          ctx.lineTo(p.x - 22, p.bottom ? p.y + 28 : p.y - 28);
+          ctx.lineTo(p.x + 22, p.bottom ? p.y + 28 : p.y - 28);
+          ctx.closePath();
+          ctx.fill();
+          if (state.selected === i) {
+            ctx.strokeStyle = '#ffe08a';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+          }
+          for (let n = 0; n < stack.count; n++) {
+            const cy = p.bottom ? p.y + 18 - n * 12 : p.y - 18 + n * 12;
+            ctx.beginPath();
+            ctx.fillStyle = stack.owner === 'p' ? '#f0d7a2' : '#2b2f38';
+            ctx.strokeStyle = stack.owner === 'p' ? '#6a4a22' : '#d9c39a';
+            ctx.lineWidth = 1.4;
+            ctx.arc(p.x, cy, 8.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          }
+        }
+
+        ctx.fillStyle = '#2a1c12';
+        ctx.fillRect(470, 96, 66, 196);
+        ctx.strokeStyle = '#c9a15a';
+        ctx.strokeRect(470, 96, 66, 196);
+        ctx.fillStyle = '#f0d7a2';
+        ctx.font = '800 12px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('OFF', 503, 118);
+        ctx.fillText(String(state.game.playerOff), 503, 150);
+        ctx.fillStyle = '#9aa3b2';
+        ctx.fillText(String(state.game.aiOff), 503, 268);
+
+        ctx.fillStyle = '#fff3dd';
+        ctx.font = '700 14px sans-serif';
+        ctx.fillText(state.message, 280, 348);
       },
     });
   }

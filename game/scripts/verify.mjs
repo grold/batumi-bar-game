@@ -36,6 +36,19 @@ import {
   createBarStoolSeats,
   isInBarZone,
 } from '../src/bar_stools.js';
+import {
+  applyNardiMove,
+  createNardiGame,
+  nardiFilteredMoves,
+  nardiPayout,
+  startNardiTurn,
+} from '../src/nardi.js';
+import {
+  createBoothTableState,
+  parkHeldDrink,
+  takeParkedDrink,
+  tickBoothTables,
+} from '../src/booth_tables.js';
 
 const GAME_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = path.join(GAME_DIR, 'public');
@@ -112,6 +125,33 @@ function checkStaticContracts() {
   }
   assert.ok(totalBytes <= MAX_GLB_BYTES, `GLB payload ${(totalBytes / 1e6).toFixed(2)} MB exceeds ${(MAX_GLB_BYTES / 1e6).toFixed(2)} MB budget`);
   console.log(`[ok] ${refs.size} GLBs valid, total ${(totalBytes / 1e6).toFixed(2)} MB (budget <= ${(MAX_GLB_BYTES / 1e6).toFixed(2)} MB)`);
+
+  let nardi = startNardiTurn(createNardiGame(), [6, 5], 'p');
+  const opening = nardiFilteredMoves(nardi, 'p');
+  assert.ok(opening.some((m) => m.from === 0 && m.die === 6 && m.to === 6), 'nardi opening 6-move missing');
+  nardi = applyNardiMove(nardi, opening.find((m) => m.die === 6), 'p');
+  assert.equal(nardi.points[0].count, 4, 'nardi did not leave the head');
+  assert.equal(nardi.points[6].owner, 'p', 'nardi checker did not land on point 6');
+  const winPay = nardiPayout(true, 15);
+  const lossPay = nardiPayout(false, 15);
+  assert.equal(winPay.payout, 15);
+  assert.equal(lossPay.payout, -15);
+  console.log('[ok] pub nardi opening rules and payouts');
+
+  const tables = createBoothTableState();
+  assert.equal(tables.leftoverPresent, true);
+  const quiet = tickBoothTables(tables, 18, { seatedBoothId: 'booth_0' });
+  assert.ok(quiet.includes('quiet_sit'), 'quiet sit should fire after 18s in booth 1');
+  assert.equal(tickBoothTables(tables, 4, { seatedBoothId: 'booth_0' }).includes('quiet_sit'), false);
+  parkHeldDrink(tables, { id: 'stout', name: 'Пинта Тёмное', sipsLeft: 3, maxSips: 4 });
+  tickBoothTables(tables, 0.1, { outside: true, heat: 0 });
+  const cleared = tickBoothTables(tables, 0.1, { outside: false, heat: 2.1 });
+  assert.ok(cleared.includes('coat_cleared'), 'parked drink should clear at 2+ stars after boulevard trip');
+  assert.equal(tables.parkedDrink, null);
+  parkHeldDrink(tables, { id: 'lager', name: 'Golden Lager', sipsLeft: 2, maxSips: 4 });
+  const taken = takeParkedDrink(tables);
+  assert.equal(taken.sipsLeft, 2);
+  console.log('[ok] booth table quiet-sit and coat-check state');
 }
 
 function checkTbcAtm() {
