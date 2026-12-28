@@ -118,6 +118,26 @@ npm run verify                    # Full check including headless Playwright smo
 
 PRs are configured for automated [Greptile](docs/GREPTILE.md) reviews via `.greptile/`.
 
+### CI/CD & Published Image
+
+GitHub Actions (`.github/workflows/ci-cd.yml`) runs on pull requests targeting `master`, pushes to `master` or `v*` tags, and manual dispatch:
+
+- **`verify`**: Node 22, `npm ci`, `npm run build`, and `npm run verify -- --static-only` (fails on build errors, `DEFAULT_LAYOUT` drift, invalid GLBs, or GLB payload `> 10 MB`).
+- **`container`**: Builds `Dockerfile` (shared with Podman via `Containerfile`), smoke-tests `/` (`PINTA BAR`) and `/api/mp/health` (`200`, `{"ok": true}`), and confirms the non-root `node` user with no `/app/blender`, `/app/assets`, `/app/.git`, or `.env*` files.
+- **`publish`**: Runs only on pushes to `master` or `v*` tags (never on PRs) and pushes `ghcr.io/grold/batumi-bar-game` tagged `latest` (on `master`), the `v*` tag, and `sha-<short>` using `GITHUB_TOKEN`.
+
+Full `npm run verify` (headless Chromium via `@playwright/cli` + `playwright-cli install-browser chromium`) is left as a manual/local check rather than a blocking CI job because `ubuntu-latest` runners have no GPU for software WebGL. Only npm dependencies (`game/package-lock.json`) and Docker layers are cached — no secrets, `.env*` files, reference assets, or Blender scripts are run or uploaded in CI.
+
+Pull and run the published image:
+
+```bash
+docker pull ghcr.io/grold/batumi-bar-game:latest
+docker run --rm -p 5173:5173 ghcr.io/grold/batumi-bar-game:latest
+
+podman pull ghcr.io/grold/batumi-bar-game:latest
+podman run --rm -p 5173:5173 ghcr.io/grold/batumi-bar-game:latest
+```
+
 ## Roadmap
 
 Open feature ideas are tracked in [GitHub Issues](https://github.com/grold/batumi-bar-game/issues).

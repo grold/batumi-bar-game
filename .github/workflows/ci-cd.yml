@@ -1,0 +1,162 @@
+name: CI/CD
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: Build & static verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: game
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: game/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build production bundle
+        run: npm run build
+
+      # Static checks cover DEFAULT_LAYOUT vs bar_layout.json, GLB validity,
+      # the 10 MB GLB budget, and pure-JS game rule assertions.
+      # Full `npm run verify` (headless Playwright + WebGL) is documented in README.md
+      # rather than blocking here because ubuntu-latest runners have no GPU.
+      - name: Run static verification
+        run: npm run verify -- --static-only
+
+  container:
+    name: Build & smoke-test container
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Dockerfile is shared with Podman via the Containerfile symlink.
+      # Only Docker layers are cached; .dockerignore excludes local assets,
+      # .env* files, and Blender tooling.
+      - name: Build container image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          load: true
+          push: false
+          tags: pinta-bar-batumi:ci
+          cache-from: type=gha,scope=pinta-bar-batumi
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=pinta-bar-batumi' || '' }}
+
+      - name: Smoke-test container
+        run: |
+          set -euo pipefail
+          docker run -d --name pinta-ci -p 127.0.0.1:5173:5173 pinta-bar-batumi:ci
+
+          ready=0
+          for _ in $(seq 1 30); do
+            if body="$(curl -fsS http://127.0.0.1:5173/ 2>/dev/null)" \
+              && health="$(curl -fsS -w '\n%{http_code}' http://127.0.0.1:5173/api/mp/health 2>/dev/null)"; then
+              status="$(printf '%s\n' "$health" | tail -n1)"
+              payload="$(printf '%s\n' "$health" | sed '$d')"
+              if printf '%s' "$body" | grep -q 'PINTA BAR' \
+                && [ "$status" = "200" ] \
+                && printf '%s' "$payload" | jq -e '.ok == true' >/dev/null 2>&1; then
+                ready=1
+                break
+              fi
+            fi
+            sleep 1
+          done
+
+          if [ "$ready" -ne 1 ]; then
+            echo "Container failed smoke check"
+            docker logs pinta-ci || true
+            exit 1
+          fi
+
+          uid="$(docker exec pinta-ci id -un)"
+          test "$uid" = "node"
+
+          docker exec pinta-ci sh -c '
+            set -eu
+            test ! -e /app/blender
+            test ! -e /app/assets
+            test ! -e /app/.git
+            for f in /app/.env* /app/game/.env*; do
+              test ! -e "$f"
+            done
+          '
+
+      - name: Clean up smoke container
+        if: always()
+        run: docker rm -f pinta-ci >/dev/null 2>&1 || true
+
+  publish:
+    name: Publish to GHCR
+    needs: container
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=tag
+            type=sha,prefix=sha-
+
+      - name: Build and push container image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=pinta-bar-batumi
+          cache-to: type=gha,mode=max,scope=pinta-bar-batumi
