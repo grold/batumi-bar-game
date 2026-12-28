@@ -1,0 +1,16 @@
+.git
+.gitignore
+.env*
+**/.env*
+.playwright-cli/
+.agents/
+assets/
+backups/
+blender/
+docs/screenshots/
+game/node_modules/
+game/dist/
+**/__pycache__/
+**/*.pyc
+*.log
+*.tmp
