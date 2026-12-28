@@ -6,6 +6,8 @@ on:
   push:
     branches: [master]
     tags: ['v*']
+  schedule:
+    - cron: '17 4 * * 1' # weekly maintenance check (never triggers publish)
   workflow_dispatch:
 
 permissions:
