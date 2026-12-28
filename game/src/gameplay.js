@@ -28,6 +28,11 @@ import {
   nearestBarStool,
 } from './bar_stools.js';
 import {
+  DEFAULT_TV_POS,
+  detectFootstepSurface,
+  resolveJukeboxPos,
+} from './spatial_audio.js';
+import {
   BOOTH1_ID,
   BOOTH3_ID,
   BOOTH3_STAND,
@@ -497,6 +502,8 @@ export class GameSimulation {
     this.sound.unlock();
     const muted = this.sound.toggleMute();
     this.hud.setMuteIcon(muted);
+    this.touch?.setMuted?.(muted);
+    return muted;
   }
 
   // ---------- Input ----------
@@ -2514,8 +2521,8 @@ export class GameSimulation {
           if (this.cash < 10) return;
           this.cash -= 10;
           this.sound.playCashDing();
-          this.sound.playGlassClink();
-          this.sound.playGulp();
+          this.sound.playChachaPour();
+          setTimeout(() => this.sound.playGulp(), 420);
           this.drinkTimer = 1.05;
           this.buzz = THREE.MathUtils.clamp(this.buzz + 24, 0, 100);
           this.addRespect(14);
@@ -2541,8 +2548,8 @@ export class GameSimulation {
           if (this.cash < 35) return;
           this.cash -= 35;
           this.sound.playCashDing();
-          this.sound.playCheers();
-          this.sound.playGlassClink();
+          this.sound.playChachaPour();
+          setTimeout(() => this.sound.playCheers(), 240);
           this.drinkTimer = 1.05;
           this.buzz = THREE.MathUtils.clamp(this.buzz + 22, 0, 100);
           this.addRespect(40);
@@ -2950,6 +2957,7 @@ export class GameSimulation {
       }
       this._syncTransforms(dt);
       this._updateTitleCamera();
+      this._updateSpatialAudio(dt, false);
       this.hud.updateBubbles([], this.camera, window.innerWidth, window.innerHeight);
       return;
     }
@@ -2961,7 +2969,9 @@ export class GameSimulation {
       this.hud.setWastingProgress(k);
       this.barProps?.update(this.time, this.playerPos);
       this.atm?.update(this.time, this.playerPos);
-      this.boulevard?.update(this.time, this.boulevard.isOutside(this.playerPos), this.hangover / 100);
+      const wastingOutside = this.boulevard ? this.boulevard.isOutside(this.playerPos) : false;
+      this.boulevard?.update(this.time, wastingOutside, this.hangover / 100);
+      this._updateSpatialAudio(dt, wastingOutside);
       // Dramatic low-angle slow-mo collapse camera pull
       const side = Math.sin(k * 0.9) * 0.9;
       this.camera.up.set(0, 1, 0);
@@ -3013,6 +3023,7 @@ export class GameSimulation {
       }
     }
     this.boulevard?.update(this.time, isOutside, this.hangover / 100);
+    this._updateSpatialAudio(dt, isOutside);
 
     if (this.phase !== 'wasted' && this.phase !== 'busted') {
       this._syncTransforms(dt);
@@ -3169,7 +3180,8 @@ export class GameSimulation {
 
         this.stepTimer -= dt;
         if (this.stepTimer <= 0) {
-          this.sound.playFootstep(drunkNorm, sprinting);
+          const surface = detectFootstepSurface(this.playerPos, isOutsideNow);
+          this.sound.playFootstep(drunkNorm, sprinting, surface);
           this.stepTimer = (sprinting ? 0.27 : 0.39) + (drunkNorm > 0.4 ? (Math.random() - 0.5) * 0.11 : 0);
         }
       } else {
@@ -3694,6 +3706,18 @@ export class GameSimulation {
     if (Math.abs(roll) > 0.0005) {
       this.camera.rotateZ(roll);
     }
+  }
+
+  _updateSpatialAudio(dt, outside) {
+    this.sound?.updateSpatial?.({
+      playerPos: this.playerPos,
+      playerYaw: this.playerYaw,
+      cameraYaw: this.cameraYaw,
+      outside,
+      jukeboxPos: resolveJukeboxPos(this.layout),
+      tvPos: DEFAULT_TV_POS,
+      dt,
+    });
   }
 
   _getZoneLabel() {

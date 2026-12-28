@@ -1,7 +1,13 @@
 // Procedural Web Audio engine + live local cliamp MP3 stream (via /api/cliamp/*).
+import { computeSpatialAudio, INDOOR_LPF_HZ } from './spatial_audio.js';
 
 export const LIVE_CLIAMP_TRACK_ID = 0;
 const TOTAL_TRACKS = 4;
+const BASE_MUSIC_GAIN = 0.28;
+const BASE_CLIAMP_GAIN = 0.95;
+const BASE_AMBIENT_GAIN = 0.025;
+const BASE_SEA_GAIN = 0.14;
+const BASE_TV_GAIN = 0.012;
 
 export class SoundEngine {
   constructor() {
@@ -9,6 +15,14 @@ export class SoundEngine {
     this.master = null;
     this.musicGain = null;
     this.cliampGain = null;
+    this.jukeboxFilter = null;
+    this.jukeboxPanner = null;
+    this.jukeboxSpatialGain = null;
+    this.tvGain = null;
+    this.tvPanner = null;
+    this.seaGain = null;
+    this.seaPanner = null;
+    this.seaFilter = null;
     this.sfxGain = null;
     this.ambientGain = null;
     this.muted = false;
@@ -21,6 +35,23 @@ export class SoundEngine {
     this.beatEnergy = 0;
     this.unlocked = false;
     this.noiseBuffer = null;
+    this.seaNoiseBuffer = null;
+    this._cliampDetached = false;
+    this._gullCooldown = 3.5;
+    this.lastSpatialState = {
+      jukeboxGain: 1,
+      jukeboxPan: 0,
+      jukeboxFilterHz: INDOOR_LPF_HZ,
+      tvGain: 0,
+      tvPan: 0,
+      seaGain: 0,
+      seaPan: 0,
+      gullGain: 0,
+      facadeMuffle: 0,
+      outsideFactor: 0,
+      surface: 'wood',
+      outside: false,
+    };
 
     this.cliampEl = null;
     this.cliampSource = null;
@@ -132,13 +163,44 @@ export class SoundEngine {
     this.master.gain.value = this.muted ? 0 : 0.72;
     this.master.connect(this.ctx.destination);
 
+    this.jukeboxFilter = this.ctx.createBiquadFilter();
+    this.jukeboxFilter.type = 'lowpass';
+    this.jukeboxFilter.frequency.value = INDOOR_LPF_HZ;
+    this.jukeboxFilter.Q.value = 0.7;
+
+    this.jukeboxSpatialGain = this.ctx.createGain();
+    this.jukeboxSpatialGain.gain.value = 1.0;
+
+    this.jukeboxPanner = this._createStereoPanner();
+    this.jukeboxFilter.connect(this.jukeboxPanner || this.jukeboxSpatialGain);
+    if (this.jukeboxPanner) {
+      this.jukeboxPanner.connect(this.jukeboxSpatialGain);
+    }
+    this.jukeboxSpatialGain.connect(this.master);
+
     this.musicGain = this.ctx.createGain();
-    this.musicGain.gain.value = this.musicPlaying && this.trackIndex !== LIVE_CLIAMP_TRACK_ID ? 0.28 : 0;
-    this.musicGain.connect(this.master);
+    this.musicGain.gain.value = this.musicPlaying && this.trackIndex !== LIVE_CLIAMP_TRACK_ID ? BASE_MUSIC_GAIN : 0;
+    this.musicGain.connect(this.jukeboxFilter);
 
     this.cliampGain = this.ctx.createGain();
-    this.cliampGain.gain.value = this.musicPlaying && this.trackIndex === LIVE_CLIAMP_TRACK_ID ? 0.95 : 0;
-    this.cliampGain.connect(this.master);
+    this.cliampGain.gain.value = this.musicPlaying && this.trackIndex === LIVE_CLIAMP_TRACK_ID ? BASE_CLIAMP_GAIN : 0;
+    this.cliampGain.connect(this.jukeboxFilter);
+
+    this.tvGain = this.ctx.createGain();
+    this.tvGain.gain.value = 0;
+    this.tvPanner = this._createStereoPanner();
+    this.tvGain.connect(this.tvPanner || this.master);
+    if (this.tvPanner) {
+      this.tvPanner.connect(this.master);
+    }
+
+    this.seaGain = this.ctx.createGain();
+    this.seaGain.gain.value = 0;
+    this.seaPanner = this._createStereoPanner();
+    this.seaGain.connect(this.seaPanner || this.master);
+    if (this.seaPanner) {
+      this.seaPanner.connect(this.master);
+    }
 
     this.sfxGain = this.ctx.createGain();
     this.sfxGain.gain.value = 0.68;
@@ -146,17 +208,31 @@ export class SoundEngine {
 
     this.ambientGain = this.ctx.createGain();
     // Keep pub noise bed silent while streaming real cliamp music so zero hiss competes with it.
-    this.ambientGain.gain.value = this.trackIndex === LIVE_CLIAMP_TRACK_ID ? 0 : 0.025;
+    this.ambientGain.gain.value = this.trackIndex === LIVE_CLIAMP_TRACK_ID ? 0 : BASE_AMBIENT_GAIN;
     this.ambientGain.connect(this.master);
 
     this._initCliampElement();
     this.noiseBuffer = this._createNoiseBuffer(2.0);
+    this.seaNoiseBuffer = this._createSeamlessSeaNoiseBuffer(4.0);
     this._startAmbientMurmur();
+    this._startSeaAmbience();
+    this._startTvMurmur();
     this._startSequencer();
     this.unlocked = true;
 
     if (this.trackIndex === LIVE_CLIAMP_TRACK_ID && this.musicPlaying) {
       this._startCliampStream();
+    }
+  }
+
+  _createStereoPanner() {
+    if (!this.ctx || typeof this.ctx.createStereoPanner !== 'function') return null;
+    try {
+      const p = this.ctx.createStereoPanner();
+      p.pan.value = 0;
+      return p;
+    } catch {
+      return null;
     }
   }
 
@@ -172,12 +248,23 @@ export class SoundEngine {
       }
     });
     this.cliampEl = el;
-    this.cliampSource = this.ctx.createMediaElementSource(el);
-    this.cliampAnalyser = this.ctx.createAnalyser();
-    this.cliampAnalyser.fftSize = 128;
-    this.cliampBins = new Uint8Array(this.cliampAnalyser.frequencyBinCount);
-    this.cliampSource.connect(this.cliampAnalyser);
-    this.cliampAnalyser.connect(this.cliampGain);
+    try {
+      this.cliampSource = this.ctx.createMediaElementSource(el);
+      this.cliampAnalyser = this.ctx.createAnalyser();
+      this.cliampAnalyser.fftSize = 128;
+      this.cliampBins = new Uint8Array(this.cliampAnalyser.frequencyBinCount);
+      this.cliampSource.connect(this.cliampAnalyser);
+      this.cliampAnalyser.connect(this.cliampGain);
+      this._cliampDetached = false;
+    } catch {
+      // Fall back to direct <audio> element playback if CORS/routing blocks Web Audio capture.
+      this.cliampSource = null;
+      this.cliampAnalyser = null;
+      this.cliampBins = null;
+      this._cliampDetached = true;
+      el.muted = this.muted;
+      el.volume = this.musicPlaying && this.trackIndex === LIVE_CLIAMP_TRACK_ID ? 0.68 : 0;
+    }
   }
 
   _startCliampStream() {
@@ -210,6 +297,33 @@ export class SoundEngine {
     return buffer;
   }
 
+  _createSeamlessSeaNoiseBuffer(seconds) {
+    const sampleRate = this.ctx.sampleRate;
+    const len = Math.floor(sampleRate * seconds);
+    const fadeLen = Math.min(Math.floor(sampleRate * 0.45), Math.floor(len * 0.25));
+    const total = len + fadeLen;
+    const raw = new Float32Array(total);
+    let last = 0;
+    for (let i = 0; i < total; i++) {
+      const white = Math.random() * 2 - 1;
+      last = (last + 0.028 * white) / 1.028;
+      raw[i] = last * 3.1;
+    }
+    const buffer = this.ctx.createBuffer(1, len, sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      if (i < fadeLen) {
+        const t = i / fadeLen;
+        const a = Math.sin(t * Math.PI * 0.5);
+        const b = Math.cos(t * Math.PI * 0.5);
+        data[i] = raw[i] * a + raw[len + i] * b;
+      } else {
+        data[i] = raw[i];
+      }
+    }
+    return buffer;
+  }
+
   _startAmbientMurmur() {
     if (!this.noiseBuffer) return;
     const src = this.ctx.createBufferSource();
@@ -234,10 +348,213 @@ export class SoundEngine {
     src.start();
   }
 
+  _startSeaAmbience() {
+    if (!this.seaNoiseBuffer || !this.seaGain) return;
+    // Black Sea wave bed: slow rolling low-pass surf modulated by wave LFO.
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.seaNoiseBuffer;
+    src.loop = true;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 310;
+    filter.Q.value = 0.65;
+    this.seaFilter = filter;
+
+    const freqLfo = this.ctx.createOscillator();
+    const freqLfoGain = this.ctx.createGain();
+    freqLfo.frequency.value = 0.12;
+    freqLfoGain.gain.value = 185;
+    freqLfo.connect(freqLfoGain);
+    freqLfoGain.connect(filter.frequency);
+    freqLfo.start();
+
+    const swell = this.ctx.createGain();
+    swell.gain.value = 0.72;
+    const swellLfo = this.ctx.createOscillator();
+    const swellLfoGain = this.ctx.createGain();
+    swellLfo.frequency.value = 0.12;
+    swellLfoGain.gain.value = 0.26;
+    swellLfo.connect(swellLfoGain);
+    swellLfoGain.connect(swell.gain);
+    swellLfo.start();
+
+    src.connect(filter);
+    filter.connect(swell);
+    swell.connect(this.seaGain);
+    src.start();
+  }
+
+  _startTvMurmur() {
+    if (!this.tvGain) return;
+    // Noise-free warm low broadcast hum/cadence (zero hiss competing with music).
+    const oscA = this.ctx.createOscillator();
+    const oscB = this.ctx.createOscillator();
+    oscA.type = 'triangle';
+    oscB.type = 'sine';
+    oscA.frequency.value = 138;
+    oscB.frequency.value = 214;
+
+    const mixA = this.ctx.createGain();
+    const mixB = this.ctx.createGain();
+    mixA.gain.value = 0.55;
+    mixB.gain.value = 0.35;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 380;
+    filter.Q.value = 1.1;
+
+    const cadence = this.ctx.createGain();
+    cadence.gain.value = 0.65;
+    const lfo = this.ctx.createOscillator();
+    const lfoGain = this.ctx.createGain();
+    lfo.frequency.value = 2.9;
+    lfoGain.gain.value = 0.28;
+    lfo.connect(lfoGain);
+    lfoGain.connect(cadence.gain);
+    lfo.start();
+
+    oscA.connect(mixA);
+    oscB.connect(mixB);
+    mixA.connect(filter);
+    mixB.connect(filter);
+    filter.connect(cadence);
+    cadence.connect(this.tvGain);
+    oscA.start();
+    oscB.start();
+  }
+
+  updateSpatial({
+    playerPos,
+    playerYaw = 0,
+    cameraYaw = undefined,
+    outside = undefined,
+    jukeboxPos = undefined,
+    tvPos = undefined,
+    dt = 0.016,
+  } = {}) {
+    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(0.2, dt) : 0.016;
+    const state = computeSpatialAudio({
+      playerPos,
+      playerYaw,
+      cameraYaw,
+      outside,
+      jukeboxPos,
+      tvPos,
+    });
+    this.lastSpatialState = state;
+
+    if (!this.ctx || !this.unlocked) return state;
+    const now = this.ctx.currentTime;
+    const isLive = this.trackIndex === LIVE_CLIAMP_TRACK_ID;
+    const isLivePlaying = isLive && this.musicPlaying && this.cliampStatus.state === 'playing';
+
+    if (this.jukeboxSpatialGain) {
+      this.jukeboxSpatialGain.gain.setTargetAtTime(state.jukeboxGain, now, 0.08);
+    }
+    if (this.jukeboxPanner) {
+      this.jukeboxPanner.pan.setTargetAtTime(state.jukeboxPan, now, 0.08);
+    }
+    if (this.jukeboxFilter) {
+      this.jukeboxFilter.frequency.setTargetAtTime(state.jukeboxFilterHz, now, 0.16);
+    }
+    if (this._cliampDetached && this.cliampEl) {
+      this.cliampEl.muted = this.muted;
+      const vol = this.musicPlaying && isLive ? 0.68 * state.jukeboxGain : 0;
+      this.cliampEl.volume = Math.max(0, Math.min(1, vol));
+    }
+
+    // Never compete with live cliamp indoors; keep TV hum silent outdoors or during live stream.
+    const tvTarget = isLivePlaying ? 0 : state.tvGain * BASE_TV_GAIN;
+    if (this.tvGain) {
+      this.tvGain.gain.setTargetAtTime(tvTarget, now, 0.12);
+    }
+    if (this.tvPanner) {
+      this.tvPanner.pan.setTargetAtTime(state.tvPan, now, 0.08);
+    }
+
+    // Fade indoor pub murmur out when live cliamp is active or when stepping outside.
+    const ambientTarget =
+      isLive || !this.musicPlaying ? 0 : BASE_AMBIENT_GAIN * (1 - state.facadeMuffle);
+    if (this.ambientGain) {
+      this.ambientGain.gain.setTargetAtTime(ambientTarget, now, 0.14);
+    }
+
+    // Strictly 0.0 well inside the bar so zero wave noise enters indoors.
+    const seaTarget = state.seaGain * BASE_SEA_GAIN;
+    if (this.seaGain) {
+      this.seaGain.gain.setTargetAtTime(seaTarget, now, seaTarget === 0 ? 0.12 : 0.22);
+    }
+    if (this.seaPanner) {
+      this.seaPanner.pan.setTargetAtTime(state.seaPan, now, 0.18);
+    }
+
+    // Subtle distant Batumi gulls when outdoors along the boulevard.
+    if (!this.muted && this.ctx.state === 'running' && state.gullGain > 0.05) {
+      this._gullCooldown -= safeDt;
+      if (this._gullCooldown <= 0) {
+        this._playDistantGull(state.gullGain);
+        this._gullCooldown = 6.5 + Math.random() * 7.0;
+      }
+    } else if (state.gullGain <= 0.05) {
+      this._gullCooldown = Math.min(this._gullCooldown, 3.0);
+    }
+
+    return state;
+  }
+
+  _playDistantGull(strength = 1.0) {
+    if (!this.ctx || this.muted) return;
+    const g = Math.max(0, Math.min(1, strength));
+    if (g < 0.05) return;
+    const now = this.ctx.currentTime;
+    const calls = Math.random() < 0.45 ? 2 : 1;
+    const baseFreq = 1950 + Math.random() * 480;
+    const dest = this._createStereoPanner();
+    if (dest) {
+      dest.pan.value = (Math.random() * 2 - 1) * 0.78;
+      dest.connect(this.master);
+    }
+    const target = dest || this.master;
+
+    for (let i = 0; i < calls; i++) {
+      const t = now + i * (0.28 + Math.random() * 0.08);
+      const dur = 0.22 + Math.random() * 0.08;
+      const osc = this.ctx.createOscillator();
+      const filter = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(baseFreq * 1.16, t);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.96, t + dur * 0.35);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.72, t + dur);
+      filter.type = 'bandpass';
+      filter.frequency.value = baseFreq;
+      filter.Q.value = 3.0;
+      const peak = 0.022 * g * (i === 0 ? 1 : 0.75);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(peak, t + 0.035);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(target);
+      osc.start(t);
+      osc.stop(t + dur + 0.04);
+    }
+    if (dest) {
+      setTimeout(() => {
+        try { dest.disconnect(); } catch {}
+      }, 900);
+    }
+  }
+
   setMuted(muted) {
-    this.muted = muted;
+    this.muted = Boolean(muted);
     if (this.master && this.ctx) {
-      this.master.gain.setTargetAtTime(muted ? 0 : 0.72, this.ctx.currentTime, 0.04);
+      this.master.gain.setTargetAtTime(this.muted ? 0 : 0.72, this.ctx.currentTime, 0.04);
+    }
+    if (this._cliampDetached && this.cliampEl) {
+      this.cliampEl.muted = this.muted;
     }
   }
 
@@ -252,14 +569,22 @@ export class SoundEngine {
     this.musicPlaying = play;
     this.step = 0;
     const isLive = this.trackIndex === LIVE_CLIAMP_TRACK_ID;
+    const outsideFactor = this.lastSpatialState?.facadeMuffle || 0;
     if (this.ctx && this.musicGain) {
-      this.musicGain.gain.setTargetAtTime(play && !isLive ? 0.28 : 0, this.ctx.currentTime, 0.08);
+      this.musicGain.gain.setTargetAtTime(play && !isLive ? BASE_MUSIC_GAIN : 0, this.ctx.currentTime, 0.08);
     }
     if (this.ctx && this.cliampGain) {
-      this.cliampGain.gain.setTargetAtTime(play && isLive ? 0.95 : 0, this.ctx.currentTime, 0.08);
+      this.cliampGain.gain.setTargetAtTime(play && isLive ? BASE_CLIAMP_GAIN : 0, this.ctx.currentTime, 0.08);
     }
     if (this.ctx && this.ambientGain) {
-      this.ambientGain.gain.setTargetAtTime(play && isLive ? 0 : 0.025, this.ctx.currentTime, 0.12);
+      this.ambientGain.gain.setTargetAtTime(
+        play && !isLive ? BASE_AMBIENT_GAIN * (1 - outsideFactor) : 0,
+        this.ctx.currentTime,
+        0.12
+      );
+    }
+    if (this._cliampDetached && this.cliampEl) {
+      this.cliampEl.volume = play && isLive ? 0.68 * (this.lastSpatialState?.jukeboxGain ?? 1) : 0;
     }
     if (this.unlocked) {
       if (play && isLive) {
@@ -438,22 +763,106 @@ export class SoundEngine {
     this._playTone(880, 'triangle', 0.045, 0.12, now, this.sfxGain, 3200);
   }
 
-  playFootstep(drunkFactor = 0, sprint = false) {
+  playFootstep(drunkFactor = 0, sprint = false, surface = 'wood') {
     if (!this.ctx || this.muted) return;
     const now = this.ctx.currentTime;
-    const base = 92 + (Math.random() - 0.5) * 28 + drunkFactor * 16;
+    const drunk = Math.max(0, Math.min(1, Number(drunkFactor) || 0));
+    const isStone = surface === 'stone';
+    const jitter = (Math.random() - 0.5) * (isStone ? 34 : 24);
+    const volScale = (sprint ? 1.38 : 1.0) + drunk * 0.24;
+
+    if (isStone) {
+      // Crisp coastal travertine/stone paver tap (Batumi Boulevard)
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(192 + jitter, now);
+      osc.frequency.exponentialRampToValueAtTime(84, now + 0.048);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.11 * volScale, now + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.056);
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+      osc.start(now);
+      osc.stop(now + 0.065);
+
+      if (this.noiseBuffer) {
+        const grit = this.ctx.createBufferSource();
+        grit.buffer = this.noiseBuffer;
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.value = 2150 + jitter * 8;
+        filter.Q.value = 1.9;
+        const nGain = this.ctx.createGain();
+        nGain.gain.setValueAtTime(0.001, now);
+        nGain.gain.linearRampToValueAtTime(0.11 * volScale, now + 0.003);
+        nGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.04);
+        grit.connect(filter);
+        filter.connect(nGain);
+        nGain.connect(this.sfxGain);
+        grit.start(now);
+        grit.stop(now + 0.05);
+      }
+      return;
+    }
+
+    // Warm hollow walnut floorboard tap inside Pinta Bar (+ occasional soft creak)
+    const base = 104 + jitter + drunk * 14;
     const osc = this.ctx.createOscillator();
+    const lp = this.ctx.createBiquadFilter();
     const gain = this.ctx.createGain();
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(base, now);
-    osc.frequency.exponentialRampToValueAtTime(42, now + 0.075);
-    const vol = (sprint ? 0.22 : 0.13) + drunkFactor * 0.05;
-    gain.gain.setValueAtTime(vol, now);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
-    osc.connect(gain);
+    osc.frequency.exponentialRampToValueAtTime(44, now + 0.078);
+    lp.type = 'lowpass';
+    lp.frequency.value = 440;
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.145 * volScale, now + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
+    osc.connect(lp);
+    lp.connect(gain);
     gain.connect(this.sfxGain);
     osc.start(now);
-    osc.stop(now + 0.09);
+    osc.stop(now + 0.1);
+
+    if (this.noiseBuffer) {
+      const knock = this.ctx.createBufferSource();
+      knock.buffer = this.noiseBuffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = 640 + jitter * 4;
+      filter.Q.value = 2.6;
+      const nGain = this.ctx.createGain();
+      nGain.gain.setValueAtTime(0.001, now);
+      nGain.gain.linearRampToValueAtTime(0.07 * volScale, now + 0.003);
+      nGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.036);
+      knock.connect(filter);
+      filter.connect(nGain);
+      nGain.connect(this.sfxGain);
+      knock.start(now);
+      knock.stop(now + 0.045);
+    }
+
+    if (Math.random() < 0.2) {
+      const creak = this.ctx.createOscillator();
+      const cFilter = this.ctx.createBiquadFilter();
+      const cGain = this.ctx.createGain();
+      creak.type = 'sawtooth';
+      const cf = 245 + Math.random() * 55;
+      creak.frequency.setValueAtTime(cf, now + 0.015);
+      creak.frequency.exponentialRampToValueAtTime(cf * 0.72, now + 0.095);
+      cFilter.type = 'bandpass';
+      cFilter.frequency.value = 520;
+      cFilter.Q.value = 5.0;
+      cGain.gain.setValueAtTime(0.0001, now + 0.015);
+      cGain.gain.linearRampToValueAtTime(0.018 * volScale, now + 0.03);
+      cGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.1);
+      creak.connect(cFilter);
+      cFilter.connect(cGain);
+      cGain.connect(this.sfxGain);
+      creak.start(now + 0.015);
+      creak.stop(now + 0.11);
+    }
   }
 
   playCashDing() {
@@ -463,11 +872,62 @@ export class SoundEngine {
     this._playTone(1760, 'sine', 0.34, 0.22, now + 0.07, this.sfxGain, 4800);
   }
 
-  playGlassClink() {
+  playGlassClink(intensity = 1.0) {
     if (!this.ctx || this.muted) return;
     const now = this.ctx.currentTime;
-    this._playTone(2680, 'sine', 0.22, 0.16, now, this.sfxGain, 6400);
-    this._playTone(3420, 'sine', 0.18, 0.11, now + 0.015, this.sfxGain, 6400);
+    const k = Math.max(0.3, Math.min(1.4, Number(intensity) || 1.0));
+    const jitter = 0.96 + Math.random() * 0.08;
+    // Crystalline multi-partial glass chime
+    this._playTone(2580 * jitter, 'sine', 0.26, 0.14 * k, now, this.sfxGain, 7200);
+    this._playTone(3690 * jitter, 'sine', 0.22, 0.10 * k, now + 0.008, this.sfxGain, 7600);
+    this._playTone(5240 * jitter, 'sine', 0.14, 0.055 * k, now + 0.014, this.sfxGain, 8400);
+    // Subtle second micro-rim touch
+    this._playTone(2820 * jitter, 'sine', 0.15, 0.06 * k, now + 0.055, this.sfxGain, 7000);
+  }
+
+  playChachaPour() {
+    if (!this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Rising glug pulses as grape spirit fills a small crystal shot glass
+    const glugs = [
+      { t: 0.0, f0: 290, f1: 410, d: 0.085, v: 0.14 },
+      { t: 0.105, f0: 340, f1: 475, d: 0.08, v: 0.15 },
+      { t: 0.205, f0: 410, f1: 560, d: 0.078, v: 0.14 },
+      { t: 0.295, f0: 480, f1: 635, d: 0.07, v: 0.11 },
+    ];
+    for (const g of glugs) {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(g.f0, now + g.t);
+      osc.frequency.exponentialRampToValueAtTime(g.f1, now + g.t + g.d);
+      gain.gain.setValueAtTime(0.0001, now + g.t);
+      gain.gain.linearRampToValueAtTime(g.v, now + g.t + 0.018);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + g.t + g.d + 0.02);
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+      osc.start(now + g.t);
+      osc.stop(now + g.t + g.d + 0.03);
+    }
+    if (this.noiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1150, now);
+      filter.frequency.linearRampToValueAtTime(2650, now + 0.36);
+      filter.Q.value = 2.4;
+      const nGain = this.ctx.createGain();
+      nGain.gain.setValueAtTime(0.001, now);
+      nGain.gain.linearRampToValueAtTime(0.11, now + 0.06);
+      nGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.4);
+      src.connect(filter);
+      filter.connect(nGain);
+      nGain.connect(this.sfxGain);
+      src.start(now);
+      src.stop(now + 0.43);
+    }
+    setTimeout(() => this.playGlassClink(0.85), 360);
   }
 
   playBeerPour() {
@@ -539,10 +999,32 @@ export class SoundEngine {
   playCheers() {
     if (!this.ctx || this.muted) return;
     const now = this.ctx.currentTime;
-    [523.25, 659.25, 783.99, 987.77].forEach((f, idx) => {
-      this._playTone(f, 'triangle', 0.52, 0.16, now + idx * 0.045, this.sfxGain, 2600);
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, idx) => {
+      this._playTone(f, 'triangle', 0.56, 0.15, now + idx * 0.042, this.sfxGain, 2800);
     });
-    this.playGlassClink();
+    this.playGlassClink(1.0);
+    setTimeout(() => this.playGlassClink(0.72), 110);
+    if (this.noiseBuffer) {
+      // Soft celebratory table clap bursts
+      [0.05, 0.19, 0.31].forEach((offset, idx) => {
+        const t = now + offset;
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.value = 1150 + idx * 180;
+        filter.Q.value = 1.4;
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(0.001, t);
+        gain.gain.linearRampToValueAtTime(0.09, t + 0.006);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.058);
+        src.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.sfxGain);
+        src.start(t);
+        src.stop(t + 0.07);
+      });
+    }
   }
 
   playBouncerAlert() {
@@ -680,14 +1162,22 @@ export class SoundEngine {
   restoreMusic() {
     if (!this.ctx || !this.musicPlaying) return;
     const isLive = this.trackIndex === LIVE_CLIAMP_TRACK_ID;
+    const outsideFactor = this.lastSpatialState?.facadeMuffle || 0;
     if (this.musicGain) {
-      this.musicGain.gain.setTargetAtTime(isLive ? 0 : 0.28, this.ctx.currentTime, 0.15);
+      this.musicGain.gain.setTargetAtTime(isLive ? 0 : BASE_MUSIC_GAIN, this.ctx.currentTime, 0.15);
     }
     if (this.cliampGain) {
-      this.cliampGain.gain.setTargetAtTime(isLive ? 0.95 : 0, this.ctx.currentTime, 0.15);
+      this.cliampGain.gain.setTargetAtTime(isLive ? BASE_CLIAMP_GAIN : 0, this.ctx.currentTime, 0.15);
     }
     if (this.ambientGain) {
-      this.ambientGain.gain.setTargetAtTime(isLive ? 0 : 0.025, this.ctx.currentTime, 0.15);
+      this.ambientGain.gain.setTargetAtTime(
+        isLive ? 0 : BASE_AMBIENT_GAIN * (1 - outsideFactor),
+        this.ctx.currentTime,
+        0.15
+      );
+    }
+    if (this._cliampDetached && this.cliampEl) {
+      this.cliampEl.volume = isLive ? 0.68 * (this.lastSpatialState?.jukeboxGain ?? 1) : 0;
     }
   }
 }
