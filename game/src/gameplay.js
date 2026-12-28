@@ -20,6 +20,13 @@ import {
   isAlexeyNearby,
   shouldOfferHeroBoothPrompt,
 } from './hero_booth.js';
+import {
+  BAR_TOP_Y,
+  barDanceStartPos,
+  clampToBarTop,
+  isInBarZone,
+  nearestBarStool,
+} from './bar_stools.js';
 
 function angleLerp(current, target, alpha) {
   let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -41,6 +48,7 @@ export class GameSimulation {
     minigames = null,
     npcProps = null,
     boothSeating = null,
+    barStools = null,
     brawl = null,
     mediaScreens = null,
     multiplayer = null,
@@ -55,11 +63,14 @@ export class GameSimulation {
     this.minigames = minigames;
     this.npcProps = npcProps;
     this.boothSeating = boothSeating;
+    this.barStools = barStools;
     this.brawl = brawl;
     this.mediaScreens = mediaScreens;
     this.multiplayer = multiplayer;
     this.touch = touch;
     this.seatedSeat = null;
+    this.dancingOnBar = false;
+    this.barDanceHeatToast = false;
     this.lastAnimName = 'Idle';
     this.wastingKind = 'wasted';
     this.koBy = '';
@@ -160,6 +171,7 @@ export class GameSimulation {
       activeFighters: bs ? bs.activeFighters : [],
       seated: Boolean(this.seatedSeat),
       seatedId: this.seatedSeat ? this.seatedSeat.id : null,
+      dancingOnBar: Boolean(this.dancingOnBar),
       mpPlayers: this.multiplayer ? this.multiplayer.getRemotePlayers().length : 0,
       outside: this.boulevard ? this.boulevard.isOutside(this.playerPos) : false,
       partyActive: this.partyTimer > 0,
@@ -283,29 +295,75 @@ export class GameSimulation {
   }
 
   sitInSeat(seat) {
-    if (!seat || !this.boothSeating) return;
+    if (!seat) return;
     this.setBlocking(false);
     this.keys.clear();
     this.isCrawling = false;
     this.crawlPoseBlend = 0;
+    this.dancingOnBar = false;
     this.seatedSeat = seat;
     this.playerPos.set(seat.pos[0], 0, seat.pos[2]);
     this.playerYaw = seat.yaw;
-    this.hud.pushToast(seat.isHeroPhoto ? 'HERO BOOTH #2 • გაუმარჯოს!' : 'SEATED • [E] STAND, [F] DRINK', 'default', 2.4);
+    const stool = seat.kind === 'bar_stool';
+    this.hud.pushToast(
+      seat.isHeroPhoto
+        ? 'HERO BOOTH #2 • გაუმარჯოს!'
+        : stool
+          ? 'BAR STOOL • [E] ORDER / DANCE, [F] DRINK'
+          : 'SEATED • [E] STAND, [F] DRINK',
+      'default',
+      2.4
+    );
     this.sound.playUiTick();
   }
 
   standUp(silent = false) {
+    if (this.dancingOnBar) {
+      this.hopDownFromBar(silent);
+      return;
+    }
     if (!this.seatedSeat) return;
     const seat = this.seatedSeat;
     this.seatedSeat = null;
     this.boothSeating?.clearSeatedPose(this.player);
     this.playerPos.set(seat.standPos[0], 0, seat.standPos[2]);
-    this.playerYaw = Math.PI * 0.5;
+    this.playerYaw = Number.isFinite(seat.standYaw) ? seat.standYaw : Math.PI * 0.5;
     if (!silent) {
       this.sound.playUiTick();
       this.hud.pushToast('STOOD UP', 'default', 1.4);
     }
+  }
+
+  startBarDance() {
+    if (this.seatedSeat) this.standUp(true);
+    this.setBlocking(false);
+    this.keys.clear();
+    this.isCrawling = false;
+    this.crawlPoseBlend = 0;
+    this.dancingOnBar = true;
+    this.barDanceHeatToast = false;
+    const start = barDanceStartPos(this.playerPos);
+    this.playerPos.set(start.x, 0, start.z);
+    this.playerYaw = 0;
+    this.sound.playCheers();
+    this.hud.pushToast('DANCING ON THE BAR • [E] HOP DOWN', 'legend', 2.6);
+    this.spawnPlayerBubble('OPA! Batumi bar dance!', 2.4);
+  }
+
+  hopDownFromBar(silent = false) {
+    if (!this.dancingOnBar) return;
+    this.dancingOnBar = false;
+    this.boothSeating?.clearSeatedPose(this.player);
+    this.playerPos.z = Math.min(-1.15, this.playerPos.z + 1.15);
+    this.playerYaw = 0;
+    if (!silent) {
+      this.sound.playUiTick();
+      this.hud.pushToast('HOPPED OFF THE BAR', 'default', 1.6);
+    }
+  }
+
+  _getSeat(seatId) {
+    return this.boothSeating?.getSeat(seatId) || this.barStools?.getSeat(seatId) || null;
   }
 
   _getCombinedMoveInput() {
@@ -332,7 +390,7 @@ export class GameSimulation {
   }
 
   triggerDodgeInput() {
-    if (this.phase !== 'playing' || this.seatedSeat || this.isCrawling || !this.brawl) return;
+    if (this.phase !== 'playing' || this.seatedSeat || this.dancingOnBar || this.isCrawling || !this.brawl) return;
     const { inFwd, inRight, moving } = this._getCombinedMoveInput();
     if (!moving) return;
     const fwdX = -Math.sin(this.cameraYaw);
@@ -349,7 +407,7 @@ export class GameSimulation {
 
   setBlocking(active) {
     if (!this.brawl) return;
-    const ok = Boolean(active) && this.phase === 'playing' && !this.seatedSeat && !this.isCrawling;
+    const ok = Boolean(active) && this.phase === 'playing' && !this.seatedSeat && !this.dancingOnBar && !this.isCrawling;
     this.brawl.setBlocking(ok);
   }
 
@@ -473,7 +531,7 @@ export class GameSimulation {
       this.spawnPlayerBubble(this.buzz > 45 ? 'Heyyy legend!' : 'Cheers, folks!');
     } else if (code === 'KeyG' && !e.repeat) {
       this.triggerPunch();
-    } else if (code === 'KeyV' && !e.repeat && !this.seatedSeat) {
+    } else if (code === 'KeyV' && !e.repeat && !this.seatedSeat && !this.dancingOnBar) {
       this.vDownTime = performance.now();
       this.vDidBlock = false;
       const { moving } = this._getCombinedMoveInput();
@@ -491,7 +549,7 @@ export class GameSimulation {
 
   triggerPunch() {
     if (this.phase !== 'playing' || this.punchCooldown > 0) return;
-    if (this.seatedSeat) {
+    if (this.seatedSeat || this.dancingOnBar) {
       this.hud.pushToast('STAND UP [E] TO THROW HANDS!', 'default', 1.4);
       return;
     }
@@ -880,7 +938,13 @@ export class GameSimulation {
 
   // ---------- Interactions ----------
   _findClosestPrompt() {
+    if (this.dancingOnBar) {
+      return { id: 'bar_dance', type: 'bar_dance', label: 'Hop Down from Bar', dist: 0 };
+    }
     if (this.seatedSeat) {
+      if (this.seatedSeat.kind === 'bar_stool') {
+        return { id: 'bar_stool', type: 'bar_stool', label: 'Bar Stool • Order & Dance', seat: this.seatedSeat, dist: 0 };
+      }
       if (shouldOfferHeroBoothPrompt({ seatedSeat: this.seatedSeat })) {
         return {
           id: 'hero_booth',
@@ -1026,6 +1090,16 @@ export class GameSimulation {
       };
     }
 
+    const nearStool = nearestBarStool(this.playerPos, this.barStools?.seats);
+    if (isInBarZone(this.playerPos) || (nearStool && nearStool.dist <= 1.15)) {
+      return {
+        id: 'bar_counter_menu',
+        type: 'bar_counter_menu',
+        label: 'Bar • Order, Sit & Dance',
+        dist: 0,
+      };
+    }
+
     return best;
   }
 
@@ -1069,11 +1143,15 @@ export class GameSimulation {
       this._openBetMenu('beer_pong');
     } else if (p.type === 'atm') {
       this._openAtmMenu();
-    } else if (p.type === 'seat' && this.boothSeating) {
-      const seat = this.boothSeating.getSeat(p.seatId);
+    } else if (p.type === 'seat') {
+      const seat = this._getSeat(p.seatId);
       if (seat) this.sitInSeat(seat);
     } else if (p.type === 'seat_stand') {
       this.standUp();
+    } else if (p.type === 'bar_counter_menu' || p.type === 'bar_stool') {
+      this._openBarCounterMenu();
+    } else if (p.type === 'bar_dance') {
+      this.hopDownFromBar();
     } else if (p.type === 'hero_booth') {
       this._openHeroBoothMenu();
     } else if (p.type === 'lena' && p.npc) {
@@ -1111,6 +1189,73 @@ export class GameSimulation {
         this.hud.pushToast(msg, res.payout < 0 ? 'danger' : 'default', 2.8);
         if (npc) this.spawnBubble(npc, npc.name, 'Haha! Better luck next round, Valeko!', 'npc', 3.0);
       }
+    });
+  }
+
+  _openBarCounterMenu() {
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    const near = nearestBarStool(this.playerPos, this.barStools?.seats);
+    const options = [];
+
+    if (this.seatedSeat?.kind === 'bar_stool') {
+      options.push({
+        title: 'Stand Up',
+        subtitle: 'Hop off the bar stool',
+        badge: 'E',
+        onSelect: () => {
+          this.closeMenu();
+          this.standUp();
+        },
+      });
+    } else if (near?.seat && near.dist <= 1.35) {
+      options.push({
+        title: near.seat.label,
+        subtitle: 'Take a high seat facing Mikhail and the taps',
+        badge: 'SIT',
+        onSelect: () => {
+          this.closeMenu();
+          this.sitInSeat(near.seat);
+        },
+      });
+    } else if (this.barStools?.seats?.length) {
+      const fallback = near?.seat || this.barStools.seats[1];
+      options.push({
+        title: 'Sit on a Bar Stool',
+        subtitle: 'Walk up to a high chair, or take the nearest one',
+        badge: 'SIT',
+        onSelect: () => {
+          this.closeMenu();
+          this.sitInSeat(fallback);
+        },
+      });
+    }
+
+    options.push({
+      title: "Order Beer (Mikhail 'grold')",
+      subtitle: 'Open the draft menu',
+      badge: 'BAR',
+      onSelect: () => this._openBartenderMenu(),
+    });
+
+    options.push({
+      title: 'Climb on the Bar & Dance',
+      subtitle: 'Get up on the counter and dance. Boris may not love it.',
+      swatch: '#f2be60',
+      badge: 'DANCE',
+      badgeClass: 'gold',
+      onSelect: () => {
+        this.closeMenu();
+        this.startBarDance();
+      },
+    });
+
+    this.hud.openMenu({
+      kicker: 'MAIN BAR • პინტა',
+      title: 'Bar Counter',
+      quote: 'High stools face the taps. Climb up if the night needs a dance.',
+      options,
+      cash: this.cash,
     });
   }
 
@@ -2180,6 +2325,8 @@ export class GameSimulation {
       if (this.seatedSeat) {
         const drinkAlpha = this.drinkTimer > 0 ? Math.sin((this.drinkTimer / 1.05) * Math.PI) : 0;
         this.boothSeating?.applySeatedPose(this.player, this.seatedSeat, drinkAlpha, this.time);
+      } else if (this.dancingOnBar) {
+        this.player.root.rotation.z = Math.sin(this.time * 7.6) * 0.12;
       }
       this._updateFollowCamera(dt);
     }
@@ -2187,12 +2334,13 @@ export class GameSimulation {
     if (this.phase === 'playing' || this.phase === 'menu') {
       this.multiplayer?.sendState({
         x: this.playerPos.x,
-        y: this.seatedSeat ? this.seatedSeat.pos[1] : 0,
+        y: this.dancingOnBar ? BAR_TOP_Y : this.seatedSeat ? this.seatedSeat.pos[1] : 0,
         z: this.playerPos.z,
         yaw: this.playerYaw,
         anim: this.lastAnimName,
         buzz: this.buzz,
         sitting: Boolean(this.seatedSeat),
+        dancing: Boolean(this.dancingOnBar),
         outside: isOutside,
       });
     }
@@ -2239,6 +2387,18 @@ export class GameSimulation {
     }
 
     // Toggle crawling mode at >= 50% buzz (with 2% hysteresis so it doesn't flicker)
+    if (this.dancingOnBar) {
+      this.heat = Math.min(5, this.heat + dt * 0.07);
+      if (!this.barDanceHeatToast && this.heat >= 1) {
+        this.barDanceHeatToast = true;
+        this.hud.pushToast('BORIS NOTICED THE BAR DANCE', 'warning', 2.2);
+      }
+    }
+
+    if (this.dancingOnBar && this.buzz >= GAME_TUNING.crawlBuzz) {
+      this.hopDownFromBar(true);
+    }
+
     if (!this.isCrawling && this.buzz >= GAME_TUNING.crawlBuzz) {
       this.isCrawling = true;
       this.hud.pushToast('50% BUZZ — CRAWLING MODE!', 'warning', 3.0);
@@ -2301,9 +2461,11 @@ export class GameSimulation {
             ? GAME_TUNING.sprintSpeed * (this.hangover > 0 ? 0.78 : 1.0)
             : GAME_TUNING.walkSpeed;
         const blockMult = bsNow?.blocking ? 0.55 : 1.0;
-        const speed = baseSpeed * blockMult * (1 - (this.isCrawling ? 0 : drunkNorm * 0.12));
+        const danceMult = this.dancingOnBar ? 0.42 : 1.0;
+        const speed = baseSpeed * blockMult * danceMult * (1 - (this.isCrawling ? 0 : drunkNorm * 0.12));
         this.playerPos.x += moveX * speed * dt;
         this.playerPos.z += moveZ * speed * dt;
+        if (this.dancingOnBar) clampToBarTop(this.playerPos);
 
         const targetYaw = Math.atan2(-moveX, -moveZ);
         this.playerYaw = angleLerp(this.playerYaw, targetYaw, Math.min(1, dt * 11));
@@ -2319,7 +2481,9 @@ export class GameSimulation {
     }
 
     // Collision vs room + static props (or Batumi Boulevard terrace clamp when outside)
-    if (!this.seatedSeat) {
+    if (this.dancingOnBar) {
+      clampToBarTop(this.playerPos);
+    } else if (!this.seatedSeat) {
       this._resolveCollisions(this.playerPos, GAME_TUNING.playerRadius, true);
     }
 
@@ -2387,6 +2551,10 @@ export class GameSimulation {
       }
     } else if (this.heldDrink && this.player.anim.has('HoldIdle')) {
       animName = 'HoldIdle';
+    }
+    if (this.dancingOnBar && this.player.anim.has('Wave')) {
+      animName = 'Wave';
+      animSpeed = 1.35;
     }
     this.lastAnimName = this.seatedSeat
       ? 'Sit'
@@ -2668,8 +2836,11 @@ export class GameSimulation {
   }
 
   _syncTransforms() {
-    this.player.root.position.set(this.playerPos.x, 0, this.playerPos.z);
+    const danceBob = this.dancingOnBar ? Math.abs(Math.sin(this.time * 7.8)) * 0.07 : 0;
+    const rootY = this.dancingOnBar ? BAR_TOP_Y + danceBob : 0;
+    this.player.root.position.set(this.playerPos.x, rootY, this.playerPos.z);
     this.player.root.rotation.y = this.playerYaw + (this.player.modelOffset ?? 0);
+    if (!this.dancingOnBar) this.player.root.rotation.z = 0;
 
     for (const npc of this.npcs) {
       let partyY = 0;
@@ -2752,7 +2923,8 @@ export class GameSimulation {
     }
 
     const crawlT = this.crawlPoseBlend || 0;
-    const camTargetY = THREE.MathUtils.lerp(GAME_TUNING.cameraTargetHeight, 0.56, crawlT);
+    const standCamY = this.dancingOnBar ? GAME_TUNING.cameraTargetHeight + BAR_TOP_Y : GAME_TUNING.cameraTargetHeight;
+    const camTargetY = THREE.MathUtils.lerp(standCamY, 0.56, crawlT);
     const target = this.focusOverride
       ? this.focusOverride.clone()
       : new THREE.Vector3(this.playerPos.x, camTargetY, this.playerPos.z);

@@ -29,6 +29,13 @@ import {
   isAlexeyNearby,
   shouldOfferHeroBoothPrompt,
 } from '../src/hero_booth.js';
+import {
+  BAR_TOP,
+  BAR_TOP_Y,
+  clampToBarTop,
+  createBarStoolSeats,
+  isInBarZone,
+} from '../src/bar_stools.js';
 
 const GAME_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = path.join(GAME_DIR, 'public');
@@ -169,6 +176,22 @@ function checkHeroBoothPrompt() {
   console.log('[ok] Booth #2 table prompt stays available over seat-only markers');
 }
 
+function checkBarStoolsAndDance() {
+  const seats = createBarStoolSeats(DEFAULT_LAYOUT);
+  assert.equal(seats.length, 4, 'expected 4 bar stools');
+  for (const seat of seats) {
+    assert.equal(seat.kind, 'bar_stool');
+    assert.equal(seat.yaw, 0, 'bar stools should face the bar');
+    assert.ok(seat.pos[1] > 0.7, 'bar stool seat height should be high-chair height');
+    assert.ok(isInBarZone({ x: seat.pos[0], z: seat.pos[2] + 0.2 }));
+  }
+  const clamped = clampToBarTop({ x: 9, z: -9 });
+  assert.equal(clamped.x, BAR_TOP.maxX);
+  assert.equal(clamped.z, BAR_TOP.minZ);
+  assert.equal(BAR_TOP_Y, 1.08);
+  console.log('[ok] Bar stool seats and bar-top dance clamp');
+}
+
 function pw(...pwArgs) {
   return execFileSync('playwright-cli', [`-s=${SESSION}`, ...pwArgs], {
     encoding: 'utf8',
@@ -297,6 +320,7 @@ async function runSmokeTest() {
 checkStaticContracts();
 checkTbcAtm();
 checkHeroBoothPrompt();
+checkBarStoolsAndDance();
 if (!staticOnly) {
   await runSmokeTest();
 }
