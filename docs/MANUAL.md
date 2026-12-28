@@ -8,7 +8,7 @@ Complete reference of all in-game features in **ПИНТА БАР • ბათ�
 
 You play as **Valeko** during an evening out at Pinta Bar in Batumi, Georgia.
 
-- **Starting stats:** `120₾` cash · `0` Respect · `100` HP · `0%` Buzz · `0` Trouble Stars · `0%` Hangover.
+- **Starting stats:** `120₾` cash · `300₾` TBC card balance · `0` Respect · `100` HP · `0%` Buzz · `0` Trouble Stars · `0%` Hangover.
 - **Batumi Legend milestone:** Reaching `200` Respect grants a one-time **`+50₾` bar credit** and a Legend toast.
 - **Core loop:** Order pours from Mikhail `'grold'` → sip to build Respect and Buzz → play mini-games to earn or bet `₾` → handle trouble/brawls with Boris and regulars → step outside or wake up on **Batumi Boulevard** to clear Hangover.
 
@@ -24,7 +24,7 @@ You play as **Valeko** during an evening out at Pinta Bar in Batumi, Georgia.
 | `Q` / `C` | Rotate camera left / right |
 | Mouse drag | Orbit camera |
 | Double-click canvas | Toggle Pointer Lock camera |
-| `E` | Interact (order, talk, sit/stand, mini-games, doors, benches) / close active menu |
+| `E` | Interact (order, talk, sit/stand, ATM, mini-games, doors, benches) / close active menu |
 | `F` or `Space` | Take a sip of the held drink |
 | `G` | Punch (right cross with hit-stop & knockback; disabled while seated or crawling) |
 | `H` | Wave & drop a toast bubble |
@@ -100,6 +100,9 @@ Standard NPC options (for everyone except Boris):
 ---
 
 ## 5. Bar Stations, Seating & Batumi Boulevard
+
+### TBC Bank ATM
+A blue **TBC Bank** cash machine stands in the northwest corner, left of the bar. Press `E` to check the card balance or withdraw `20₾` / `50₾` / `100₾`. The card starts with `300₾` each night and resets on restart. Radar marks it with a cyan `₾`.
 
 ### Booth #2 Tasting Flight Board
 Walk up to Hero Booth #2 and press `E` for **Booth #2 • Flight, Alexey & Seats**. The table menu keeps flight drinks, Alexey, and sitting reachable even though the seat markers sit in the aisle.

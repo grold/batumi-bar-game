@@ -7,6 +7,7 @@ import {
   preloadBeerModels,
 } from './assets.js';
 import { SoundEngine } from './audio.js';
+import { buildTbcAtm } from './atm.js';
 import { buildBarMiniGameProps } from './bar_props.js';
 import { buildBoothSeating } from './booth_seating.js';
 import { buildBatumiBoulevard } from './boulevard.js';
@@ -113,6 +114,10 @@ async function boot() {
   if (Array.isArray(barProps.colliders)) {
     layout.colliders.push(...barProps.colliders);
   }
+  const atm = buildTbcAtm(scene);
+  if (Array.isArray(atm.colliders)) {
+    layout.colliders.push(...atm.colliders);
+  }
   const boothSeating = buildBoothSeating(scene, layout);
   const npcProps = attachNpcProps(npcs);
   const brawl = new BrawlSystem(scene, sound, npcProps);
@@ -147,6 +152,7 @@ async function boot() {
     hud,
     camera,
     barProps,
+    atm,
     boulevard,
     minigames,
     npcProps,

@@ -11,6 +11,7 @@ import {
 } from './config.js';
 import { createBeerInstance, updateFallbackPose } from './assets.js';
 import { applyRagdollPose, resetRagdollPose } from './boulevard.js';
+import { ATM_START_BALANCE, ATM_WITHDRAWALS, applyAtmWithdraw } from './atm.js';
 import {
   HERO_PHOTO_SEAT_ID,
   HERO_SIDE_SEAT_ID,
@@ -35,6 +36,7 @@ export class GameSimulation {
     hud,
     camera,
     barProps = null,
+    atm = null,
     boulevard = null,
     minigames = null,
     npcProps = null,
@@ -48,6 +50,7 @@ export class GameSimulation {
     this.player = player; // { root, handSocket, height, anim, isFallback, modelOffset }
     this.npcs = npcs; // array of { id, name, role, pos: Vector3, homePos: Vector3, yaw, homeYaw, actor, bubbleCooldown, talkingTimer }
     this.barProps = barProps;
+    this.atm = atm;
     this.boulevard = boulevard;
     this.minigames = minigames;
     this.npcProps = npcProps;
@@ -87,6 +90,7 @@ export class GameSimulation {
     this.titleOrbitAngle = 0.35;
 
     this.cash = GAME_TUNING.startCash;
+    this.bankBalance = ATM_START_BALANCE;
     this.respect = 0;
     this.buzz = 0; // 0..100
     this.hangover = 0; // 0..100 (after waking up on Batumi Boulevard!)
@@ -145,6 +149,7 @@ export class GameSimulation {
     return {
       phase: this.phase,
       cash: this.cash,
+      bankBalance: this.bankBalance,
       respect: Math.round(this.respect),
       buzz: Number(this.buzz.toFixed(1)),
       hangover: Number(this.hangover.toFixed(1)),
@@ -208,6 +213,7 @@ export class GameSimulation {
     this.cameraYaw = this.layout.spawn.yaw || 0;
     this.cameraPitch = 0.13;
     this.cash = GAME_TUNING.startCash;
+    this.bankBalance = ATM_START_BALANCE;
     this.respect = 0;
     this.buzz = 0;
     this.hangover = 0;
@@ -927,6 +933,18 @@ export class GameSimulation {
       }
     }
 
+    // TBC Bank ATM in the northwest corner, left of the bar
+    for (const item of this.atm?.interactables || []) {
+      const dx = this.playerPos.x - item.pos[0];
+      const dz = this.playerPos.z - item.pos[2];
+      const d = Math.hypot(dx, dz);
+      const r = item.radius || 1.75;
+      if (d <= r && d < bestDist) {
+        best = { ...item, dist: d };
+        bestDist = d;
+      }
+    }
+
     // Bar mini-game prop interactables (Dartboard & Beer Pong table)
     for (const item of this.barProps?.interactables || []) {
       const dx = this.playerPos.x - item.pos[0];
@@ -1049,6 +1067,8 @@ export class GameSimulation {
       this._openBetMenu('darts');
     } else if (p.type === 'beer_pong') {
       this._openBetMenu('beer_pong');
+    } else if (p.type === 'atm') {
+      this._openAtmMenu();
     } else if (p.type === 'seat' && this.boothSeating) {
       const seat = this.boothSeating.getSeat(p.seatId);
       if (seat) this.sitInSeat(seat);
@@ -1091,6 +1111,58 @@ export class GameSimulation {
         this.hud.pushToast(msg, res.payout < 0 ? 'danger' : 'default', 2.8);
         if (npc) this.spawnBubble(npc, npc.name, 'Haha! Better luck next round, Valeko!', 'npc', 3.0);
       }
+    });
+  }
+
+  _openAtmMenu() {
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    this.focusOverride = new THREE.Vector3(-6.18, 1.18, -5.05);
+    const options = [
+      {
+        title: 'Check Balance',
+        subtitle: `Card ${this.bankBalance}₾ • Cash ${this.cash}₾`,
+        badge: 'INFO',
+        onSelect: () => {
+          this.hud.pushToast(`TBC CARD BALANCE: ${this.bankBalance}₾`, 'default', 2.4);
+          this.closeMenu();
+        },
+      },
+      ...ATM_WITHDRAWALS.map((amount) => ({
+        title: `Withdraw ${amount}₾`,
+        subtitle:
+          this.bankBalance < amount
+            ? `Card only has ${this.bankBalance}₾ left tonight`
+            : `Dispense cash from the TBC ATM`,
+        swatch: '#00a3e0',
+        badge: `${amount}₾`,
+        disabled: this.bankBalance < amount,
+        onSelect: () => {
+          const result = applyAtmWithdraw({
+            cash: this.cash,
+            bankBalance: this.bankBalance,
+            amount,
+          });
+          if (!result.ok) {
+            this.hud.pushToast('TBC ATM: INSUFFICIENT CARD FUNDS', 'danger', 2.2);
+            this.closeMenu();
+            return;
+          }
+          this.cash = result.cash;
+          this.bankBalance = result.bankBalance;
+          this.sound.playCashDing();
+          this.hud.pushToast(`TBC ATM: +${amount}₾ CASH`, 'success', 2.4);
+          this.spawnPlayerBubble(`Got ${amount}₾ from the TBC ATM.`, 2.6);
+          this.closeMenu();
+        },
+      })),
+    ];
+    this.hud.openMenu({
+      kicker: 'TBC BANK • ATM',
+      title: 'Cash Machine',
+      quote: 'Blue TBC terminal in the corner left of the bar. Withdraw lari for tonight.',
+      options,
+      cash: this.cash,
     });
   }
 
@@ -2069,6 +2141,7 @@ export class GameSimulation {
       applyRagdollPose(this.player, k, 0);
       this.hud.setWastingProgress(k);
       this.barProps?.update(this.time, this.playerPos);
+      this.atm?.update(this.time, this.playerPos);
       this.boulevard?.update(this.time, this.boulevard.isOutside(this.playerPos), this.hangover / 100);
       // Dramatic low-angle slow-mo collapse camera pull
       const side = Math.sin(k * 0.9) * 0.9;
@@ -2097,6 +2170,7 @@ export class GameSimulation {
     }
 
     this.barProps?.update(this.time, this.playerPos);
+    this.atm?.update(this.time, this.playerPos);
     this.boothSeating?.update(this.time, this.playerPos, this.seatedSeat?.id || null);
     const isOutside = this.boulevard ? this.boulevard.isOutside(this.playerPos) : false;
     this.boulevard?.update(this.time, isOutside, this.hangover / 100);
