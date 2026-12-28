@@ -14,9 +14,10 @@ import { buildBoothSeating } from './booth_seating.js';
 import { buildBoothTables } from './booth_tables.js';
 import { buildBatumiBoulevard } from './boulevard.js';
 import { BrawlSystem } from './brawl.js';
-import { BEER_MENU } from './config.js';
+import { BEER_MENU, DEFAULT_LAYOUT } from './config.js';
 import { GameSimulation } from './gameplay.js';
 import { HudController } from './hud.js';
+import { DEFAULT_LOAD_WEIGHTS, createLoadingTracker } from './loading.js';
 import { buildMediaScreens } from './media_screens.js';
 import { MinigameManager } from './minigames.js';
 import { MultiplayerClient } from './multiplayer.js';
@@ -31,7 +32,114 @@ const NPC_FALLBACKS = {
   npc_bouncer: { torsoColor: '#171719', sleeveColor: '#1d1d21', pantsColor: '#121215', hairColor: '#23201e', sunglasses: true, broad: true, scale: 1.08 },
 };
 
+function createInitialLoadTasks() {
+  const tasks = [
+    { id: 'layout', label: 'Loading bar layout…', weight: DEFAULT_LOAD_WEIGHTS.layout },
+    { id: 'bar_interior', label: 'Loading bar interior…', weight: DEFAULT_LOAD_WEIGHTS.bar_interior },
+    { id: 'player', label: 'Loading Valeko…', weight: DEFAULT_LOAD_WEIGHTS.player },
+  ];
+  for (const n of DEFAULT_LAYOUT.npcs) {
+    tasks.push({
+      id: n.id,
+      label: `Loading ${n.name}…`,
+      weight: DEFAULT_LOAD_WEIGHTS[n.id] ?? 0.06,
+    });
+  }
+  const seenModels = new Set();
+  for (const b of BEER_MENU) {
+    if (!b.model || seenModels.has(b.model)) continue;
+    seenModels.add(b.model);
+    tasks.push({
+      id: `beer:${b.id}`,
+      label: 'Chilling the pints…',
+      weight: b.id === 'flight' ? DEFAULT_LOAD_WEIGHTS.beer_flight : DEFAULT_LOAD_WEIGHTS.beer_default,
+    });
+  }
+  tasks.push({ id: 'setup', label: 'Setting up scene & lights…', weight: DEFAULT_LOAD_WEIGHTS.setup });
+  return tasks;
+}
+
+function createLoadingUI() {
+  const screen = document.getElementById('loading-screen');
+  const statusEl = document.getElementById('loading-status');
+  const percentEl = document.getElementById('loading-percent');
+  const barEl = document.getElementById('loading-bar');
+  const fillEl = document.getElementById('loading-bar-fill');
+  const errorEl = document.getElementById('loading-error');
+  const actionsEl = document.getElementById('loading-actions');
+  const retryBtn = document.getElementById('loading-retry-btn');
+  const playBtn = document.getElementById('play-btn');
+
+  if (playBtn) {
+    playBtn.disabled = true;
+    playBtn.setAttribute('aria-disabled', 'true');
+  }
+  retryBtn?.addEventListener('click', () => window.location.reload());
+
+  let lastPct = -1;
+  let lastLabel = '';
+  let hideTimer = null;
+
+  return {
+    render(state) {
+      if (statusEl && state.label !== lastLabel) {
+        statusEl.textContent = state.label;
+        lastLabel = state.label;
+      }
+      if (state.percent !== lastPct) {
+        const pct = `${state.percent}%`;
+        if (percentEl) percentEl.textContent = pct;
+        if (fillEl) fillEl.style.width = pct;
+        if (barEl) barEl.setAttribute('aria-valuenow', String(state.percent));
+        lastPct = state.percent;
+      }
+    },
+    reveal() {
+      if (playBtn) {
+        playBtn.disabled = false;
+        playBtn.setAttribute('aria-disabled', 'false');
+      }
+      if (!screen) return;
+      screen.setAttribute('aria-busy', 'false');
+      screen.classList.remove('is-error');
+      screen.classList.add('is-ready');
+      if (hideTimer !== null) window.clearTimeout(hideTimer);
+      hideTimer = window.setTimeout(() => {
+        screen.classList.add('hidden');
+        hideTimer = null;
+      }, 380);
+    },
+    showError(state, message) {
+      if (hideTimer !== null) {
+        window.clearTimeout(hideTimer);
+        hideTimer = null;
+      }
+      if (playBtn) {
+        playBtn.disabled = true;
+        playBtn.setAttribute('aria-disabled', 'true');
+      }
+      if (!screen) return;
+      screen.classList.remove('hidden', 'is-ready');
+      screen.classList.add('is-error');
+      screen.setAttribute('aria-busy', 'false');
+      this.render(state);
+      if (errorEl) {
+        const clean = String(message || 'Unexpected error').replace(/\.+$/, '');
+        errorEl.textContent = `Failed to load Pinta Bar: ${clean}. Please reload to try again.`;
+        errorEl.classList.remove('hidden');
+      }
+      actionsEl?.classList.remove('hidden');
+    },
+  };
+}
+
+const loadingTracker = createLoadingTracker(createInitialLoadTasks());
+const loadingUI = createLoadingUI();
+let bootReady = false;
+
 async function boot() {
+  loadingUI.render(loadingTracker.getState());
+
   const canvas = document.getElementById('scene-canvas');
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -54,7 +162,10 @@ async function boot() {
   let sim = null;
   let multiplayer = null;
   const hud = new HudController({
-    onPlay: () => sim?.startGame(),
+    onPlay: () => {
+      if (!bootReady) return;
+      sim?.startGame();
+    },
     onResume: () => sim?.resumeGame(),
     onRestart: () => sim?.restartGame(),
     onWakeUp: () => sim?.wakeUpOnBoulevard(),
@@ -75,22 +186,59 @@ async function boot() {
   // Load layout & models in parallel
   const { layout, fromFile } = await fetchBarLayout();
   console.info(`[boot] bar_layout.json ${fromFile ? 'loaded' : 'using shared contract defaults'}`);
+  loadingTracker.complete('layout', 'Loading bar interior & cast…');
+  for (const n of layout.npcs) {
+    loadingTracker.addTask({
+      id: n.id,
+      label: `Loading ${n.name}…`,
+      weight: DEFAULT_LOAD_WEIGHTS[n.id] ?? 0.06,
+    });
+  }
+  loadingUI.render(loadingTracker.getState());
+
+  const trackAsset = (id, label, promiseFactory) =>
+    promiseFactory((p) => {
+      loadingTracker.setProgress(id, p.loaded, p.total, p.lengthComputable, label);
+      loadingUI.render(loadingTracker.getState());
+    }).finally(() => {
+      loadingTracker.complete(id);
+      loadingUI.render(loadingTracker.getState());
+    });
 
   const [barAsset, playerActor, ...npcActors] = await Promise.all([
-    loadBarInterior(layout),
-    loadCharacterAsset('./models/player.glb', 'player', {
-      torsoColor: '#e9db82',
-      sleeveColor: '#e3d37a',
-      pantsColor: '#1e2430',
-      hairColor: '#987c54',
-      isPlayer: true,
-      scale: 1.0,
-    }),
-    ...layout.npcs.map((n) =>
-      loadCharacterAsset(n.model, n.id, NPC_FALLBACKS[n.id] || {})
+    trackAsset('bar_interior', 'Loading bar interior…', (onProgress) =>
+      loadBarInterior(layout, onProgress)
     ),
-    preloadBeerModels(BEER_MENU),
+    trackAsset('player', 'Loading Valeko…', (onProgress) =>
+      loadCharacterAsset(
+        './models/player.glb',
+        'player',
+        {
+          torsoColor: '#e9db82',
+          sleeveColor: '#e3d37a',
+          pantsColor: '#1e2430',
+          hairColor: '#987c54',
+          isPlayer: true,
+          scale: 1.0,
+        },
+        onProgress
+      )
+    ),
+    ...layout.npcs.map((n) =>
+      trackAsset(n.id, `Loading ${n.name}…`, (onProgress) =>
+        loadCharacterAsset(n.model, n.id, NPC_FALLBACKS[n.id] || {}, onProgress)
+      )
+    ),
+    preloadBeerModels(BEER_MENU, (p) => {
+      const taskId = `beer:${p.id}`;
+      if (p.done) loadingTracker.complete(taskId);
+      else loadingTracker.setProgress(taskId, p.loaded, p.total, p.lengthComputable, 'Chilling the pints…');
+      loadingUI.render(loadingTracker.getState());
+    }),
   ]);
+
+  loadingTracker.setStatus('Setting up scene & lights…');
+  loadingUI.render(loadingTracker.getState());
 
   scene.add(barAsset.root);
   scene.add(playerActor.root);
@@ -169,32 +317,40 @@ async function boot() {
     touch,
   });
 
-  // Read-only state accessor for automated testing & quick inspection
-  window.__pintaState = () => sim.getSnapshot();
-  window.__pintaInfo = {
-    barIsFallback: barAsset.isFallback,
-    playerIsFallback: playerActor.isFallback,
-    playerHasSocket: playerActor.hasDrinkSocket,
-    playerHeight: Number((playerActor.height || 0).toFixed(3)),
-    playerClips: Object.keys(playerActor.anim.actions || {}),
-    tvFound: mediaScreens.tvFound,
-    getRenderStats: () => ({
-      calls: renderer.info.render.calls,
-      triangles: renderer.info.render.triangles,
-      geometries: renderer.info.memory.geometries,
-      textures: renderer.info.memory.textures,
-    }),
-    npcs: npcs.map((n) => ({
-      id: n.id,
-      fallback: n.actor.isFallback,
-      height: Number((n.actor.height || 0).toFixed(3)),
-      clips: Object.keys(n.actor.anim.actions || {}),
-    })),
+  // Debug/verify metadata builder (exposed once initial frames finish rendering)
+  const publishWindowHooks = () => {
+    window.__pintaState = () => sim.getSnapshot();
+    window.__pintaInfo = {
+      barIsFallback: barAsset.isFallback,
+      playerIsFallback: playerActor.isFallback,
+      playerHasSocket: playerActor.hasDrinkSocket,
+      playerHeight: Number((playerActor.height || 0).toFixed(3)),
+      playerClips: Object.keys(playerActor.anim.actions || {}),
+      tvFound: mediaScreens.tvFound,
+      getRenderStats: () => ({
+        calls: renderer.info.render.calls,
+        triangles: renderer.info.render.triangles,
+        geometries: renderer.info.memory.geometries,
+        textures: renderer.info.memory.textures,
+      }),
+      npcs: npcs.map((n) => ({
+        id: n.id,
+        fallback: n.actor.isFallback,
+        height: Number((n.actor.height || 0).toFixed(3)),
+        clips: Object.keys(n.actor.anim.actions || {}),
+      })),
+    };
   };
 
   // Input listeners
-  window.addEventListener('keydown', (e) => sim.handleKeyDown(e));
-  window.addEventListener('keyup', (e) => sim.handleKeyUp(e));
+  window.addEventListener('keydown', (e) => {
+    if (!bootReady) return;
+    sim.handleKeyDown(e);
+  });
+  window.addEventListener('keyup', (e) => {
+    if (!bootReady) return;
+    sim.handleKeyUp(e);
+  });
   window.addEventListener('blur', () => {
     sim.keys.clear();
     sim.setBlocking(false);
@@ -252,8 +408,33 @@ async function boot() {
 
   // Fixed / clamped delta loop
   let prevTime = performance.now();
+  let renderedFrames = 0;
   function frame(now) {
+    if (!bootReady) {
+      try {
+        renderStep(now);
+      } catch (err) {
+        console.error('[PINTA BAR] Initial render error:', err);
+        loadingTracker.fail(err);
+        loadingUI.showError(loadingTracker.getState(), loadingTracker.getState().error);
+        return;
+      }
+      renderedFrames += 1;
+      if (renderedFrames >= 2) {
+        loadingTracker.complete('setup', 'Ready');
+        loadingUI.render(loadingTracker.getState());
+        bootReady = true;
+        publishWindowHooks();
+        loadingUI.reveal();
+      }
+      requestAnimationFrame(frame);
+      return;
+    }
     requestAnimationFrame(frame);
+    renderStep(now);
+  }
+
+  function renderStep(now) {
     const dt = Math.min(0.05, Math.max(0.001, (now - prevTime) / 1000));
     prevTime = now;
 
@@ -272,9 +453,14 @@ async function boot() {
     scene.fog.density += (targetDensity - scene.fog.density) * Math.min(1, dt * 6.0);
     renderer.render(scene, camera);
   }
+
+  loadingTracker.setStatus('Rendering first frame…');
+  loadingUI.render(loadingTracker.getState());
   requestAnimationFrame(frame);
 }
 
 boot().catch((err) => {
   console.error('[PINTA BAR] Boot error:', err);
+  loadingTracker.fail(err);
+  loadingUI.showError(loadingTracker.getState(), loadingTracker.getState().error);
 });

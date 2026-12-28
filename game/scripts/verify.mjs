@@ -50,6 +50,7 @@ import {
   takeParkedDrink,
   tickBoothTables,
 } from '../src/booth_tables.js';
+import { createLoadingTracker } from '../src/loading.js';
 
 const GAME_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = path.join(GAME_DIR, 'public');
@@ -238,6 +239,49 @@ function checkBarStoolsAndDance() {
   console.log('[ok] Bar stool seats and bar-top dance clamp');
 }
 
+function checkLoadingTracker() {
+  const tracker = createLoadingTracker([
+    { id: 'bar', label: 'Loading bar…', weight: 0.6 },
+    { id: 'player', label: 'Loading Valeko…', weight: 0.2 },
+    { id: 'setup', label: 'Setting up scene…', weight: 0.2 },
+  ]);
+  assert.equal(tracker.getState().percent, 0);
+
+  // Byte-level progress clamps > total and stays strictly monotonic
+  tracker.setProgress('bar', 50, 100, true);
+  assert.equal(tracker.getState().percent, 30);
+  tracker.setProgress('bar', 20, 100, true);
+  assert.equal(tracker.getState().percent, 30, 'loading progress must not move backwards');
+  tracker.setProgress('bar', 150, 100, true);
+  assert.equal(tracker.getState().percent, 60, 'byte progress must clamp at 100% of task weight');
+
+  // Missing total / lengthComputable=false falls back cleanly to completed-step count
+  tracker.setProgress('player', 500, 0, false);
+  assert.equal(tracker.getState().percent, 60, 'missing Content-Length must not produce NaN or drop progress');
+  tracker.complete('bar');
+  tracker.complete('player');
+  assert.equal(tracker.getState().percent, 80);
+  assert.equal(tracker.getState().done, false);
+
+  // Error state surfaces message without marking done
+  tracker.fail(new Error('WebGL unavailable'));
+  const errState = tracker.getState();
+  assert.equal(errState.error, 'WebGL unavailable');
+  assert.equal(errState.done, false);
+  assert.equal(errState.percent, 80);
+
+  // Reset restores clean 100% completion path
+  tracker.reset();
+  assert.equal(tracker.getState().percent, 0);
+  assert.equal(tracker.getState().error, null);
+  tracker.complete('bar');
+  tracker.complete('player');
+  tracker.complete('setup');
+  assert.equal(tracker.getState().percent, 100);
+  assert.equal(tracker.getState().done, true);
+  console.log('[ok] Loading progress tracker (bytes, step fallback, monotonicity, error state)');
+}
+
 function pw(...pwArgs) {
   return execFileSync('playwright-cli', [`-s=${SESSION}`, ...pwArgs], {
     encoding: 'utf8',
@@ -320,6 +364,14 @@ async function runSmokeTest() {
 
     const titleState = pwEval('window.__pintaState()');
     assert.equal(titleState.phase, 'title', `expected initial phase 'title', got '${titleState.phase}'`);
+    const readyUi = pwEval(`({
+      playDisabled: Boolean(document.querySelector('#play-btn')?.disabled),
+      loadingHidden: Boolean(document.querySelector('#loading-screen')?.classList.contains('hidden')),
+      loadingPercent: document.querySelector('#loading-percent')?.textContent?.trim() || '',
+    })`);
+    assert.equal(readyUi.playDisabled, false, '#play-btn should be enabled once boot finishes');
+    assert.equal(readyUi.loadingHidden, true, '#loading-screen should be hidden after fade-out');
+    assert.equal(readyUi.loadingPercent, '100%', `expected loading screen to finish at 100%, got '${readyUi.loadingPercent}'`);
     pwScreenshot(path.join(shotsDir, '01_title.png'));
 
     pwEval("document.querySelector('#play-btn').click()");
@@ -367,6 +419,7 @@ checkStaticContracts();
 checkTbcAtm();
 checkHeroBoothPrompt();
 checkBarStoolsAndDance();
+checkLoadingTracker();
 if (!staticOnly) {
   await runSmokeTest();
 }
