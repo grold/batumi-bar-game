@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import './mp_social.css';
+import { QUICK_EMOTES } from './mp_social.js';
 
 const _proj = new THREE.Vector3();
 
@@ -14,6 +16,10 @@ export class HudController {
     onEnterPhotoFromPause,
     onInteractClick,
     onEditName,
+    onEmote,
+    onOpenDuelMenu,
+    onDuelAccept,
+    onDuelDecline,
   }) {
     this.root = document.getElementById('game-root');
     this.hud = document.getElementById('hud');
@@ -34,6 +40,21 @@ export class HudController {
     this.hangoverFillEl = document.getElementById('hud-hangover-fill');
     this.mpPill = document.getElementById('mp-pill');
     this.mpText = document.getElementById('mp-text');
+    this.mpEmoteBtn = document.getElementById('mp-emote-btn');
+    this.mpDuelBtn = document.getElementById('mp-duel-btn');
+    this.emoteWheel = document.getElementById('emote-wheel');
+    this.emoteGrid = document.getElementById('emote-grid');
+    this.emoteCloseBtn = document.getElementById('emote-close-btn');
+    this.duelBanner = document.getElementById('duel-banner');
+    this.duelBannerKicker = document.getElementById('duel-banner-kicker');
+    this.duelBannerText = document.getElementById('duel-banner-text');
+    this.duelBannerActions = document.getElementById('duel-banner-actions');
+    this.duelAcceptBtn = document.getElementById('duel-accept-btn');
+    this.duelDeclineBtn = document.getElementById('duel-decline-btn');
+    this.onEmote = onEmote;
+    this.onDuelAccept = onDuelAccept;
+    this.onDuelDecline = onDuelDecline;
+    this._emoteWheelOpen = false;
     this.drinkCard = document.getElementById('hud-drink-card');
     this.drinkLiquid = document.getElementById('hud-drink-liquid');
     this.drinkName = document.getElementById('hud-drink-name');
@@ -96,6 +117,72 @@ export class HudController {
     this.muteBtn.addEventListener('click', () => onToggleMute?.());
     this.interactPrompt.addEventListener('click', () => onInteractClick?.());
     this.mpPill?.addEventListener('click', () => onEditName?.());
+    this.mpEmoteBtn?.addEventListener('click', () => this.toggleEmoteWheel());
+    this.mpDuelBtn?.addEventListener('click', () => onOpenDuelMenu?.());
+    this.emoteCloseBtn?.addEventListener('click', () => this.closeEmoteWheel());
+    this.duelAcceptBtn?.addEventListener('click', () => this.onDuelAccept?.());
+    this.duelDeclineBtn?.addEventListener('click', () => this.onDuelDecline?.());
+    this._buildEmoteWheel();
+  }
+
+  _buildEmoteWheel() {
+    if (!this.emoteGrid) return;
+    this.emoteGrid.innerHTML = '';
+    QUICK_EMOTES.forEach((em, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'emote-pill-btn';
+      btn.dataset.emoteId = em.id;
+      const icon = document.createElement('span');
+      icon.className = 'emote-icon';
+      icon.textContent = em.icon;
+      const label = document.createElement('span');
+      label.className = 'emote-label';
+      label.textContent = em.label;
+      const key = document.createElement('span');
+      key.className = 'emote-key';
+      key.textContent = String(idx + 1);
+      btn.append(icon, label, key);
+      btn.addEventListener('click', () => {
+        this.closeEmoteWheel();
+        this.onEmote?.(em.id);
+      });
+      this.emoteGrid.appendChild(btn);
+    });
+  }
+
+  isEmoteWheelOpen() {
+    return this._emoteWheelOpen;
+  }
+
+  toggleEmoteWheel() {
+    if (this._emoteWheelOpen) this.closeEmoteWheel();
+    else this.openEmoteWheel();
+  }
+
+  openEmoteWheel() {
+    if (!this.emoteWheel) return;
+    this._emoteWheelOpen = true;
+    this.emoteWheel.classList.remove('hidden');
+  }
+
+  closeEmoteWheel() {
+    if (!this.emoteWheel) return;
+    this._emoteWheelOpen = false;
+    this.emoteWheel.classList.add('hidden');
+  }
+
+  showDuelBanner({ kicker = 'PVP DUEL', text = '', showAccept = true, declineLabel = 'Decline' } = {}) {
+    if (!this.duelBanner) return;
+    this.duelBannerKicker.textContent = kicker;
+    this.duelBannerText.textContent = text;
+    this.duelAcceptBtn.classList.toggle('hidden', !showAccept);
+    this.duelDeclineBtn.textContent = declineLabel;
+    this.duelBanner.classList.remove('hidden');
+  }
+
+  hideDuelBanner() {
+    this.duelBanner?.classList.add('hidden');
   }
 
   setMultiplayerStatus(status) {
@@ -105,6 +192,7 @@ export class HudController {
     const name = String(status?.name || 'Valeko');
     this.mpPill.classList.toggle('online', online);
     this.mpText.textContent = online ? `${count} ONLINE • ${name}` : `SOLO • ${name}`;
+    this.mpDuelBtn?.classList.toggle('hidden', !(online && count > 1));
   }
 
   setPhotoMode(active) {
@@ -122,6 +210,12 @@ export class HudController {
     this.hud.classList.toggle('hidden', phase === 'title');
     this.pauseScreen.classList.toggle('hidden', phase !== 'paused');
     this.endScreen.classList.toggle('hidden', phase !== 'wasted' && phase !== 'busted');
+    if (phase !== 'playing') {
+      this.closeEmoteWheel();
+    }
+    if (phase === 'title' || phase === 'wasted' || phase === 'busted') {
+      this.hideDuelBanner();
+    }
     if (phase !== 'menu') {
       this.menuBackdrop.classList.add('hidden');
       this.activeMenuHandlers = [];

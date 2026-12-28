@@ -93,7 +93,7 @@
 @media (max-width: 600px) {
   #game-root.tc-active #top-left-stack {
     left: calc(10px + env(safe-area-inset-left, 0px));
-    max-width: calc(100vw - 118px);
+    max-width: calc(100vw - 156px);
   }
 
   #game-root.tc-active #location-pill {

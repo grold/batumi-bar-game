@@ -34,10 +34,19 @@
             <span id="phase-badge">SUNSET</span>
             <span id="track-badge">♪ WARM BAR JAZZ</span>
           </div>
-          <button id="mp-pill" type="button" title="Click to set your nickname">
-            <span class="mp-dot"></span>
-            <span id="mp-text">SOLO • Valeko</span>
-          </button>
+          <div id="mp-pill-row">
+            <button id="mp-pill" type="button" title="Click to set your nickname">
+              <span class="mp-dot"></span>
+              <span id="mp-text">SOLO • Valeko</span>
+            </button>
+            <button id="mp-emote-btn" class="mp-action-pill" type="button" title="Quick Emotes (B)">
+              <span>🥂</span>
+              <kbd>B</kbd>
+            </button>
+            <button id="mp-duel-btn" class="mp-action-pill duel hidden" type="button" title="Challenge a friend to a PvP duel">
+              <span>⚔ DUEL</span>
+            </button>
+          </div>
         </div>
 
         <!-- Top-Right GTA Stats Cluster -->
@@ -110,6 +119,25 @@
           <div id="radar-alert-tag" class="hidden">BORIS</div>
         </div>
 
+        <!-- Floating PvP Duel Invite / Waiting Banner -->
+        <div id="duel-banner" class="hidden" role="status" aria-live="polite">
+          <div id="duel-banner-kicker" class="duel-banner-kicker">PVP DUEL</div>
+          <div id="duel-banner-text" class="duel-banner-text"></div>
+          <div id="duel-banner-actions" class="duel-banner-actions">
+            <button id="duel-accept-btn" type="button" class="duel-btn accept">Accept</button>
+            <button id="duel-decline-btn" type="button" class="duel-btn decline">Decline</button>
+          </div>
+        </div>
+
+        <!-- Quick Emote Wheel -->
+        <div id="emote-wheel" class="hidden" role="dialog" aria-label="Quick emotes">
+          <div class="emote-wheel-header">
+            <span>QUICK EMOTES</span>
+            <button id="emote-close-btn" type="button" class="emote-close-btn" aria-label="Close emotes">✕</button>
+          </div>
+          <div id="emote-grid" class="emote-grid"></div>
+        </div>
+
         <!-- Bottom-Center Banner Toast, Interact Prompt, Controls Hint -->
         <div id="bottom-center">
           <div id="toast-area"></div>
@@ -124,6 +152,7 @@
             <span><kbd>E</kbd> Interact</span>
             <span><kbd>F</kbd>/<kbd>Space</kbd> Drink</span>
             <span><kbd>G</kbd> Punch</span>
+            <span><kbd>B</kbd> Emotes</span>
             <span><kbd>V</kbd> Dodge/Block</span>
             <span><kbd>P</kbd> Photo</span>
             <span><kbd>M</kbd> Audio</span>

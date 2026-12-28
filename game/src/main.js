@@ -182,6 +182,10 @@ async function boot() {
       sim?.setPhotoMode(true);
     },
     onInteractClick: () => sim?.triggerInteract(),
+    onEmote: (emoteId) => sim?.triggerQuickEmote(emoteId),
+    onOpenDuelMenu: () => sim?.openDuelChallengeMenu(),
+    onDuelAccept: () => sim?.acceptPendingDuel(),
+    onDuelDecline: () => sim?.declineOrCancelDuel(),
     onEditName: () => {
       sim?.keys.clear();
       const cur = multiplayer?.getLocalName() || 'Valeko';
@@ -307,6 +311,7 @@ async function boot() {
     onPunch: () => sim?.triggerPunch(),
     onBlockChange: (active) => sim?.setBlocking(active),
     onDodge: () => sim?.triggerDodgeInput(),
+    onEmote: () => hud.toggleEmoteWheel(),
     onPause: () => sim?.togglePause(),
     onMute: () => sim?.toggleMute(),
     onCameraDrag: (dx, dy) => sim?.handleMouseMove(dx, dy),
