@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import './mp_social.css';
 import { QUICK_EMOTES } from './mp_social.js';
+import {
+  COSMETIC_DEFS,
+  buildLocalLeaderboardEntry,
+  mergeLeaderboardEntries,
+} from './progression.js';
 
 const _proj = new THREE.Vector3();
 
@@ -20,6 +25,12 @@ export class HudController {
     onOpenDuelMenu,
     onDuelAccept,
     onDuelDecline,
+    onOpenVip,
+    onCloseVip,
+    onVipSaveName,
+    onVipBuyCosmetic,
+    onVipToggleCosmetic,
+    getVipSnapshot,
   }) {
     this.root = document.getElementById('game-root');
     this.hud = document.getElementById('hud');
@@ -55,6 +66,19 @@ export class HudController {
     this.onDuelAccept = onDuelAccept;
     this.onDuelDecline = onDuelDecline;
     this._emoteWheelOpen = false;
+    this.vipPill = document.getElementById('vip-pill');
+    this.vipBackdrop = document.getElementById('vip-backdrop');
+    this.vipCloseBtn = document.getElementById('vip-close');
+    this.vipNameInput = document.getElementById('vip-name-input');
+    this.vipNameSaveBtn = document.getElementById('vip-name-save');
+    this.vipCashEl = document.getElementById('vip-cash');
+    this.vipRespectEl = document.getElementById('vip-respect');
+    this.vipScoreDartsEl = document.getElementById('vip-score-darts');
+    this.vipScorePongEl = document.getElementById('vip-score-pong');
+    this.vipScoreArmEl = document.getElementById('vip-score-arm');
+    this.vipCosmeticsEl = document.getElementById('vip-cosmetics');
+    this.vipLbStatusEl = document.getElementById('vip-lb-status');
+    this.vipLbBodyEl = document.getElementById('vip-lb-body');
     this.drinkCard = document.getElementById('hud-drink-card');
     this.drinkLiquid = document.getElementById('hud-drink-liquid');
     this.drinkName = document.getElementById('hud-drink-name');
@@ -102,10 +126,18 @@ export class HudController {
     this.activeMenuHandlers = [];
     this.bubbleEls = new Map();
     this.toasts = [];
+    this._vipOpen = false;
+    this._vipRemoteEntries = [];
+    this._vipRemoteOnline = false;
+    this._getVipSnapshot = getVipSnapshot;
+    this._onVipBuyCosmetic = onVipBuyCosmetic;
+    this._onVipToggleCosmetic = onVipToggleCosmetic;
+    this._onCloseVip = onCloseVip;
 
     document.getElementById('play-btn').addEventListener('click', () => onPlay?.());
     document.getElementById('resume-btn').addEventListener('click', () => onResume?.());
     document.getElementById('pause-photo-btn')?.addEventListener('click', () => onEnterPhotoFromPause?.());
+    document.getElementById('pause-vip-btn')?.addEventListener('click', () => onOpenVip?.());
     document.getElementById('pause-restart-btn').addEventListener('click', () => onRestart?.());
     document.getElementById('photo-exit-chip')?.addEventListener('click', () => onTogglePhotoMode?.());
     this.wakeBtn?.addEventListener('click', () => onWakeUp?.());
@@ -183,6 +215,147 @@ export class HudController {
 
   hideDuelBanner() {
     this.duelBanner?.classList.add('hidden');
+    this.vipPill?.addEventListener('click', () => onOpenVip?.());
+    this.vipCloseBtn?.addEventListener('click', () => this.closeVipPanel());
+    this.vipBackdrop?.addEventListener('click', (e) => {
+      if (e.target === this.vipBackdrop) this.closeVipPanel();
+    });
+    this.vipNameSaveBtn?.addEventListener('click', () => {
+      const next = onVipSaveName?.(this.vipNameInput?.value || '');
+      if (typeof next === 'string' && this.vipNameInput) this.vipNameInput.value = next;
+      this.refreshVipIfOpen();
+    });
+    this.vipNameInput?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        this.vipNameSaveBtn?.click();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        this.closeVipPanel();
+      }
+      e.stopPropagation();
+    });
+  }
+
+  isVipOpen() {
+    return this._vipOpen;
+  }
+
+  openVipPanel(snapshot, { remoteEntries = [], remoteOnline = false } = {}) {
+    if (!this.vipBackdrop) return;
+    this._vipOpen = true;
+    this._vipRemoteEntries = Array.isArray(remoteEntries) ? remoteEntries : [];
+    this._vipRemoteOnline = Boolean(remoteOnline);
+    this.vipBackdrop.classList.remove('hidden');
+    this.renderVipPanel(snapshot);
+  }
+
+  setVipLeaderboard(remoteEntries, remoteOnline) {
+    this._vipRemoteEntries = Array.isArray(remoteEntries) ? remoteEntries : [];
+    this._vipRemoteOnline = Boolean(remoteOnline);
+    this.refreshVipIfOpen();
+  }
+
+  refreshVipIfOpen() {
+    if (!this._vipOpen || !this._getVipSnapshot) return;
+    const snap = this._getVipSnapshot();
+    if (snap) this.renderVipPanel(snap);
+  }
+
+  closeVipPanel() {
+    if (!this._vipOpen) return;
+    this._vipOpen = false;
+    this.vipBackdrop?.classList.add('hidden');
+    this._onCloseVip?.();
+  }
+
+  renderVipPanel(prog) {
+    if (!prog || !this.vipBackdrop) return;
+    if (this.vipNameInput && document.activeElement !== this.vipNameInput) {
+      this.vipNameInput.value = prog.name || 'Valeko';
+    }
+    if (this.vipCashEl) this.vipCashEl.textContent = `${prog.cash ?? 0}₾`;
+    if (this.vipRespectEl) this.vipRespectEl.textContent = `${prog.respect ?? 0} REP`;
+    if (this.vipScoreDartsEl) this.vipScoreDartsEl.textContent = `${prog.highScores?.darts ?? 0}`;
+    if (this.vipScorePongEl) this.vipScorePongEl.textContent = `${prog.highScores?.beerPong ?? 0}/4`;
+    if (this.vipScoreArmEl) this.vipScoreArmEl.textContent = `${prog.highScores?.armWrestling ?? 0}`;
+
+    if (this.vipCosmeticsEl) {
+      this.vipCosmeticsEl.innerHTML = '';
+      const unlocked = new Set(prog.unlockedCosmetics || []);
+      const equipped = new Set(prog.equippedCosmetics || []);
+      for (const def of COSMETIC_DEFS) {
+        const isUnlocked = unlocked.has(def.id);
+        const isEquipped = equipped.has(def.id);
+        const card = document.createElement('div');
+        card.className = `vip-cosmetic-card${isEquipped ? ' equipped' : ''}`;
+
+        const info = document.createElement('div');
+        info.className = 'vip-cosmetic-info';
+        const title = document.createElement('div');
+        title.className = 'vip-cosmetic-title';
+        title.textContent = def.name;
+        const desc = document.createElement('div');
+        desc.className = 'vip-cosmetic-desc';
+        desc.textContent = isUnlocked
+          ? def.description
+          : `${def.description} (Unlock at ${def.respectRequired} Rep)`;
+        info.append(title, desc);
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'vip-action-btn';
+        btn.dataset.cosmeticId = def.id;
+        if (isUnlocked) {
+          btn.textContent = isEquipped ? 'EQUIPPED' : 'EQUIP';
+          btn.classList.toggle('active', isEquipped);
+          btn.addEventListener('click', () => {
+            this._onVipToggleCosmetic?.(def.id);
+            this.refreshVipIfOpen();
+          });
+        } else {
+          btn.textContent = `BUY ${def.cost}₾`;
+          btn.disabled = (prog.cash ?? 0) < def.cost;
+          btn.addEventListener('click', () => {
+            this._onVipBuyCosmetic?.(def.id);
+            this.refreshVipIfOpen();
+          });
+        }
+
+        card.append(info, btn);
+        this.vipCosmeticsEl.appendChild(card);
+      }
+    }
+
+    if (this.vipLbStatusEl) {
+      this.vipLbStatusEl.textContent = this._vipRemoteOnline ? 'LIVE SERVER' : 'LOCAL ONLY';
+      this.vipLbStatusEl.classList.toggle('online', this._vipRemoteOnline);
+    }
+
+    if (this.vipLbBodyEl) {
+      this.vipLbBodyEl.innerHTML = '';
+      const localEntry = buildLocalLeaderboardEntry(prog);
+      const entries = mergeLeaderboardEntries(localEntry, this._vipRemoteEntries, 10);
+      entries.forEach((entry, idx) => {
+        const tr = document.createElement('tr');
+        if (entry.isLocal) tr.className = 'vip-lb-self';
+        const cells = [
+          String(idx + 1),
+          entry.isLocal ? `${entry.name} (YOU)` : entry.name,
+          String(entry.respect),
+          String(entry.highScores.darts),
+          `${entry.highScores.beerPong}/4`,
+          String(entry.highScores.armWrestling),
+          `${entry.cash}₾`,
+        ];
+        cells.forEach((text) => {
+          const td = document.createElement('td');
+          td.textContent = text;
+          tr.appendChild(td);
+        });
+        this.vipLbBodyEl.appendChild(tr);
+      });
+    }
   }
 
   setMultiplayerStatus(status) {

@@ -917,7 +917,7 @@ export class MinigameManager {
         { text: `${state.total} pts`, tone: 'teal' },
       ];
 
-      this._showResult(s, { won, payout, respectDelta, summary, cancelled: false }, {
+      this._showResult(s, { won, payout, respectDelta, summary, score: state.total, cancelled: false }, {
         kicker: won ? 'DARTS VICTORY' : 'OUTSCORED',
         headline: won ? 'WIN!' : 'MISS!',
         pills,
@@ -1224,7 +1224,7 @@ export class MinigameManager {
 
       this._showResult(
         s,
-        { won, payout, respectDelta, summary, cancelled: false },
+        { won, payout, respectDelta, summary, score: state.sunk, cancelled: false },
         {
           kicker: state.sunk >= 3 ? '1.5× BONUS WIN' : won ? 'BEER PONG WIN' : 'DRIED OUT',
           headline: state.sunk >= 3 ? 'SPLASH KING!' : won ? 'WIN!' : 'SHORT!',
@@ -1783,7 +1783,7 @@ export class MinigameManager {
 
       this._showResult(
         s,
-        { won, payout, respectDelta, summary, cancelled: false },
+        { won, payout, respectDelta, summary, score: state.mashCount, cancelled: false },
         {
           kicker: won ? 'WRIST SLAM!' : 'PINNED!',
           headline: won ? 'VICTORY!' : 'DEFEAT!',
