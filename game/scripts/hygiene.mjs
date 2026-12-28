@@ -38,7 +38,12 @@ function stripStandaloneInlineCode(line) {
         out += line.slice(start);
         break;
       }
-      out += 'code';
+      // Preserve code span identity (avoiding collisions between [`a`] and [`b`]) while
+      // escaping delimiters so link syntax inside code examples is never parsed as a link.
+      const escaped = line
+        .slice(start, end + ticks.length)
+        .replace(/[%[\]()\\]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`);
+      out += escaped;
       i = end + ticks.length;
     } else {
       out += line[i++];
@@ -187,12 +192,18 @@ function runSelfTests() {
     );
     assert.deepEqual(r.broken, ['broken link -> missing.md', 'broken link -> missing2.md']);
 
-    // Link titles, angle brackets, full/collapsed/shortcut reference links, and escaped brackets.
+    // Link titles, angle brackets, full/collapsed/shortcut reference links, escaped brackets,
+    // and distinct code-formatted reference labels that must not collide.
     r = findBrokenLinks(
       mdPath,
-      '[ok](ok.md "Title") [bad](nope.md \'T\') [sp](<my file.md>) [ref][r1] [c][] [s] \\[draft] \\\\[ok]\n\n[r1]: ref-miss.md\n[c]: ok.md\n[s]: short-miss.md\n[draft]: draft-miss.md\n[ok]: ok.md'
+      '[ok](ok.md "Title") [bad](nope.md \'T\') [sp](<my file.md>) [ref][r1] [c][] [s] \\[draft] \\\\[ok] [`c1`] [`c2`]\n\n[r1]: ref-miss.md\n[c]: ok.md\n[s]: short-miss.md\n[draft]: draft-miss.md\n[ok]: ok.md\n[`c1`]: c1-miss.md\n[`c2`]: ok.md'
     );
-    assert.deepEqual(r.broken, ['broken link -> nope.md', 'broken link -> ref-miss.md', 'broken link -> short-miss.md']);
+    assert.deepEqual(r.broken, [
+      'broken link -> nope.md',
+      'broken link -> ref-miss.md',
+      'broken link -> short-miss.md',
+      'broken link -> c1-miss.md',
+    ]);
 
     // Both backtick and tilde fences are ignored.
     r = findBrokenLinks(mdPath, '```md\n[a](fake1.md)\n```\n~~~md\n[b](fake2.md)\n~~~\n[ok](ok.md)');
