@@ -102,9 +102,12 @@ Standard NPC options (for everyone except Boris):
 ## 5. Bar Stations, Seating & Batumi Boulevard
 
 ### Booth #2 Tasting Flight Board
+Walk up to Hero Booth #2 and press `E` for **Booth #2 • Flight, Alexey & Seats**. The table menu keeps flight drinks, Alexey, and sitting reachable even though the seat markers sit in the aisle.
 - **Admire the Flight:** `+10` Respect (focuses camera on the pine flight board & coaster).
 - **Sneak a Cheeky Sip:** Free `+8%` Buzz, `+12` Respect, **`+1.0★`** risk.
 - **Order Your Own Flight (`32₾`):** Equips the 4-glass flight (`+16` Respect on order).
+- **Talk to Alexey:** toast, share khachapuri, or arm-wrestle when he is nearby.
+- **Sit:** Hero photo seat or side seat.
 
 ### Booth Seating (`booth_seating.js`)
 Four clickable/interactable west-wall booth seats:
@@ -113,7 +116,7 @@ Four clickable/interactable west-wall booth seats:
 - `Booth #2 (Side Seat)`
 - `Booth #3` (back bench)
 
-While seated, you can still sip (`F`/`Space`) and wave (`H`). Press `E` to stand up (auto-stands on pause, `WASTED`, `KO'D`, or `BUSTED`).
+While seated, you can still sip (`F`/`Space`) and wave (`H`). Booths #1 and #3 use `E` to stand up. Booth #2 uses `E` to reopen the table menu (flight, Alexey, Stand Up). Sitting auto-stands on pause, `WASTED`, `KO'D`, or `BUSTED`.
 
 ### Batumi Boulevard (`z > 5.55`)
 Accessible via the South Door (`-10%` Buzz and `-0.35★` on exit) or by waking up after `WASTED` / `KO'D`:
