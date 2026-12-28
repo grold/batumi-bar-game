@@ -152,6 +152,7 @@ import {
   toggleCosmetic,
 } from '../src/progression.js';
 import { startMultiplayerServer } from '../multiplayer-server.mjs';
+import { checkControlRequest } from '../cliamp-stream.mjs';
 
 const GAME_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = path.join(GAME_DIR, 'public');
@@ -1465,7 +1466,31 @@ async function runSmokeTest() {
   }
 }
 
+function checkCliampControlGuard() {
+  const hits = new Map();
+  const baseReq = (headers = {}) => ({ headers: { host: '127.0.0.1:5173', ...headers }, socket: { remoteAddress: '127.0.0.1' } });
+  assert.equal(checkControlRequest(baseReq(), { token: '', now: 1000, hits }).status, 200);
+  assert.equal(checkControlRequest(baseReq({ origin: 'http://127.0.0.1:5173' }), { token: '', now: 1001, hits }).status, 200);
+  assert.equal(checkControlRequest(baseReq({ origin: 'https://evil.example' }), { token: '', now: 1002, hits }).status, 403);
+  assert.equal(checkControlRequest(baseReq({ origin: 'not-a-url' }), { token: '', now: 1003, hits }).status, 403);
+
+  const authHits = new Map();
+  assert.equal(checkControlRequest(baseReq(), { token: 's3cr3t', now: 1000, hits: authHits }).status, 401);
+  assert.equal(checkControlRequest(baseReq({ authorization: 'Bearer wrong' }), { token: 's3cr3t', now: 1001, hits: authHits }).status, 401);
+  assert.equal(checkControlRequest(baseReq({ authorization: 'Bearer s3cr3t' }), { token: 's3cr3t', now: 1002, hits: authHits }).status, 200);
+  assert.equal(checkControlRequest(baseReq({ 'x-cliamp-token': 's3cr3t' }), { token: 's3cr3t', now: 1003, hits: authHits }).status, 200);
+
+  const rateHits = new Map();
+  for (let i = 0; i < 20; i++) {
+    assert.equal(checkControlRequest(baseReq(), { token: '', now: 10_000 + i, hits: rateHits }).status, 200);
+  }
+  assert.equal(checkControlRequest(baseReq(), { token: '', now: 10_050, hits: rateHits }).status, 429);
+  assert.equal(checkControlRequest(baseReq(), { token: '', now: 21_000, hits: rateHits }).status, 200);
+  console.log('[ok] cliamp control CSRF origin, optional token auth & rate limit guard');
+}
+
 checkStaticContracts();
+checkCliampControlGuard();
 checkTbcAtm();
 checkHeroBoothPrompt();
 checkBarStoolsAndDance();

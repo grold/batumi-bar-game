@@ -9,13 +9,63 @@
  */
 
 import http from 'node:http';
+import crypto from 'node:crypto';
+import { pathToFileURL } from 'node:url';
 import { spawn, execFile } from 'node:child_process';
 
 const HOST = '127.0.0.1';
 const PORT = Number(process.env.CLIAMP_BRIDGE_PORT || 5174);
 const PIPEWIRE_TARGET = process.env.CLIAMP_PW_TARGET || 'alsa_playback.cliamp';
+const CONTROL_TOKEN = process.env.CLIAMP_CONTROL_TOKEN || '';
+const CONTROL_RATE_WINDOW_MS = 10_000;
+const CONTROL_RATE_MAX = 20;
 const STATUS_POLL_MS = 2000;
 const IDLE_STOP_MS = 5000;
+const controlHits = new Map();
+
+function safeTokenMatch(provided, expected) {
+  const a = Buffer.from(String(provided || ''), 'utf8');
+  const b = Buffer.from(String(expected || ''), 'utf8');
+  if (a.length !== b.length || b.length === 0) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+/** Validate Origin (CSRF), optional CLIAMP_CONTROL_TOKEN, and per-IP rate limit. */
+export function checkControlRequest(req, { token = CONTROL_TOKEN, now = Date.now(), hits = controlHits } = {}) {
+  const origin = req.headers?.origin;
+  const host = req.headers?.host;
+  if (origin) {
+    let originHost = '';
+    try {
+      originHost = new URL(origin).host;
+    } catch {
+      return { ok: false, status: 403, error: 'Invalid origin' };
+    }
+    if (!host || originHost !== host) {
+      return { ok: false, status: 403, error: 'Cross-origin control rejected' };
+    }
+  }
+
+  if (token) {
+    const auth = String(req.headers?.authorization || '');
+    const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+    const headerTok = String(req.headers?.['x-cliamp-token'] || '').trim();
+    if (!safeTokenMatch(bearer || headerTok, token)) {
+      return { ok: false, status: 401, error: 'Control token required' };
+    }
+  }
+
+  const key = String(req.headers?.['x-forwarded-for'] || req.socket?.remoteAddress || 'local').split(',')[0].trim();
+  const cutoff = now - CONTROL_RATE_WINDOW_MS;
+  const list = (hits.get(key) || []).filter((t) => t > cutoff);
+  if (list.length >= CONTROL_RATE_MAX) {
+    hits.set(key, list);
+    return { ok: false, status: 429, error: 'Too many control requests' };
+  }
+  list.push(now);
+  hits.set(key, list);
+  return { ok: true, status: 200 };
+}
 
 let cachedStatus = {
   online: false,
@@ -181,9 +231,6 @@ function pollCliampStatus() {
     }
   });
 }
-
-pollCliampStatus();
-setInterval(pollCliampStatus, STATUS_POLL_MS).unref();
 
 function clearTimers() {
   if (stopTimer) {
@@ -399,6 +446,12 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === 'POST' && url === '/api/cliamp/control') {
+    const guard = checkControlRequest(req);
+    if (!guard.ok) {
+      res.writeHead(guard.status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ ok: false, error: guard.error }));
+      return;
+    }
     try {
       const body = await readJsonBody(req);
       const action = String(body.action || '');
@@ -475,9 +528,13 @@ function shutdown() {
   setTimeout(() => process.exit(0), 500).unref();
 }
 
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
-
-server.listen(PORT, HOST, () => {
-  console.log(`[cliamp-stream] listening on http://${HOST}:${PORT} (target: ${PIPEWIRE_TARGET})`);
-});
+const isMain = process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url;
+if (isMain) {
+  pollCliampStatus();
+  setInterval(pollCliampStatus, STATUS_POLL_MS).unref();
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+  server.listen(PORT, HOST, () => {
+    console.log(`[cliamp-stream] listening on http://${HOST}:${PORT} (target: ${PIPEWIRE_TARGET}${CONTROL_TOKEN ? ', token auth enabled' : ''})`);
+  });
+}
