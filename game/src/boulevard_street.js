@@ -359,3 +359,225 @@ export function applyDogInteraction({
 
   return { ok: false, reason: 'invalid_action', cash, hp, buzz, hangover, respect, heat };
 }
+
+// ---------- Harry Johnson (Джонсон / Гарри Джонсон) — Iconic Batumi Eccentric ----------
+
+export const JOHNSON_NAME = 'Johnson';
+export const JOHNSON_FULL_NAME = 'Harry Johnson (Гарри Джонсон)';
+export const JOHNSON_INTERACT_RADIUS = 2.65;
+export const JOHNSON_RADIUS = 0.38;
+export const JOHNSON_TIP_COST = 5;
+
+export const JOHNSON_WAYPOINTS = [
+  { x: 2.8, z: 9.8 },
+  { x: 7.8, z: 12.2 },
+  { x: 12.4, z: 11.4 },
+  { x: 6.4, z: 8.6 },
+  { x: -2.4, z: 12.4 },
+  { x: -7.8, z: 9.6 },
+  { x: -5.6, z: 12.0 },
+  { x: 0.9, z: 12.6 },
+];
+
+export const JOHNSON_AMBIENT_LINES = [
+  "Ah, a connoisseur! My hat? Inspired by Batumi's Ferris wheel and Lord Byron.",
+  'They call me Harry Johnson — collector, couturier, guardian of the boulevard!',
+  'Wait, wait — step into the lamppost glow. The Black Sea makes the best runway.',
+  'Every button in this bag has a story from Old Batumi, dear friend.',
+  'Fashion fades, darling. A brass cane and three peacock feathers are forever.',
+  'My grandfather wore velvet to the tea hills of Adjara. I keep the tradition alive!',
+];
+
+export function createJohnsonState() {
+  const start = JOHNSON_WAYPOINTS[0];
+  return {
+    name: JOHNSON_NAME,
+    fullName: JOHNSON_FULL_NAME,
+    x: start.x,
+    z: start.z,
+    yaw: Math.PI * 0.85,
+    waypointIndex: 1,
+    speed: 0.96,
+    pauseTimer: 2.2,
+    mood: 'rest',
+    talkTimer: 0,
+    poseTimer: 0,
+    interactCooldown: 0,
+    ambientCooldown: 7.5,
+    lineIndex: 0,
+    chatCount: 0,
+    photoCount: 0,
+    tipCount: 0,
+    moving: false,
+  };
+}
+
+export function tickJohnson(state, dt, playerPos = null) {
+  if (!state) return state;
+  const stepDt = Math.max(0, Math.min(0.1, Number(dt) || 0));
+
+  if (state.interactCooldown > 0) {
+    state.interactCooldown = Math.max(0, state.interactCooldown - stepDt);
+  }
+  if (state.ambientCooldown > 0) {
+    state.ambientCooldown = Math.max(0, state.ambientCooldown - stepDt);
+  }
+
+  const facePlayer = () => {
+    if (!playerPos) return;
+    const dx = playerPos.x - state.x;
+    const dz = playerPos.z - state.z;
+    if (Math.hypot(dx, dz) > 0.2) {
+      state.yaw = angleLerp(state.yaw, Math.atan2(dx, dz), Math.min(1, stepDt * 6.0));
+    }
+  };
+
+  if (state.poseTimer > 0) {
+    state.poseTimer = Math.max(0, state.poseTimer - stepDt);
+    state.moving = false;
+    state.mood = 'pose';
+    facePlayer();
+    clampToStreetBounds(state, JOHNSON_RADIUS);
+    return state;
+  }
+
+  if (state.talkTimer > 0) {
+    state.talkTimer = Math.max(0, state.talkTimer - stepDt);
+    state.moving = false;
+    state.mood = 'talk';
+    facePlayer();
+    clampToStreetBounds(state, JOHNSON_RADIUS);
+    return state;
+  }
+
+  if (state.pauseTimer > 0) {
+    state.pauseTimer = Math.max(0, state.pauseTimer - stepDt);
+    state.moving = false;
+    state.mood = 'rest';
+    if (playerPos && Math.hypot(playerPos.x - state.x, playerPos.z - state.z) < 3.6) {
+      facePlayer();
+    }
+    clampToStreetBounds(state, JOHNSON_RADIUS);
+    return state;
+  }
+
+  const wp = JOHNSON_WAYPOINTS[state.waypointIndex % JOHNSON_WAYPOINTS.length];
+  const dx = wp.x - state.x;
+  const dz = wp.z - state.z;
+  const dist = Math.hypot(dx, dz);
+
+  if (dist < 0.24) {
+    state.waypointIndex = (state.waypointIndex + 1) % JOHNSON_WAYPOINTS.length;
+    state.pauseTimer = 3.2 + ((state.waypointIndex * 5) % 9) * 0.35;
+    state.moving = false;
+    state.mood = 'rest';
+  } else {
+    const move = Math.min(dist, state.speed * stepDt);
+    state.x += (dx / dist) * move;
+    state.z += (dz / dist) * move;
+    state.yaw = angleLerp(state.yaw, Math.atan2(dx, dz), Math.min(1, stepDt * 5.2));
+    state.moving = true;
+    state.mood = 'promenade';
+  }
+
+  clampToStreetBounds(state, JOHNSON_RADIUS);
+  return state;
+}
+
+export function nextJohnsonLine(state) {
+  if (!state) return JOHNSON_AMBIENT_LINES[0];
+  const idx = (state.lineIndex || 0) % JOHNSON_AMBIENT_LINES.length;
+  state.lineIndex = (idx + 1) % JOHNSON_AMBIENT_LINES.length;
+  return JOHNSON_AMBIENT_LINES[idx];
+}
+
+export function applyJohnsonInteraction({
+  state,
+  action = 'chat',
+  cash = 0,
+  hp = 100,
+  maxHp = 100,
+  buzz = 0,
+  hangover = 0,
+  respect = 0,
+  heat = 0,
+}) {
+  if (!state) {
+    return { ok: false, reason: 'missing_johnson', cash, hp, buzz, hangover, respect, heat };
+  }
+  if (state.interactCooldown > 0) {
+    return { ok: false, reason: 'cooldown', cash, hp, buzz, hangover, respect, heat };
+  }
+
+  if (action === 'chat') {
+    state.talkTimer = 4.2;
+    state.interactCooldown = 3.5;
+    state.ambientCooldown = 14.0;
+    state.mood = 'talk';
+    state.chatCount = (state.chatCount || 0) + 1;
+    const line = nextJohnsonLine(state);
+    return {
+      ok: true,
+      action: 'chat',
+      cash,
+      hp,
+      buzz,
+      hangover: clamp(hangover - 8, 0, 100),
+      respect: respect + 6,
+      heat: clamp(heat - 0.15, 0, 5),
+      hpDelta: 0,
+      bubble: line,
+      playerLine: 'Only in Batumi do you meet a true boulevard legend.',
+      toast: 'JOHNSON LORE! +6 REP',
+    };
+  }
+
+  if (action === 'photo') {
+    state.poseTimer = 4.4;
+    state.interactCooldown = 4.0;
+    state.ambientCooldown = 15.0;
+    state.mood = 'pose';
+    state.photoCount = (state.photoCount || 0) + 1;
+    return {
+      ok: true,
+      action: 'photo',
+      cash,
+      hp,
+      buzz,
+      hangover: clamp(hangover - 10, 0, 100),
+      respect: respect + 12,
+      heat: clamp(heat - 0.2, 0, 5),
+      hpDelta: 0,
+      bubble: 'Quick, darling — frame the feathers with the Alphabet Tower!',
+      playerLine: 'Instant Batumi classic. Ten out of ten couture.',
+      toast: 'BOULEVARD PHOTO! +12 REP',
+    };
+  }
+
+  if (action === 'tip') {
+    if (cash < JOHNSON_TIP_COST) {
+      return { ok: false, reason: 'insufficient_cash', cash, hp, buzz, hangover, respect, heat };
+    }
+    state.talkTimer = 4.6;
+    state.interactCooldown = 4.0;
+    state.ambientCooldown = 18.0;
+    state.mood = 'talk';
+    state.tipCount = (state.tipCount || 0) + 1;
+    return {
+      ok: true,
+      action: 'tip',
+      cash: cash - JOHNSON_TIP_COST,
+      hp: clamp(hp + 10, 0, maxHp),
+      buzz: clamp(buzz - 12, 0, 100),
+      hangover: clamp(hangover - 18, 0, 100),
+      respect: respect + 22,
+      heat: clamp(heat - 0.35, 0, 5),
+      hpDelta: 10,
+      bubble: 'Magnificent patronage! A blessing of teal velvet upon you, friend!',
+      playerLine: 'Keep the Batumi boulevard iconic, Harry Johnson!',
+      toast: 'TIPPED JOHNSON! +22 REP • +10 HP',
+    };
+  }
+
+  return { ok: false, reason: 'invalid_action', cash, hp, buzz, hangover, respect, heat };
+}

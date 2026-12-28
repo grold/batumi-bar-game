@@ -21,10 +21,14 @@ import {
   DOG_FEED_COST,
   DOG_INTERACT_RADIUS,
   FOOD_STAND_POS,
+  JOHNSON_INTERACT_RADIUS,
+  JOHNSON_TIP_COST,
   STREET_BOUNDS,
   STREET_FOOD_MENU,
   applyDogInteraction,
+  applyJohnsonInteraction,
   applyStreetFoodOrder,
+  nextJohnsonLine,
 } from './boulevard_street.js';
 import { ATM_START_BALANCE, ATM_WITHDRAWALS, applyAtmWithdraw } from './atm.js';
 import {
@@ -301,6 +305,19 @@ export class GameSimulation {
               mood: d.mood,
               petCount: d.petCount || 0,
               fedCount: d.fedCount || 0,
+            };
+          })()
+        : null,
+      johnsonPos: this.boulevard?.getJohnsonState
+        ? (() => {
+            const j = this.boulevard.getJohnsonState();
+            return {
+              x: Number(j.x.toFixed(2)),
+              z: Number(j.z.toFixed(2)),
+              mood: j.mood,
+              chatCount: j.chatCount || 0,
+              photoCount: j.photoCount || 0,
+              tipCount: j.tipCount || 0,
             };
           })()
         : null,
@@ -1539,6 +1556,14 @@ export class GameSimulation {
           bestDist = dDog;
         }
       }
+      const johnson = this.boulevard.getJohnsonState?.();
+      if (johnson) {
+        const dJ = Math.hypot(this.playerPos.x - johnson.x, this.playerPos.z - johnson.z);
+        if (dJ <= JOHNSON_INTERACT_RADIUS && dJ < bestDist) {
+          best = { id: 'npc_johnson', type: 'johnson', label: `Talk to ${johnson.name} (Гарри Джонсон)`, dist: dJ };
+          bestDist = dJ;
+        }
+      }
       for (const item of this.boulevard.interactables || []) {
         const d = Math.hypot(this.playerPos.x - item.pos[0], this.playerPos.z - item.pos[2]);
         if (d <= (item.radius || 2.6) && d < bestDist) {
@@ -1730,6 +1755,8 @@ export class GameSimulation {
       this._openStreetFoodMenu();
     } else if (p.type === 'stray_dog') {
       this._openDogMenu();
+    } else if (p.type === 'johnson') {
+      this._openJohnsonMenu();
     } else if (p.type === 'alphabet_viewpoint') {
       const prevH = this.hangover;
       this.hangover = Math.max(0, this.hangover - 15);
@@ -3606,6 +3633,92 @@ export class GameSimulation {
     });
   }
 
+  _openJohnsonMenu() {
+    const johnson = this.boulevard?.getJohnsonState?.();
+    if (!johnson) return;
+    if (johnson.interactCooldown > 0) {
+      this.hud.pushToast('JOHNSON IS ADJUSTING HIS FEATHERS!', 'default', 1.6);
+      return;
+    }
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    const runAction = (action) => {
+      const curHp = this.brawl ? this.brawl.getState().health : 100;
+      const curMaxHp = this.brawl ? this.brawl.getState().maxHealth : 100;
+      const res = applyJohnsonInteraction({
+        state: johnson,
+        action,
+        cash: this.cash,
+        hp: curHp,
+        maxHp: curMaxHp,
+        buzz: this.buzz,
+        hangover: this.hangover,
+        respect: this.respect,
+        heat: this.heat,
+      });
+      if (!res.ok) {
+        this.hud.pushToast(
+          res.reason === 'insufficient_cash'
+            ? `NEED ${JOHNSON_TIP_COST}₾ TO TIP JOHNSON!`
+            : 'JOHNSON NEEDS A MOMENT',
+          res.reason === 'insufficient_cash' ? 'danger' : 'default',
+          2.0
+        );
+        return;
+      }
+      this.cash = res.cash;
+      this.buzz = res.buzz;
+      this.hangover = res.hangover;
+      this.heat = res.heat;
+      if (res.hpDelta > 0) this.brawl?.heal(res.hpDelta);
+      this.addRespect(res.respect - this.respect);
+      if (action === 'tip') this.sound.playCashDing();
+      else this.sound.playCheers();
+      this.hud.pushToast(res.toast, 'legend', 2.8);
+      this.spawnWorldBubble('npc_johnson', johnson.fullName, res.bubble, 'npc', 4.4, () =>
+        this.boulevard.getJohnsonWorldPos()
+      );
+      this.spawnPlayerBubble(res.playerLine, 2.8);
+      this.closeMenu();
+    };
+
+    this.hud.openMenu({
+      kicker: 'BATUMI STREET LEGEND • COLLECTOR & COUTURIER',
+      title: johnson.fullName,
+      quote: 'Velvet brocade, peacock feathers, a brass cane, and endless stories from Old Batumi.',
+      options: [
+        {
+          title: 'Compliment His Outfit',
+          subtitle: 'Hear Batumi boulevard lore • +6 Rep, -8% Hangover',
+          swatch: '#149a94',
+          badge: 'FREE',
+          badgeClass: 'gold',
+          onSelect: () => runAction('chat'),
+        },
+        {
+          title: 'Pose for a Boulevard Photo',
+          subtitle: 'Classic tourist moment • +12 Rep, -10% Hangover',
+          swatch: '#f4c95d',
+          badge: 'PHOTO',
+          badgeClass: 'gold',
+          onSelect: () => runAction('photo'),
+        },
+        {
+          title: 'Tip the Fashion Designer',
+          subtitle:
+            this.cash < JOHNSON_TIP_COST
+              ? `Need ${JOHNSON_TIP_COST}₾ to support Batumi couture!`
+              : 'Royal velvet blessing • +22 Rep, +10 HP, -12% Buzz, -18% Hangover',
+          swatch: '#8f1f30',
+          badge: `${JOHNSON_TIP_COST}₾`,
+          disabled: this.cash < JOHNSON_TIP_COST,
+          onSelect: () => runAction('tip'),
+        },
+      ],
+      cash: this.cash,
+    });
+  }
+
   _openDoorMenu() {
     this.phase = 'menu';
     this.hud.setPhase('menu');
@@ -4243,6 +4356,21 @@ export class GameSimulation {
       }
     }
     this.boulevard?.update(this.time, isOutside, this.hangover / 100, this.atmosphereState, dt, this.playerPos);
+    if (isOutside && this.phase === 'playing' && this.boulevard?.getJohnsonState) {
+      const johnson = this.boulevard.getJohnsonState();
+      if (
+        johnson &&
+        johnson.ambientCooldown <= 0 &&
+        johnson.talkTimer <= 0 &&
+        johnson.poseTimer <= 0 &&
+        Math.hypot(this.playerPos.x - johnson.x, this.playerPos.z - johnson.z) <= 9.5
+      ) {
+        johnson.ambientCooldown = 16 + Math.random() * 8;
+        this.spawnWorldBubble('npc_johnson', johnson.name, nextJohnsonLine(johnson), 'npc', 4.2, () =>
+          this.boulevard.getJohnsonWorldPos()
+        );
+      }
+    }
     this._updateSpatialAudio(dt, isOutside);
 
     const brawlState = this.brawl ? this.brawl.getState() : null;

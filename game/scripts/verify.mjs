@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { normalizeLayout } from '../src/assets.js';
+import { normalizeLayout, updateFallbackPose } from '../src/assets.js';
 import { BEER_MENU, DEFAULT_LAYOUT } from '../src/config.js';
 import {
   ATM_COLLIDER,
@@ -87,14 +87,21 @@ import {
 } from '../src/atmosphere.js';
 import {
   DOG_FEED_COST,
+  JOHNSON_AMBIENT_LINES,
+  JOHNSON_INTERACT_RADIUS,
+  JOHNSON_TIP_COST,
+  JOHNSON_WAYPOINTS,
   STREET_BOUNDS,
   STREET_COLLIDERS,
   STREET_FOOD_MENU,
   STRAY_DOG_WAYPOINTS,
   applyDogInteraction,
+  applyJohnsonInteraction,
   applyStreetFoodOrder,
   clampToStreetBounds,
+  createJohnsonState,
   createStrayDogState,
+  tickJohnson,
   tickStrayDog,
 } from '../src/boulevard_street.js';
 import {
@@ -216,6 +223,7 @@ function checkStaticContracts() {
   const refs = new Set([
     rawLayout.models?.barInterior,
     rawLayout.models?.player,
+    './models/npc_johnson.glb',
     ...Object.values(rawLayout.models?.beers || {}),
     ...(rawLayout.npcs || []).map((n) => n.model),
     ...BEER_MENU.map((b) => b.model).filter(Boolean),
@@ -705,6 +713,100 @@ function checkBoulevardStreet() {
   assert.equal(feedRes.cash, 20 - DOG_FEED_COST);
   assert.ok(feedRes.respect > 8 && feedRes.buzz < 40 && feedRes.hangover < 50);
   console.log('[ok] Batumi Boulevard bounds, street food stand, and stray dog helpers');
+
+  // Harry Johnson boulevard patrol stays inside bounds and handles chat/photo/tip safely
+  const johnson = createJohnsonState();
+  assert.ok(JOHNSON_WAYPOINTS.length >= 4, 'expected Johnson patrol waypoints');
+  assert.ok(JOHNSON_AMBIENT_LINES.length >= 4, 'expected Johnson ambient lines');
+  assert.ok(JOHNSON_INTERACT_RADIUS > 1.5, 'expected positive Johnson interact radius');
+  for (let i = 0; i < 400; i++) {
+    tickJohnson(johnson, 0.08);
+    assert.ok(
+      johnson.x >= STREET_BOUNDS.minX &&
+        johnson.x <= STREET_BOUNDS.maxX &&
+        johnson.z >= STREET_BOUNDS.minZ &&
+        johnson.z <= STREET_BOUNDS.maxZ,
+      `Johnson escaped street bounds: ${johnson.x}, ${johnson.z}`
+    );
+  }
+  const jChat = applyJohnsonInteraction({ state: johnson, action: 'chat', cash: 20, hp: 80, buzz: 30, hangover: 40, respect: 0 });
+  assert.equal(jChat.ok, true);
+  assert.ok(jChat.respect > 0 && jChat.hangover < 40 && jChat.bubble.length > 0);
+  const jCd = applyJohnsonInteraction({ state: johnson, action: 'photo', cash: 20, hp: 80, respect: 6 });
+  assert.equal(jCd.ok, false);
+  assert.equal(jCd.reason, 'cooldown');
+  // Advance real simulation ticks until chat cooldown expires (never reset cooldown manually)
+  for (let i = 0; i < 40; i++) tickJohnson(johnson, 0.1);
+  assert.equal(johnson.interactCooldown, 0, 'Johnson chat cooldown should expire via tickJohnson');
+  const jPhoto = applyJohnsonInteraction({ state: johnson, action: 'photo', cash: 20, hp: 80, hangover: 40, respect: 6 });
+  assert.equal(jPhoto.ok, true);
+  assert.ok(jPhoto.respect > 6 && johnson.mood === 'pose' && johnson.photoCount === 1);
+  // Advance real simulation ticks until pose cooldown expires
+  for (let i = 0; i < 45; i++) tickJohnson(johnson, 0.1);
+  assert.equal(johnson.interactCooldown, 0, 'Johnson photo cooldown should expire via tickJohnson');
+  const jBroke = applyJohnsonInteraction({ state: johnson, action: 'tip', cash: JOHNSON_TIP_COST - 1, hp: 80, respect: 18 });
+  assert.equal(jBroke.ok, false);
+  assert.equal(jBroke.reason, 'insufficient_cash');
+  const jTip = applyJohnsonInteraction({ state: johnson, action: 'tip', cash: 20, hp: 80, buzz: 30, hangover: 40, respect: 18 });
+  assert.equal(jTip.ok, true);
+  assert.equal(jTip.cash, 20 - JOHNSON_TIP_COST);
+  assert.ok(jTip.respect > 18 && jTip.hp > 80 && jTip.buzz < 30 && jTip.hangover < 40);
+  // Advance past talkTimer + pauseTimer and assert Johnson resumes patrolling
+  const tipStartX = johnson.x;
+  const tipStartZ = johnson.z;
+  for (let i = 0; i < 120; i++) tickJohnson(johnson, 0.1);
+  assert.ok(
+    johnson.talkTimer === 0 &&
+      johnson.poseTimer === 0 &&
+      (johnson.moving || Math.hypot(johnson.x - tipStartX, johnson.z - tipStartZ) > 0.2),
+    `Johnson did not resume patrolling after tip: mood=${johnson.mood} pos=(${johnson.x},${johnson.z})`
+  );
+  // Fallback actor pose animation advances limbs when anim.current is 'walk'
+  const mockFallback = {
+    isFallback: true,
+    animTime: 0,
+    anim: { current: 'walk' },
+    parts: {
+      body: { position: { y: 0 }, rotation: { z: 0 } },
+      leftLeg: { rotation: { x: 0 } },
+      rightLeg: { rotation: { x: 0 } },
+      leftArm: { rotation: { x: 0, z: 0 } },
+      rightArm: { rotation: { x: 0, z: 0 } },
+      headGroup: { rotation: { x: 0, y: 0, z: 0 } },
+    },
+  };
+  updateFallbackPose(mockFallback, 0.1);
+  assert.ok(
+    Math.abs(mockFallback.parts.leftLeg.rotation.x) > 0.05 &&
+      mockFallback.parts.leftLeg.rotation.x === -mockFallback.parts.rightLeg.rotation.x,
+    'updateFallbackPose should swing fallback legs while walking'
+  );
+  const boulevardSrc = fs.readFileSync(path.join(GAME_DIR, 'src', 'boulevard.js'), 'utf8');
+  assert.ok(
+    boulevardSrc.includes('updateFallbackPose(johnsonVisual, dt)'),
+    'boulevard.js must call updateFallbackPose(johnsonVisual, dt) for fallback Johnson'
+  );
+  // Regression guard: 31_add_johnson_npc.py must honor --renders-dir (not hardcode /tmp/johnson-renders)
+  const jScriptSrc = fs.readFileSync(path.join(GAME_DIR, '..', 'blender', 'scripts', '31_add_johnson_npc.py'), 'utf8');
+  assert.ok(
+    jScriptSrc.includes('"--renders-dir"') && jScriptSrc.includes('render_previews(args.renders_dir)'),
+    '31_add_johnson_npc.py must parse --renders-dir and pass it to render_previews'
+  );
+  // Regression guard: non-textured materials in npc_johnson.glb must export explicit baseColorFactor
+  // (prevent Blender _v2_ao_mix preview node from washing solid velvet/brass/shades out to [1,1,1,1]).
+  const jGlb = fs.readFileSync(path.join(PUBLIC_DIR, 'models', 'npc_johnson.glb'));
+  const jJsonLen = jGlb.readUInt32LE(12);
+  const jGltf = JSON.parse(jGlb.subarray(20, 20 + jJsonLen).toString('utf8'));
+  const untexturedMissingBcf = (jGltf.materials || []).filter((m) => {
+    const pbr = m.pbrMetallicRoughness || {};
+    return !pbr.baseColorTexture && !Array.isArray(pbr.baseColorFactor);
+  });
+  assert.equal(
+    untexturedMissingBcf.length,
+    0,
+    `npc_johnson.glb untextured materials missing baseColorFactor: ${untexturedMissingBcf.map((m) => m.name).join(', ')}`
+  );
+  console.log('[ok] Harry Johnson boulevard patrol and chat/photo/tip helpers');
 }
 
 function checkKaraoke() {
@@ -1346,6 +1448,15 @@ async function runSmokeTest() {
     for (const npc of info.npcs) {
       assert.equal(npc.fallback, false, `${npc.id} fell back to procedural rig`);
       assert.ok(npc.clips.length > 0, `${npc.id} has no animation clips`);
+    }
+    const johnsonInfo = (info.externalNpcs || []).find((n) => n.id === 'npc_johnson');
+    assert.ok(johnsonInfo, 'missing external NPC npc_johnson');
+    assert.equal(johnsonInfo.fallback, false, 'npc_johnson fell back to procedural rig');
+    for (const clip of ['Idle', 'Talk', 'Walk']) {
+      assert.ok(
+        johnsonInfo.clips.some((c) => c.toLowerCase().includes(clip.toLowerCase())),
+        `npc_johnson missing clip ${clip}: ${johnsonInfo.clips}`
+      );
     }
 
     const titleState = pwEval('window.__pintaState()');
