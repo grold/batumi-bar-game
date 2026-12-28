@@ -9,14 +9,14 @@ Documenting what is intentionally exposed vs strictly local stops agents from ei
 - **Safe today:**
   - Captures strictly the PipeWire target `alsa_playback.cliamp` (no mic, browser, or desktop audio).
   - `/api/cliamp/queue` strips local file paths and provider tokens, exposing only display metadata.
-  - `POST /api/cliamp/control` uses `execFile('cliamp', ...)` (no shell interpolation) and validates an allowlisted action + integer track index `[0, 499]`.
-- **Open exposure to decide deliberately:**
-  - `POST /api/cliamp/control` (`toggle`, `next`, `prev`, `shuffle`, `play`) currently has **no authentication, Origin check, or rate limit**, so anyone who can reach your exposed `VITE_ALLOWED_HOSTS` host (or LAN `:5173`) can skip/pause the host's local `cliamp` playback.
-  - Keep it unauthenticated only if shared play with trusted friends is intended; otherwise gate `POST /api/cliamp/control` behind a shared token header, Origin check, or reverse-proxy auth while keeping `GET /status` and `GET /stream` read-only.
+  - `POST /api/cliamp/control` uses `execFile('cliamp', ...)` (no shell interpolation), validates an allowlisted action + integer track index `[0, 499]`, enforces same-origin when an `Origin` header is present (`403` on cross-origin CSRF), and rate-limits to `20` requests per `10s` (`429`) keyed strictly on peer `socket.remoteAddress` (ignores client-supplied `X-Forwarded-For`, prunes expired keys, caps at `256` keys). Note that proxied requests via Vite share the loopback peer bucket (`20/10s`).
+- **Optional auth token:**
+  - By default `POST /api/cliamp/control` stays open for same-origin shared play with trusted friends.
+  - Set `CLIAMP_CONTROL_TOKEN=<secret>` when launching `start.sh` / `cliamp-stream.mjs` to require `Authorization: Bearer <secret>` or `X-Cliamp-Token: <secret>` (`401` otherwise, compared with `crypto.timingSafeEqual`). `GET /status`, `GET /art`, and `GET /stream` stay read-only.
 
 ### 2. `blender/live_bridge.py` & `blender/send.py`
 - **Strictly local dev tool:** Polls `blender/queue/*.py` and runs `exec()` inside Blender's Python process.
-- Never expose `blender/queue/` over HTTP, sync it via untrusted shared folders, or run it in CI/public containers. Prefer the `blender_blender` MCP when connected.
+- Never expose `blender/queue/` over HTTP, sync it via untrusted shared folders, or run it in CI/public containers. Follow `AGENTS.md` (`bpy` scripts under `blender/scripts/` submitted via `blender/send.py`, not MCP, unless requested).
 
 ### 3. Client test hooks (`window.__pintaState`, `window.__pintaInfo`)
 - Intentionally read-only snapshots (gameplay counters, camera/player position, model fallback flags, `renderer.info` stats).
