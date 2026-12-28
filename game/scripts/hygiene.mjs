@@ -25,13 +25,11 @@ function stripFencedCode(md) {
 }
 
 function stripStandaloneInlineCode(line) {
-  // Replace inline code spans outside markdown link labels so [`file.md`](file.md)
-  // and [see `file.md`](file.md) stay checked while `[example](missing.md)` is ignored.
+  // Replace inline code spans with inert placeholder text so code-formatted link labels
+  // stay non-empty and checked while code examples like [Example: `[ex](missing.md)`] are ignored.
   let out = '';
-  let bracketDepth = 0;
   for (let i = 0; i < line.length; ) {
-    const ch = line[i];
-    if (ch === '`') {
+    if (line[i] === '`') {
       const start = i;
       while (i < line.length && line[i] === '`') i++;
       const ticks = line.slice(start, i);
@@ -40,18 +38,19 @@ function stripStandaloneInlineCode(line) {
         out += line.slice(start);
         break;
       }
-      const next = end + ticks.length;
-      const inLinkLabel = bracketDepth > 0;
-      out += inLinkLabel ? line.slice(start + ticks.length, end) : '';
-      i = next;
+      out += 'code';
+      i = end + ticks.length;
     } else {
-      if (ch === '[') bracketDepth++;
-      else if (ch === ']' && bracketDepth > 0) bracketDepth--;
-      out += ch;
-      i++;
+      out += line[i++];
     }
   }
   return out;
+}
+
+function isEscaped(text, index) {
+  let backslashes = 0;
+  for (let i = index - 1; i >= 0 && text[i] === '\\'; i--) backslashes++;
+  return backslashes % 2 === 1;
 }
 
 function extractMarkdownTargets(raw) {
@@ -87,9 +86,9 @@ function extractMarkdownTargets(raw) {
       consumed.add(m.index);
     }
   }
-  // Shortcut reference links: [ref] not preceded by ] and not followed by (, [, or :
+  // Shortcut reference links: unescaped [ref] not preceded by ] and not followed by (, [, or :
   for (const m of body.matchAll(/(?<!\])\[([^\]]+)\](?![([:])/g)) {
-    if (consumed.has(m.index)) continue;
+    if (consumed.has(m.index) || isEscaped(body, m.index)) continue;
     const key = m[1].trim().toLowerCase();
     if (defs.has(key)) targets.push(defs.get(key));
   }
@@ -181,17 +180,17 @@ function runSelfTests() {
     fs.writeFileSync(path.join(tmp, 'my file.md'), 'ok');
     const mdPath = path.join(tmp, 'README.md');
 
-    // Code-formatted labels (full and mixed) stay checked; standalone inline code is skipped.
+    // Code-formatted labels (full and mixed) stay checked; standalone and bracketed code examples are ignored.
     let r = findBrokenLinks(
       mdPath,
-      '[`missing.md`](missing.md) [see `missing2.md`](missing2.md) and `[ex](ignored.md)`'
+      '[`missing.md`](missing.md) [see `missing2.md`](missing2.md) `[ex](ignored.md)` [Example: `[ex2](ignored2.md)`]'
     );
     assert.deepEqual(r.broken, ['broken link -> missing.md', 'broken link -> missing2.md']);
 
-    // Link titles, angle brackets, and full/collapsed/shortcut reference links.
+    // Link titles, angle brackets, full/collapsed/shortcut reference links, and escaped brackets.
     r = findBrokenLinks(
       mdPath,
-      '[ok](ok.md "Title") [bad](nope.md \'T\') [sp](<my file.md>) [ref][r1] [c][] [s]\n\n[r1]: ref-miss.md\n[c]: ok.md\n[s]: short-miss.md'
+      '[ok](ok.md "Title") [bad](nope.md \'T\') [sp](<my file.md>) [ref][r1] [c][] [s] \\[draft] \\\\[ok]\n\n[r1]: ref-miss.md\n[c]: ok.md\n[s]: short-miss.md\n[draft]: draft-miss.md\n[ok]: ok.md'
     );
     assert.deepEqual(r.broken, ['broken link -> nope.md', 'broken link -> ref-miss.md', 'broken link -> short-miss.md']);
 
