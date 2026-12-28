@@ -107,6 +107,19 @@ import {
   resolveKaraokeBpm,
   tickKaraokeSession,
 } from '../src/karaoke.js';
+import {
+  SUPRA_COST,
+  SUPRA_TABLES,
+  SUPRA_TOASTS,
+  advanceSupraToast,
+  buildSupraProps,
+  canStartSupra,
+  cancelSupraState,
+  computeSupraRewards,
+  getSupraGatherSlots,
+  isRhythmSweetSpot,
+  startSupra,
+} from '../src/supra.js';
 
 const GAME_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = path.join(GAME_DIR, 'public');
@@ -727,6 +740,100 @@ function checkKaraoke() {
   console.log('[ok] karaoke mic placement, live cliamp fallback, timing windows, payouts & cancel');
 }
 
+function checkSupraMode() {
+  assert.equal(SUPRA_COST, 45);
+  assert.equal(SUPRA_TOASTS.length, 4);
+  assert.equal(canStartSupra(SUPRA_COST - 1).ok, false, 'supra must reject insufficient funds');
+  assert.equal(canStartSupra(SUPRA_COST).ok, true);
+
+  const broke = startSupra({ boothId: 'booth_1', cash: 20 });
+  assert.equal(broke.ok, false);
+  assert.equal(broke.cash, 20, 'failed supra start must not deduct cash');
+
+  const badBooth = startSupra({ boothId: 'nonexistent', cash: 100 });
+  assert.equal(badBooth.ok, false);
+  assert.equal(badBooth.cash, 100);
+
+  // Tabletop prop bounds and safe gather slots across all west booths
+  for (const boothId of ['booth_0', 'booth_1', 'booth_2']) {
+    const cfg = SUPRA_TABLES[boothId];
+    assert.ok(cfg, `missing supra config for ${boothId}`);
+    for (const [propName, p] of Object.entries(cfg.props)) {
+      assert.ok(p.x >= -6.23 && p.x <= -5.07, `${boothId}.${propName} x=${p.x} outside tabletop`);
+      assert.ok(
+        p.z >= cfg.center.z - 0.48 && p.z <= cfg.center.z + 0.48,
+        `${boothId}.${propName} z=${p.z} outside tabletop`
+      );
+    }
+    const slots = getSupraGatherSlots(boothId);
+    assert.ok(slots.length >= 3, `${boothId} should define at least 3 gather slots`);
+    for (const slot of slots) {
+      assert.ok(slot.x >= -4.5, `${boothId} gather slot x=${slot.x} risks clipping booth collider`);
+      assert.ok(slot.z >= -5.0 && slot.z <= 5.0, `${boothId} gather slot z=${slot.z} outside room margin`);
+    }
+  }
+
+  // Perfect streak progression with sweet-spot timing -> Grand Tamada tier
+  let started = startSupra({ boothId: 'booth_1', cash: 120 });
+  assert.equal(started.ok, true);
+  assert.equal(started.cash, 120 - SUPRA_COST);
+  let state = started.state;
+  assert.equal(isRhythmSweetSpot(0.5), true);
+  assert.equal(isRhythmSweetSpot(0.1), false);
+
+  for (let i = 0; i < SUPRA_TOASTS.length; i++) {
+    const perfectIdx = SUPRA_TOASTS[i].choices.findIndex((c) => c.quality === 'perfect');
+    assert.ok(perfectIdx >= 0, `toast ${i} missing perfect option`);
+    const step = advanceSupraToast(state, perfectIdx, { marker: 0.5 });
+    state = step.state;
+    assert.equal(step.result.combo, i + 1);
+    assert.equal(step.result.timedHit, true);
+  }
+  assert.equal(state.complete, true);
+  assert.equal(state.active, false);
+  assert.equal(state.rewards.tier, 'Grand Tamada');
+  assert.ok(state.rewards.tip > SUPRA_COST, 'Grand Tamada tips should out-earn supra cost');
+
+  // Weak choice breaks streak and yields lower tier than Grand Tamada
+  let weakState = startSupra({ boothId: 'booth_0', cash: 120 }).state;
+  const p0 = SUPRA_TOASTS[0].choices.findIndex((c) => c.quality === 'perfect');
+  weakState = advanceSupraToast(weakState, p0, { marker: 0.5 }).state;
+  assert.equal(weakState.combo, 1);
+  const w1 = SUPRA_TOASTS[1].choices.findIndex((c) => c.quality === 'weak');
+  weakState = advanceSupraToast(weakState, w1, { marker: 0.1 }).state;
+  assert.equal(weakState.combo, 0, 'weak toast must reset combo streak');
+  for (let i = 2; i < SUPRA_TOASTS.length; i++) {
+    const wi = SUPRA_TOASTS[i].choices.findIndex((c) => c.quality === 'weak');
+    weakState = advanceSupraToast(weakState, wi, { marker: 0.1 }).state;
+  }
+  const quiet = computeSupraRewards(weakState);
+  assert.equal(quiet.tier, 'Quiet Toast');
+  assert.ok(state.rewards.respect > quiet.respect && state.rewards.tip > quiet.tip);
+  assert.ok(
+    computeSupraRewards({ score: 120, maxCombo: 2, perfectCount: 2 }).respect >
+      computeSupraRewards({ score: 70, maxCombo: 1, perfectCount: 1 }).respect
+  );
+
+  // Clean cancel/reset state & procedural props toggle/dispose
+  const cancelled = cancelSupraState(started.state, 'brawl');
+  assert.equal(cancelled.active, false);
+  assert.equal(cancelled.boothId, null);
+  assert.equal(cancelled.combo, 0);
+  assert.equal(cancelled.cancelledReason, 'brawl');
+
+  const props = buildSupraProps(null);
+  assert.equal(props.group.visible, false);
+  assert.equal(props.setActive('booth_2'), true);
+  assert.equal(props.group.visible, true);
+  assert.equal(props.getActiveBoothId(), 'booth_2');
+  props.update(1.25);
+  props.clear();
+  assert.equal(props.group.visible, false);
+  assert.equal(props.getActiveBoothId(), null);
+  props.dispose();
+  console.log('[ok] Georgian Supra cost, toast streak, tiered rewards, cancel & props');
+}
+
 function pw(...pwArgs) {
   return execFileSync('playwright-cli', [`-s=${SESSION}`, ...pwArgs], {
     encoding: 'utf8',
@@ -904,6 +1011,7 @@ checkPartyFx();
 checkAtmosphereAndMatchEvents();
 checkBoulevardStreet();
 checkKaraoke();
+checkSupraMode();
 if (!staticOnly) {
   await runSmokeTest();
 }
