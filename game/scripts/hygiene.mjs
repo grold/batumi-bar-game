@@ -7,6 +7,95 @@ const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const GAME_DIR = path.resolve(path.dirname(SCRIPT_PATH), '..');
 const REPO_ROOT = path.resolve(GAME_DIR, '..');
 
+function stripFencedCode(md) {
+  const out = [];
+  let fence = null;
+  for (const line of md.split('\n')) {
+    const m = line.match(/^[ ]{0,3}(`{3,}|~{3,})/);
+    if (!fence) {
+      if (m) fence = { ch: m[1][0], len: m[1].length };
+      else out.push(line);
+    } else if (m && m[1][0] === fence.ch && m[1].length >= fence.len && line.trim() === m[1]) {
+      fence = null;
+    }
+  }
+  return out.join('\n');
+}
+
+function stripStandaloneInlineCode(line) {
+  // Replace inline code spans outside markdown link labels so [`file.md`](file.md) stays checked
+  // while `[example](missing.md)` is ignored.
+  let out = '';
+  for (let i = 0; i < line.length; ) {
+    if (line[i] === '`') {
+      const start = i;
+      while (i < line.length && line[i] === '`') i++;
+      const ticks = line.slice(start, i);
+      const end = line.indexOf(ticks, i);
+      if (end === -1) {
+        out += line.slice(start);
+        break;
+      }
+      const next = end + ticks.length;
+      const inLinkLabel = start > 0 && line[start - 1] === '[' && line[next] === ']';
+      out += inLinkLabel ? line.slice(start + ticks.length, end) : '';
+      i = next;
+    } else {
+      out += line[i++];
+    }
+  }
+  return out;
+}
+
+function extractMarkdownTargets(raw) {
+  const text = stripFencedCode(raw)
+    .split('\n')
+    .map(stripStandaloneInlineCode)
+    .join('\n');
+  const targets = [];
+
+  // Inline links: [label](dest), [label](dest "title"), [label](<dest with spaces>)
+  for (const m of text.matchAll(/\[[^\]]*\]\(\s*(?:<([^>]+)>|([^\s)]+))(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/g)) {
+    targets.push(m[1] ?? m[2]);
+  }
+
+  // Reference definitions: [ref]: dest "optional title"
+  const defs = new Map();
+  for (const m of text.matchAll(/^[ ]{0,3}\[([^\]]+)\]:\s*(?:<([^>]+)>|(\S+))/gm)) {
+    defs.set(m[1].trim().toLowerCase(), m[2] ?? m[3]);
+  }
+  // Used reference links: [label][ref] or collapsed [ref][]
+  for (const m of text.matchAll(/\[([^\]]+)\]\[([^\]]*)\]/g)) {
+    const key = (m[2] || m[1]).trim().toLowerCase();
+    if (defs.has(key)) targets.push(defs.get(key));
+  }
+  return targets;
+}
+
+function resolveDocTarget(mdFile, rawTarget) {
+  const withoutHash = rawTarget.split('#')[0].split('?')[0].trim();
+  if (!withoutHash || /^(https?:|mailto:|file:)/i.test(withoutHash)) return { skip: true };
+  let decoded;
+  try {
+    decoded = decodeURIComponent(withoutHash);
+  } catch {
+    return { error: `malformed URL encoding in link -> ${rawTarget}` };
+  }
+  return { resolved: path.resolve(path.dirname(mdFile), decoded) };
+}
+
+function findBrokenLinks(mdFile, content) {
+  const found = [];
+  const targets = extractMarkdownTargets(content);
+  for (const rawTarget of targets) {
+    const res = resolveDocTarget(mdFile, rawTarget);
+    if (res.skip) continue;
+    if (res.error) found.push(res.error);
+    else if (!fs.existsSync(res.resolved)) found.push(`broken link -> ${rawTarget}`);
+  }
+  return { checked: targets.length, broken: found };
+}
+
 const errors = [];
 
 function checkGreptileJson() {
@@ -59,21 +148,16 @@ function checkMarkdownLinks() {
   ].filter((f) => fs.existsSync(f));
 
   let checked = 0;
+  let brokenCount = 0;
   for (const mdFile of mdFiles) {
-    const raw = fs.readFileSync(mdFile, 'utf8')
-      .replace(/```[\s\S]*?```/g, '')
-      .replace(/`[^`\n]+`/g, '');
-    for (const m of raw.matchAll(/\[[^\]]+\]\(([^)\s]+)\)/g)) {
-      const target = m[1].split('#')[0].trim();
-      if (!target || /^(https?:|mailto:|file:)/.test(target)) continue;
-      checked++;
-      const resolved = path.resolve(path.dirname(mdFile), target);
-      if (!fs.existsSync(resolved)) {
-        errors.push(`${path.relative(REPO_ROOT, mdFile)}: broken link -> ${m[1]}`);
-      }
+    const { checked: n, broken } = findBrokenLinks(mdFile, fs.readFileSync(mdFile, 'utf8'));
+    checked += n;
+    for (const msg of broken) {
+      brokenCount++;
+      errors.push(`${path.relative(REPO_ROOT, mdFile)}: ${msg}`);
     }
   }
-  if (!errors.some((e) => e.includes('broken link'))) {
+  if (brokenCount === 0) {
     console.log(`[ok] markdown relative links valid (${checked} checked across ${mdFiles.length} docs)`);
   }
 }
@@ -98,11 +182,7 @@ function walkTextFiles(target) {
 function checkNoPersonalPathsOrHosts() {
   // shortcut: excludes blender/scripts/ until hardcoded path in 17_import_grold_bartender.py is fixed.
   const scanTargets = [
-    'game/src',
-    'game/scripts',
-    'game/cliamp-stream.mjs',
-    'game/multiplayer-server.mjs',
-    'game/vite.config.js',
+    'game',
     'docs',
     '.greptile',
     '.github',
@@ -137,13 +217,17 @@ function checkNoPersonalPathsOrHosts() {
   }
 }
 
-checkGreptileJson();
-checkArchitectureModules();
-checkMarkdownLinks();
-checkNoPersonalPathsOrHosts();
+export { findBrokenLinks };
 
-if (errors.length > 0) {
-  console.error('\nHygiene checks failed:');
-  for (const err of errors) console.error(`  - ${err}`);
-  process.exit(1);
+if (process.argv[1] && path.resolve(process.argv[1]) === SCRIPT_PATH) {
+  checkGreptileJson();
+  checkArchitectureModules();
+  checkMarkdownLinks();
+  checkNoPersonalPathsOrHosts();
+
+  if (errors.length > 0) {
+    console.error('\nHygiene checks failed:');
+    for (const err of errors) console.error(`  - ${err}`);
+    process.exit(1);
+  }
 }
