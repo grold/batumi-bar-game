@@ -238,9 +238,9 @@
       <div class="grid-stats">
         <div class="stat"><div class="k">JS / CSS / MJS</div><div class="v">~32.8k L</div></div>
         <div class="stat"><div class="k">GLB Budget</div><div class="v">9.85 / 10 MB</div></div>
-        <div class="stat"><div class="k">PointLights</div><div class="v">14</div></div>
-        <div class="stat"><div class="k">castShadow</div><div class="v">54</div></div>
-        <div class="stat"><div class="k">Verify Tests</div><div class="v">18 suites</div></div>
+        <div class="stat"><div class="k">PointLights</div><div class="v">13</div></div>
+        <div class="stat"><div class="k">castShadow</div><div class="v">76</div></div>
+        <div class="stat"><div class="k">Verify Tests</div><div class="v">19 checks</div></div>
       </div>
       <div class="filter-row" id="mod-filters">
         <button class="pill active" data-cat="all">All</button>
@@ -270,7 +270,7 @@
       'st-busted': '<strong>busted:</strong> Triggered when Boris catches Valeko (<code>&lt;= 0.92m</code>) at <code>≥ 2★</code>. Offers <code>R</code> / button restart.',
       'svc-browser': '<strong>Browser Client:</strong> Vanilla Three.js WebGL2 app split into <code>three</code>, <code>world</code>, <code>minigames</code>, <code>social</code>, and <code>index</code> chunks. Stores progression in <code>localStorage</code>.',
       'svc-vite': '<strong>Vite :5173:</strong> Serves <code>game/dist/</code>, enforces <code>VITE_ALLOWED_HOSTS</code>, and proxies <code>/api/cliamp/*</code> → <code>:5174</code> and <code>/api/mp</code> (WS) → <code>:5175</code> with <code>changeOrigin: false</code>.',
-      'svc-cliamp': '<strong>cliamp-stream.mjs (:5174):</strong> Streams PipeWire <code>alsa_playback.cliamp</code> to MP3, proxies album art/queue (paths stripped). On <code>master</code>, <code>POST /control</code> validates allowlisted actions via <code>execFile</code> with no auth, Origin, or rate-limit check yet (see <code>docs/SECURITY.md</code>).',
+      'svc-cliamp': '<strong>cliamp-stream.mjs (:5174):</strong> Streams PipeWire <code>alsa_playback.cliamp</code> to MP3, proxies album art/queue (paths stripped). <code>POST /control</code> validates allowlisted actions + <code>[0, 499]</code> index via <code>execFile</code>, enforces same-origin <code>Origin</code> CSRF (<code>403</code>), optional <code>CLIAMP_CONTROL_TOKEN</code> (<code>401</code> via <code>timingSafeEqual</code>), and peer-IP rate limit <code>20/10s</code> (<code>429</code>, capped at 256 keys). See <code>docs/SECURITY.md</code>.',
       'svc-mp': '<strong>multiplayer-server.mjs (:5175):</strong> Zero-dep RFC 6455 WebSocket server + <code>/api/mp/health</code> + <code>/api/mp/leaderboard</code>. 24-client cap, 30 msg/s limit, 4 KB max frame, ~12 Hz coalesced snapshots, PvP duel &amp; party sync. Falls back to SOLO if offline.',
       'svc-blender': '<strong>Blender Live Bridge:</strong> Strictly local dev tooling (<code>blender/live_bridge.py</code> + <code>send.py</code>) using relative paths. Never exposed over HTTP or run in containers.',
     };
