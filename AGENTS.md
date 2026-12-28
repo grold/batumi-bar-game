@@ -77,7 +77,7 @@ gh pr list --state all --search "<keywords>"
   - Amend or add commits, push to update the PR (`git push origin <branch>` or `git push --force-with-lease origin <branch>`), and reply directly to the review comment thread explaining the resolution.
   - **Greptile Reviews & Target Confidence Score**:
     - The target for PRs reviewed by `greptile-apps[bot]` is **Confidence Score: 5/5** (`<!-- greptile_confidence_score:5 -->`).
-    - Retrieve review comments and summary via `gh pr view <pr-number> --json comments`.
+    - Retrieve top-level comments, review bodies, and inline review threads via `gh pr view <pr-number> --json comments,reviews` and `gh api --paginate repos/{owner}/{repo}/pulls/<pr-number>/comments`.
     - Fix all reported findings, adding regression tests to prevent recurrence.
     - Push updates and monitor for Greptile's re-review (typically ~5 minutes; check GitHub check runs or PR comments using scheduling/reactive timers, never polling with shell `sleep`).
     - Repeat the fix-and-push cycle until the review reaches **Confidence Score: 5/5** with 0 outstanding findings.
