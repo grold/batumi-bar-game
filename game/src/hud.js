@@ -39,6 +39,7 @@ export class HudController {
     this.drinkName = document.getElementById('hud-drink-name');
     this.drinkSips = document.getElementById('hud-drink-sips');
     this.locationText = document.getElementById('location-text');
+    this.phaseBadge = document.getElementById('phase-badge');
     this.trackBadge = document.getElementById('track-badge');
     this.muteBtn = document.getElementById('mute-btn');
 
@@ -258,6 +259,19 @@ export class HudController {
       zoneLabel === 'BATUMI BOULEVARD'
         ? 'ბათუმი • BATUMI BOULEVARD'
         : `ПИНТА БАР • ბათუმი / ${zoneLabel}`;
+    if (this.phaseBadge) {
+      const atm = state.atmosphereState;
+      if (atm) {
+        const parts = [atm.phaseShortLabel || atm.phaseLabel.toUpperCase()];
+        if (atm.happyHourActive) parts.push('-25%');
+        if (atm.match?.live) {
+          parts.push(`⚽ ${atm.match.homeScore}–${atm.match.awayScore} ${atm.match.minuteLabel}`);
+        }
+        this.phaseBadge.textContent = parts.join(' • ');
+        this.phaseBadge.classList.toggle('promo', Boolean(atm.happyHourActive && !atm.match?.live));
+        this.phaseBadge.classList.toggle('match-live', Boolean(atm.match?.live));
+      }
+    }
     this.trackBadge.textContent = `♪ ${trackName.toUpperCase()}`;
 
     const starsInt = Math.floor(state.heat);

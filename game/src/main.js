@@ -302,7 +302,7 @@ async function boot() {
     onCameraDrag: (dx, dy) => sim?.handleMouseMove(dx, dy),
   });
 
-  const atmosphere = buildAtmosphere(scene, layout);
+  const atmosphere = buildAtmosphere(scene, layout, barAsset.root);
   sim = new GameSimulation({
     layout,
     player: playerActor,
@@ -448,9 +448,16 @@ async function boot() {
 
     const beatEnergy = sound.decayBeat(dt);
     const tSec = now * 0.001;
-    atmosphere.update(tSec, beatEnergy, sound.trackIndex);
+    atmosphere.update(tSec, beatEnergy, sound.trackIndex, sim.atmosphereState);
     sim.update(dt);
-    mediaScreens.update(dt, tSec, sound.cliampStatus, beatEnergy, sound.getTrackLabel(sim.getTracks()));
+    mediaScreens.update(
+      dt,
+      tSec,
+      sound.cliampStatus,
+      beatEnergy,
+      sound.getTrackLabel(sim.getTracks()),
+      sim.atmosphereState?.match || null
+    );
     npcProps.update(tSec, npcs);
     multiplayer.update(dt, tSec);
     touch.setGameplayActive(sim.phase === 'playing' && !minigames.isOpen());

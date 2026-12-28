@@ -1027,6 +1027,58 @@ export class SoundEngine {
     }
   }
 
+  playCrowdCheer() {
+    if (!this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    if (this.noiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(680, now);
+      filter.frequency.exponentialRampToValueAtTime(1450, now + 0.45);
+      filter.frequency.exponentialRampToValueAtTime(920, now + 1.25);
+      filter.Q.value = 1.1;
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.28, now + 0.18);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.35);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.sfxGain);
+      src.start(now);
+      src.stop(now + 1.4);
+    }
+    [392.0, 493.88, 587.33, 783.99].forEach((f, idx) => {
+      this._playTone(f, 'triangle', 0.42, 0.11, now + 0.06 + idx * 0.055, this.sfxGain, 2200);
+    });
+  }
+
+  playCrowdGroan() {
+    if (!this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    if (this.noiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(620, now);
+      filter.frequency.exponentialRampToValueAtTime(280, now + 0.95);
+      filter.Q.value = 1.5;
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.22, now + 0.14);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.0);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.sfxGain);
+      src.start(now);
+      src.stop(now + 1.05);
+    }
+    this._playTone(233.08, 'sawtooth', 0.55, 0.08, now + 0.05, this.sfxGain, 520);
+    this._playTone(174.61, 'triangle', 0.72, 0.1, now + 0.18, this.sfxGain, 420);
+  }
+
   playBouncerAlert() {
     if (!this.ctx || this.muted) return;
     const now = this.ctx.currentTime;

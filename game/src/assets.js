@@ -927,7 +927,7 @@ export async function createBeerInstance(beer) {
 }
 
 // ---------- Atmospheric Scene Extras (Dust Motes, Twilight Window Glow, TV Flicker) ----------
-export function buildAtmosphere(scene, layout) {
+export function buildAtmosphere(scene, layout, barRoot = null) {
   // Floating warm dust motes under pendant lamps
   const count = 140;
   const positions = new Float32Array(count * 3);
@@ -996,8 +996,26 @@ export function buildAtmosphere(scene, layout) {
     const pt = new THREE.PointLight(l.color, intensity, 10.5, 1.7);
     pt.position.set(l.pos[0], l.pos[1] - 0.14, l.pos[2]);
     scene.add(pt);
-    pendantLights.push(pt);
+    pendantLights.push({ light: pt, baseIntensity: intensity });
   });
+
+  // Collect East window / skyline panel materials so they tint smoothly across the night cycle
+  const windowMats = [];
+  const seenWindowMats = new Set();
+  if (barRoot && typeof barRoot.traverse === 'function') {
+    barRoot.traverse((obj) => {
+      if (!obj || !obj.isMesh || !obj.material) return;
+      const objMatch = /batumi.*skyline|window_twilight/i.test(obj.name || '');
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (!m || seenWindowMats.has(m)) continue;
+        if (objMatch || /mat_batumi_window|mat_twilight_window/i.test(m.name || '')) {
+          seenWindowMats.add(m);
+          windowMats.push(m);
+        }
+      }
+    });
+  }
 
   // Cool twilight blue rim glow at east windows
   const wLight = new THREE.PointLight('#4c9aff', 6.5, 10.5, 1.5);
@@ -1015,7 +1033,7 @@ export function buildAtmosphere(scene, layout) {
   scene.add(jukeboxLight);
 
   return {
-    update(t, beatEnergy, trackIndex) {
+    update(t, beatEnergy, trackIndex, atmState = null) {
       // Gentle dust float
       const posAttr = dustGeo.getAttribute('position');
       for (let i = 0; i < count; i++) {
@@ -1026,8 +1044,42 @@ export function buildAtmosphere(scene, layout) {
       }
       posAttr.needsUpdate = true;
 
-      // Subtle TV broadcast flicker
-      tvLight.intensity = 2.6 + Math.sin(t * 9.5) * 0.35 + Math.cos(t * 21.0) * 0.25;
+      if (atmState) {
+        hemi.color.set(atmState.hemiSkyHex);
+        hemi.groundColor.set(atmState.hemiGroundHex);
+        hemi.intensity = atmState.hemiIntensity;
+
+        twilightDir.color.set(atmState.twilightColorHex);
+        twilightDir.intensity = atmState.twilightIntensity;
+
+        warmKey.intensity = atmState.warmKeyIntensity;
+
+        const pf = atmState.pendantFactor;
+        for (const p of pendantLights) {
+          p.light.intensity = p.baseIntensity * pf;
+        }
+
+        wLight.color.set(atmState.windowTintHex);
+        wLight.intensity = 5.2 * (atmState.windowEmissiveIntensity / 1.55);
+
+        for (const wm of windowMats) {
+          if (wm.color?.set) wm.color.set(atmState.windowTintHex);
+          if (wm.emissive?.set) wm.emissive.set(atmState.windowTintHex);
+          if ('emissiveIntensity' in wm) wm.emissiveIntensity = atmState.windowEmissiveIntensity;
+        }
+
+        if (scene.background?.set) scene.background.set(atmState.bgHex);
+        if (scene.fog?.color?.set) scene.fog.color.set(atmState.fogHex);
+      }
+
+      // Subtle TV broadcast flicker (warmer flash on live match goal!)
+      const matchGoalPulse = atmState?.match?.goalFlash ? (1.4 + Math.sin(t * 14.0) * 0.6) : 0;
+      tvLight.intensity = 2.6 + Math.sin(t * 9.5) * 0.35 + Math.cos(t * 21.0) * 0.25 + matchGoalPulse;
+      if (atmState?.match?.goalFlash) {
+        tvLight.color.setHex(atmState.match.lastBeatKind === 'opponent_goal' ? 0xff5a5a : 0xffd25a);
+      } else {
+        tvLight.color.setHex(0x55a8ff);
+      }
 
       // Jukebox color pulse synced to track mood
       const trackColors = [0x6dff8e, 0xffa142, 0x45d6e0, 0xff4b4b];
