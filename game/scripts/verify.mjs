@@ -1741,21 +1741,30 @@ async function checkNpcHeadLookAtNoSpin() {
     for (const file of npcFiles) {
       const buf = fs.readFileSync(path.join(PUBLIC_DIR, 'models', file));
       const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-      const gltf = await new Promise((resolve, reject) => loader.parse(ab, '', resolve, reject));
-      let headBone = null;
-      gltf.scene.traverse((obj) => {
-        if (!obj?.isBone) return;
-        const n = (obj.name || '').toLowerCase();
-        if (n === 'head') headBone = obj;
-        else if (n === 'def-spine.006' || n === 'def-spine006') headBone = headBone || obj;
-      });
-      assert.ok(headBone, `${file}: missing head bone`);
+      const gltf = await new Promise((resolve, reject) => loader.parse(ab.slice(0), '', resolve, reject));
+      const refGltf = await new Promise((resolve, reject) => loader.parse(ab.slice(0), '', resolve, reject));
+      const findHead = (scene) => {
+        let found = null;
+        scene.traverse((obj) => {
+          if (!obj?.isBone) return;
+          const n = (obj.name || '').toLowerCase();
+          if (n === 'head') found = obj;
+          else if (n === 'def-spine.006' || n === 'def-spine006') found = found || obj;
+        });
+        return found;
+      };
+      const headBone = findHead(gltf.scene);
+      const refHeadBone = findHead(refGltf.scene);
+      assert.ok(headBone && refHeadBone, `${file}: missing head bone`);
 
       for (const clipKey of ['walk', 'idle']) {
         const clip = gltf.animations.find((a) => a.name.toLowerCase().includes(clipKey));
-        assert.ok(clip, `${file}: missing ${clipKey} clip`);
+        const refClip = refGltf.animations.find((a) => a.name.toLowerCase().includes(clipKey));
+        assert.ok(clip && refClip, `${file}: missing ${clipKey} clip`);
         const mixer = new THREE.AnimationMixer(gltf.scene);
+        const refMixer = new THREE.AnimationMixer(refGltf.scene);
         mixer.clipAction(clip).play();
+        refMixer.clipAction(refClip).play();
         const root = gltf.scene;
         root.position.set(0, 0, 0);
         root.rotation.set(0, Math.PI, 0); // npc.yaw = 0, modelOffset = PI
@@ -1771,6 +1780,7 @@ async function checkNpcHeadLookAtNoSpin() {
         for (let f = 0; f < 60; f++) {
           restoreNpcHeadLookAt([npc]);
           mixer.update(0.016);
+          refMixer.update(0.016);
           applyNpcHeadLookAt([npc], playerPos, 1.56, 0.016);
           const e = new THREE.Euler().setFromQuaternion(headBone.quaternion, 'YXZ');
           const deg = (r) => Math.abs((r * 180) / Math.PI);
@@ -1778,11 +1788,12 @@ async function checkNpcHeadLookAtNoSpin() {
           assert.ok(deg(e.x) <= 45, `${file}/${clipKey} frame ${f}: head pitch exceeded ${deg(e.x).toFixed(1)}deg`);
           assert.ok(deg(e.z) <= 22, `${file}/${clipKey} frame ${f}: head roll exceeded ${deg(e.z).toFixed(1)}deg`);
         }
-        // Restoring puts the head strictly back to the pure animation pose
+        // Restoring must match an independent scene+mixer advanced without look-at
         restoreNpcHeadLookAt([npc]);
-        const afterRestore = headBone.quaternion.clone();
-        mixer.update(0);
-        assert.ok(afterRestore.angleTo(headBone.quaternion) < 1e-4, `${file}/${clipKey}: restore did not match pure clip pose`);
+        assert.ok(
+          headBone.quaternion.angleTo(refHeadBone.quaternion) < 1e-4,
+          `${file}/${clipKey}: restored head pose diverged from independent reference mixer`
+        );
       }
     }
     console.log('[ok] NPC head look-at stays bounded across 60 frames on Walk & Idle (all 6 NPCs)');
