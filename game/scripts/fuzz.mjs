@@ -6,14 +6,17 @@
  *
  * Usage:
  *   node scripts/fuzz.mjs [--steps 12] [--seed 1337] [--port 4187] [--session pinta-fuzz] [--url http://...]
+ *   node scripts/fuzz.mjs --self-test
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const GAME_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SCRIPT_PATH = fileURLToPath(import.meta.url);
+const GAME_DIR = path.resolve(path.dirname(SCRIPT_PATH), '..');
 const DIST_DIR = path.join(GAME_DIR, 'dist');
 
 function argValue(flag, fallback) {
@@ -21,15 +24,18 @@ function argValue(flag, fallback) {
   return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
 }
 
+const isSelfTest = process.argv.includes('--self-test');
 const steps = Number(argValue('--steps', '12'));
 const seed = Number(argValue('--seed', '1337'));
 const port = Number(argValue('--port', '4187'));
 const session = argValue('--session', 'pinta-fuzz');
 const providedUrl = argValue('--url', '');
 
-assert.ok(Number.isInteger(steps) && steps > 0 && steps <= 500, `invalid --steps '${steps}'`);
-assert.ok(Number.isInteger(seed), `invalid --seed '${seed}'`);
-assert.ok(Number.isInteger(port) && port > 0 && port <= 65535, `invalid --port '${port}'`);
+if (!isSelfTest) {
+  assert.ok(Number.isInteger(steps) && steps > 0 && steps <= 500, `invalid --steps '${steps}'`);
+  assert.ok(Number.isInteger(seed), `invalid --seed '${seed}'`);
+  assert.ok(Number.isInteger(port) && port > 0 && port <= 65535, `invalid --port '${port}'`);
+}
 
 function pw(...pwArgs) {
   return execFileSync('playwright-cli', [`-s=${session}`, ...pwArgs], {
@@ -73,6 +79,8 @@ function checkInvariants(state, step) {
   assert.ok(Math.abs(state.playerPos.x) <= 60, `step ${step}: player x escaped bounds (${state.playerPos.x})`);
   assert.ok(Math.abs(state.playerPos.z) <= 80, `step ${step}: player z escaped bounds (${state.playerPos.z})`);
   assert.ok(state.buzz >= -0.1 && state.buzz <= 100.1, `step ${step}: buzz out of range (${state.buzz})`);
+  assert.ok(state.hangover >= 0 && state.hangover <= 100, `step ${step}: hangover out of range (${state.hangover})`);
+  assert.ok(state.heat >= 0 && state.heat <= 5, `step ${step}: heat out of range (${state.heat})`);
   assert.ok(state.hp >= 0 && state.hp <= (state.maxHp || 100) + 0.1, `step ${step}: hp out of range (${state.hp})`);
   assert.ok(state.cash >= 0 && state.bankBalance >= 0, `step ${step}: negative balance (${state.cash}, ${state.bankBalance})`);
 
@@ -86,9 +94,40 @@ function checkInvariants(state, step) {
   }
 }
 
-async function waitForServer(url, timeoutMs = 10_000) {
+function countConsoleErrors(consoleOut) {
+  const lines = String(consoleOut || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  const errLines = lines.filter((l) => /^\[ERROR\]|^Error\b/i.test(l));
+  const nonWsErrLines = errLines.filter((l) => !/\/api\/mp\b|WebSocket/i.test(l));
+  const summary = String(consoleOut || '').match(/Errors:\s*(\d+)/);
+  if (summary) {
+    const reported = Number(summary[1]);
+    // If individual error lines are present and all are offline WS noise, ignore them;
+    // otherwise trust the summary count so summary-only failures are never masked.
+    if (errLines.length > 0 && nonWsErrLines.length === 0 && errLines.length >= reported) return 0;
+    return Math.max(reported, nonWsErrLines.length);
+  }
+  return nonWsErrLines.length;
+}
+
+function assertPortFree(targetPort) {
+  return new Promise((resolve, reject) => {
+    const tester = net.createServer();
+    tester.once('error', (err) => {
+      reject(new Error(`Port ${targetPort} is already in use (${err.code || err.message}); pass a free --port or --url`));
+    });
+    tester.once('listening', () => {
+      tester.close(() => resolve());
+    });
+    tester.listen(targetPort, '127.0.0.1');
+  });
+}
+
+async function waitForServer(url, proc = null, timeoutMs = 10_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    if (proc && proc.exitCode !== null) {
+      throw new Error(`Preview server exited early with code ${proc.exitCode}`);
+    }
     try {
       const res = await fetch(url);
       if (res.ok) return;
@@ -109,19 +148,67 @@ async function waitForApp(timeoutMs = 35_000) {
   throw new Error('Timed out waiting for window.__pintaInfo / window.__pintaState');
 }
 
+async function runSelfTests() {
+  const base = {
+    phase: 'playing',
+    playerPos: { x: 0, z: 0 },
+    playerYaw: 0,
+    cameraYaw: 0,
+    buzz: 0,
+    hangover: 0,
+    hp: 100,
+    maxHp: 100,
+    heat: 0,
+    cash: 50,
+    bankBalance: 300,
+  };
+  checkInvariants(base, 0);
+  assert.throws(() => checkInvariants({ ...base, hangover: -1 }, 1), /hangover out of range/);
+  assert.throws(() => checkInvariants({ ...base, hangover: 101 }, 1), /hangover out of range/);
+  assert.throws(() => checkInvariants({ ...base, heat: -0.1 }, 1), /heat out of range/);
+  assert.throws(() => checkInvariants({ ...base, heat: 5.5 }, 1), /heat out of range/);
+
+  assert.equal(countConsoleErrors('Errors: 0'), 0);
+  assert.equal(countConsoleErrors('Errors: 2'), 2);
+  assert.equal(countConsoleErrors('[ERROR] boom'), 1);
+  assert.equal(countConsoleErrors('Errors: 1\n[ERROR] WebSocket connection to ws://127.0.0.1/api/mp failed'), 0);
+  assert.equal(countConsoleErrors('Errors: 2\n[ERROR] WebSocket failed\n[ERROR] TypeError: bad'), 2);
+
+  // Busy-port detection and early server-exit detection.
+  const blocker = net.createServer();
+  await new Promise((resolve) => blocker.listen(0, '127.0.0.1', resolve));
+  const busyPort = blocker.address().port;
+  try {
+    await assert.rejects(() => assertPortFree(busyPort), /already in use/);
+  } finally {
+    await new Promise((resolve) => blocker.close(resolve));
+  }
+  await assertPortFree(busyPort);
+  const deadProc = { exitCode: 1 };
+  await assert.rejects(() => waitForServer(`http://127.0.0.1:${busyPort}`, deadProc, 500), /exited early/);
+
+  console.log('[ok] fuzz self-tests passed');
+}
+
 const MOVE_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD'];
 const ACTION_KEYS = ['KeyE', 'KeyG', 'KeyB', 'KeyP', 'KeyV', 'Escape', 'Enter', 'Space'];
 
 async function main() {
+  if (isSelfTest) {
+    await runSelfTests();
+    return;
+  }
+
   let serverProc = null;
   const url = providedUrl || `http://127.0.0.1:${port}`;
   if (!providedUrl) {
     assert.ok(fs.existsSync(path.join(DIST_DIR, 'index.html')), 'game/dist missing — run `npm run build` first');
+    await assertPortFree(port);
     serverProc = spawn('npx', ['vite', 'preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort', '--bypass-lock'], {
       cwd: GAME_DIR,
       stdio: 'ignore',
     });
-    await waitForServer(url);
+    await waitForServer(url, serverProc);
   }
 
   try {
@@ -132,6 +219,7 @@ async function main() {
     await waitForApp();
     pwEval('document.getElementById("play-btn")?.click()');
     await new Promise((r) => setTimeout(r, 400));
+    assert.equal(pwEval('window.__pintaState().phase'), 'playing', 'game did not start after clicking play');
 
     // Run the fuzz loop inside a single browser session call to avoid per-step CLI startup cost.
     const entries = parsePwResult(
@@ -191,11 +279,8 @@ async function main() {
     }
 
     const consoleOut = pw('console', 'error');
-    const errLines = consoleOut
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => /^\[ERROR\]|^Error\b/i.test(l) && !/\/api\/mp\b|WebSocket/i.test(l));
-    assert.equal(errLines.length, 0, `unexpected console errors:\n${errLines.join('\n')}`);
+    const errorCount = countConsoleErrors(consoleOut);
+    assert.equal(errorCount, 0, `unexpected console errors (${errorCount}):\n${consoleOut}`);
 
     console.log(
       `[ok] fuzz passed (steps=${steps}, seed=${seed}, phases=${[...phaseSet].sort().join(',')}, pos=${lastState.playerPos.x},${lastState.playerPos.z}, consoleErrors=0)`
@@ -206,7 +291,11 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+export { assertPortFree, checkInvariants, countConsoleErrors, waitForServer };
+
+if (process.argv[1] && path.resolve(process.argv[1]) === SCRIPT_PATH) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}
