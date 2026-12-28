@@ -83,6 +83,12 @@ export function barDanceStartPos(playerPos) {
   };
 }
 
+export function getPlayerLookTargetY({ isCrawling = false, seatedSeat = null, dancingOnBar = false } = {}) {
+  if (isCrawling) return 0.52;
+  if (seatedSeat) return 1.18;
+  return dancingOnBar ? 1.56 + BAR_TOP_Y : 1.56;
+}
+
 export function buildBarStools(layout) {
   const seats = createBarStoolSeats(layout);
   const seatMap = new Map(seats.map((s) => [s.id, s]));

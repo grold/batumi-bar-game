@@ -40,6 +40,7 @@ import {
   BAR_TOP_Y,
   barDanceStartPos,
   clampToBarTop,
+  getPlayerLookTargetY,
   isInBarZone,
   nearestBarStool,
 } from './bar_stools.js';
@@ -4864,7 +4865,11 @@ export class GameSimulation {
   _updateNpcHeadLookAt(dt) {
     if (!this.npcs || !this.playerPos) return;
     const damp = Math.min(1, dt * 5.2);
-    const playerEyeY = this.isCrawling ? 0.52 : this.seatedSeat ? 1.18 : 1.56;
+    const playerEyeY = getPlayerLookTargetY({
+      isCrawling: this.isCrawling,
+      seatedSeat: this.seatedSeat,
+      dancingOnBar: this.dancingOnBar,
+    });
     const parentQ = new THREE.Quaternion();
     const animWorldQ = new THREE.Quaternion();
     const yawQ = new THREE.Quaternion();
@@ -4892,7 +4897,7 @@ export class GameSimulation {
         if (Math.abs(diff) < 1.85) {
           targetYaw = THREE.MathUtils.clamp(diff, -0.66, 0.66);
           const dy = playerEyeY - (npc.id === 'npc_jukebox' ? 1.48 : 1.60);
-          targetPitch = THREE.MathUtils.clamp(Math.atan2(dy, dist), -0.28, 0.24);
+          targetPitch = THREE.MathUtils.clamp(Math.atan2(dy, dist), -0.28, 0.42);
         }
       }
       npc.lookYaw += (targetYaw - npc.lookYaw) * damp;
