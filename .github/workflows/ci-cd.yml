@@ -50,7 +50,7 @@ jobs:
         run: npm run verify -- --static-only
 
       - name: Run hygiene & doc-freshness checks
-        run: node scripts/hygiene.mjs
+        run: node scripts/hygiene.mjs --self-test && node scripts/hygiene.mjs
 
   container:
     name: Build & smoke-test container

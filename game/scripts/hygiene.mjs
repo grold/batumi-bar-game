@@ -1,5 +1,7 @@
 #!/usr/bin/env node
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -23,11 +25,13 @@ function stripFencedCode(md) {
 }
 
 function stripStandaloneInlineCode(line) {
-  // Replace inline code spans outside markdown link labels so [`file.md`](file.md) stays checked
-  // while `[example](missing.md)` is ignored.
+  // Replace inline code spans outside markdown link labels so [`file.md`](file.md)
+  // and [see `file.md`](file.md) stay checked while `[example](missing.md)` is ignored.
   let out = '';
+  let bracketDepth = 0;
   for (let i = 0; i < line.length; ) {
-    if (line[i] === '`') {
+    const ch = line[i];
+    if (ch === '`') {
       const start = i;
       while (i < line.length && line[i] === '`') i++;
       const ticks = line.slice(start, i);
@@ -37,11 +41,14 @@ function stripStandaloneInlineCode(line) {
         break;
       }
       const next = end + ticks.length;
-      const inLinkLabel = start > 0 && line[start - 1] === '[' && line[next] === ']';
+      const inLinkLabel = bracketDepth > 0;
       out += inLinkLabel ? line.slice(start + ticks.length, end) : '';
       i = next;
     } else {
-      out += line[i++];
+      if (ch === '[') bracketDepth++;
+      else if (ch === ']' && bracketDepth > 0) bracketDepth--;
+      out += ch;
+      i++;
     }
   }
   return out;
@@ -61,12 +68,29 @@ function extractMarkdownTargets(raw) {
 
   // Reference definitions: [ref]: dest "optional title"
   const defs = new Map();
-  for (const m of text.matchAll(/^[ ]{0,3}\[([^\]]+)\]:\s*(?:<([^>]+)>|(\S+))/gm)) {
-    defs.set(m[1].trim().toLowerCase(), m[2] ?? m[3]);
+  const defLines = new Set();
+  for (const [idx, line] of text.split('\n').entries()) {
+    const dm = line.match(/^[ ]{0,3}\[([^\]]+)\]:\s*(?:<([^>]+)>|(\S+))/);
+    if (dm) {
+      defs.set(dm[1].trim().toLowerCase(), dm[2] ?? dm[3]);
+      defLines.add(idx);
+    }
   }
-  // Used reference links: [label][ref] or collapsed [ref][]
-  for (const m of text.matchAll(/\[([^\]]+)\]\[([^\]]*)\]/g)) {
+
+  const body = text.split('\n').filter((_, idx) => !defLines.has(idx)).join('\n');
+  // Full/collapsed reference links: [label][ref] or [ref][]
+  const consumed = new Set();
+  for (const m of body.matchAll(/\[([^\]]+)\]\[([^\]]*)\]/g)) {
     const key = (m[2] || m[1]).trim().toLowerCase();
+    if (defs.has(key)) {
+      targets.push(defs.get(key));
+      consumed.add(m.index);
+    }
+  }
+  // Shortcut reference links: [ref] not preceded by ] and not followed by (, [, or :
+  for (const m of body.matchAll(/(?<!\])\[([^\]]+)\](?![([:])/g)) {
+    if (consumed.has(m.index)) continue;
+    const key = m[1].trim().toLowerCase();
     if (defs.has(key)) targets.push(defs.get(key));
   }
   return targets;
@@ -94,6 +118,114 @@ function findBrokenLinks(mdFile, content) {
     else if (!fs.existsSync(res.resolved)) found.push(`broken link -> ${rawTarget}`);
   }
   return { checked: targets.length, broken: found };
+}
+
+function walkTextFiles(rootDir, target) {
+  const full = path.join(rootDir, target);
+  if (!fs.existsSync(full)) return [];
+  const stat = fs.statSync(full);
+  if (stat.isFile()) return [full];
+  const out = [];
+  for (const entry of fs.readdirSync(full, { withFileTypes: true })) {
+    if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === '.git') continue;
+    const child = path.join(target, entry.name);
+    if (entry.isDirectory()) out.push(...walkTextFiles(rootDir, child));
+    else if (/\.(js|mjs|css|html|json|md|yml|yaml|py|sh)$/.test(entry.name)) {
+      out.push(path.join(rootDir, child));
+    }
+  }
+  return out;
+}
+
+function findPersonalPathHits(rootDir, skipFile = null) {
+  // shortcut: excludes blender/scripts/ until hardcoded path in 17_import_grold_bartender.py is fixed.
+  const scanTargets = [
+    'game',
+    'docs',
+    '.greptile',
+    '.github',
+    'start.sh',
+    'Dockerfile',
+    'README.md',
+    'AGENTS.md',
+    'blender/live_bridge.py',
+    'blender/send.py',
+  ];
+  const patterns = [
+    { label: 'hardcoded home path', re: /\/home\/[a-zA-Z0-9._-]+\// },
+    { label: 'hardcoded LAN IP', re: /\b192\.168\.\d+\.\d+\b/ },
+    { label: 'hardcoded personal WAN IP', re: /\b78\.85\.\d+\.\d+\b/ },
+    { label: 'hardcoded personal hostname', re: /\bcrazedns\b/i },
+  ];
+  const files = scanTargets
+    .flatMap((t) => walkTextFiles(rootDir, t))
+    .filter((f) => !skipFile || path.resolve(f) !== path.resolve(skipFile));
+  const hits = [];
+  for (const file of files) {
+    const lines = fs.readFileSync(file, 'utf8').split('\n');
+    lines.forEach((line, idx) => {
+      for (const { label, re } of patterns) {
+        if (re.test(line)) {
+          hits.push(`${path.relative(rootDir, file)}:${idx + 1}: ${label}`);
+        }
+      }
+    });
+  }
+  return { filesScanned: files.length, hits };
+}
+
+function runSelfTests() {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hygiene-test-'));
+  try {
+    fs.writeFileSync(path.join(tmp, 'ok.md'), 'ok');
+    fs.writeFileSync(path.join(tmp, 'my file.md'), 'ok');
+    const mdPath = path.join(tmp, 'README.md');
+
+    // Code-formatted labels (full and mixed) stay checked; standalone inline code is skipped.
+    let r = findBrokenLinks(
+      mdPath,
+      '[`missing.md`](missing.md) [see `missing2.md`](missing2.md) and `[ex](ignored.md)`'
+    );
+    assert.deepEqual(r.broken, ['broken link -> missing.md', 'broken link -> missing2.md']);
+
+    // Link titles, angle brackets, and full/collapsed/shortcut reference links.
+    r = findBrokenLinks(
+      mdPath,
+      '[ok](ok.md "Title") [bad](nope.md \'T\') [sp](<my file.md>) [ref][r1] [c][] [s]\n\n[r1]: ref-miss.md\n[c]: ok.md\n[s]: short-miss.md'
+    );
+    assert.deepEqual(r.broken, ['broken link -> nope.md', 'broken link -> ref-miss.md', 'broken link -> short-miss.md']);
+
+    // Both backtick and tilde fences are ignored.
+    r = findBrokenLinks(mdPath, '```md\n[a](fake1.md)\n```\n~~~md\n[b](fake2.md)\n~~~\n[ok](ok.md)');
+    assert.deepEqual(r.broken, []);
+
+    // Percent-encoded paths decode properly; malformed escapes fail clearly.
+    r = findBrokenLinks(mdPath, '[sp](my%20file.md) [bad](%E0%A4%A)');
+    assert.equal(r.broken.length, 1);
+    assert.match(r.broken[0], /malformed URL encoding/);
+
+    // Recursive game/ scan catches root HTML, CSS, and public JSON while skipping dist/ and node_modules/.
+    fs.mkdirSync(path.join(tmp, 'game', 'public'), { recursive: true });
+    fs.mkdirSync(path.join(tmp, 'game', 'dist'), { recursive: true });
+    fs.mkdirSync(path.join(tmp, 'game', 'node_modules', 'pkg'), { recursive: true });
+    const fakeHome = ['/ho', 'me/alice/secret'].join('');
+    fs.writeFileSync(path.join(tmp, 'game', 'index.html'), `<a href="${fakeHome}">x</a>`);
+    fs.writeFileSync(path.join(tmp, 'game', 'style.css'), `/* ${fakeHome} */`);
+    fs.writeFileSync(path.join(tmp, 'game', 'public', 'bar_layout.json'), `{"p":"${fakeHome}"}`);
+    fs.writeFileSync(path.join(tmp, 'game', 'dist', 'bundle.js'), fakeHome);
+    fs.writeFileSync(path.join(tmp, 'game', 'node_modules', 'pkg', 'index.js'), fakeHome);
+    const scan = findPersonalPathHits(tmp);
+    assert.equal(scan.filesScanned, 3);
+    assert.deepEqual(scan.hits, [
+      'game/index.html:1: hardcoded home path',
+      'game/public/bar_layout.json:1: hardcoded home path',
+      'game/style.css:1: hardcoded home path',
+    ]);
+
+    console.log('[ok] hygiene self-tests passed');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 }
 
 const errors = [];
@@ -162,64 +294,21 @@ function checkMarkdownLinks() {
   }
 }
 
-function walkTextFiles(target) {
-  const full = path.join(REPO_ROOT, target);
-  if (!fs.existsSync(full)) return [];
-  const stat = fs.statSync(full);
-  if (stat.isFile()) return [full];
-  const out = [];
-  for (const entry of fs.readdirSync(full, { withFileTypes: true })) {
-    if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === '.git') continue;
-    const child = path.join(target, entry.name);
-    if (entry.isDirectory()) out.push(...walkTextFiles(child));
-    else if (/\.(js|mjs|css|html|json|md|yml|yaml|py|sh)$/.test(entry.name)) {
-      out.push(path.join(REPO_ROOT, child));
-    }
-  }
-  return out;
-}
-
 function checkNoPersonalPathsOrHosts() {
-  // shortcut: excludes blender/scripts/ until hardcoded path in 17_import_grold_bartender.py is fixed.
-  const scanTargets = [
-    'game',
-    'docs',
-    '.greptile',
-    '.github',
-    'start.sh',
-    'Dockerfile',
-    'README.md',
-    'AGENTS.md',
-    'blender/live_bridge.py',
-    'blender/send.py',
-  ];
-  const patterns = [
-    { label: 'hardcoded home path', re: /\/home\/[a-zA-Z0-9._-]+\// },
-    { label: 'hardcoded LAN IP', re: /\b192\.168\.\d+\.\d+\b/ },
-    { label: 'hardcoded personal WAN IP', re: /\b78\.85\.\d+\.\d+\b/ },
-    { label: 'hardcoded personal hostname', re: /\bcrazedns\b/i },
-  ];
-  const files = scanTargets.flatMap(walkTextFiles).filter((f) => path.resolve(f) !== SCRIPT_PATH);
-  let hits = 0;
-  for (const file of files) {
-    const lines = fs.readFileSync(file, 'utf8').split('\n');
-    lines.forEach((line, idx) => {
-      for (const { label, re } of patterns) {
-        if (re.test(line)) {
-          hits++;
-          errors.push(`${path.relative(REPO_ROOT, file)}:${idx + 1}: ${label}`);
-        }
-      }
-    });
-  }
-  if (hits === 0) {
-    console.log(`[ok] no hardcoded personal paths or hosts (${files.length} files scanned)`);
+  const { filesScanned, hits } = findPersonalPathHits(REPO_ROOT, SCRIPT_PATH);
+  for (const hit of hits) errors.push(hit);
+  if (hits.length === 0) {
+    console.log(`[ok] no hardcoded personal paths or hosts (${filesScanned} files scanned)`);
   }
 }
 
-export { findBrokenLinks };
+export { findBrokenLinks, findPersonalPathHits };
 
 if (process.argv[1] && path.resolve(process.argv[1]) === SCRIPT_PATH) {
+  if (process.argv.includes('--self-test')) {
+    runSelfTests();
+    process.exit(0);
+  }
   checkGreptileJson();
   checkArchitectureModules();
   checkMarkdownLinks();
