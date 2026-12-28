@@ -59,6 +59,16 @@ import {
   detectFootstepSurface,
   resolveJukeboxPos,
 } from '../src/spatial_audio.js';
+import * as THREE from 'three';
+import {
+  CONFETTI_BOUNDS,
+  PHOTO_FOV_BOOTH,
+  PHOTO_FOV_DEFAULT,
+  PHOTO_FOV_ROAM,
+  createConfettiPoolState,
+  createPartyFx,
+  createPhotoModeState,
+} from '../src/party_fx.js';
 
 const GAME_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = path.join(GAME_DIR, 'public');
@@ -365,6 +375,106 @@ function checkSpatialAudio() {
   console.log('[ok] Spatial audio attenuation, pan signs, sea crossfade, surface & NaN safety');
 }
 
+function checkPartyFx() {
+  // 1. Photo Mode pure state helper + FOV targets
+  const photo = createPhotoModeState();
+  assert.equal(photo.isPhotoMode(), false);
+  assert.equal(photo.getTargetFov({ boothId: 'booth_1', isHeroPhoto: true }), PHOTO_FOV_DEFAULT);
+  assert.equal(photo.togglePhotoMode(), true);
+  assert.equal(photo.isPhotoMode(), true);
+  assert.equal(photo.getTargetFov({ boothId: 'booth_1', isHeroPhoto: true }), PHOTO_FOV_BOOTH);
+  assert.equal(photo.getTargetFov(null), PHOTO_FOV_ROAM);
+  assert.equal(photo.setPhotoMode(false), true);
+  assert.equal(photo.isPhotoMode(), false);
+
+  // 2. Confetti pool bounds & reset
+  const pool = createConfettiPoolState(32, CONFETTI_BOUNDS);
+  pool.burst(0, 1.0, 4.2, DEFAULT_LAYOUT.room);
+  assert.equal(pool.active, true);
+  for (let i = 0; i < 60; i++) {
+    pool.step(0.05, true, 0, 1.0, DEFAULT_LAYOUT.room);
+    for (const it of pool.items) {
+      assert.ok(Number.isFinite(it.x) && Number.isFinite(it.y) && Number.isFinite(it.z), 'confetti NaN');
+      assert.ok(it.y >= CONFETTI_BOUNDS.minY - 1e-6 && it.y <= CONFETTI_BOUNDS.maxY + 1e-6, `confetti y out of bounds: ${it.y}`);
+      assert.ok(Math.hypot(it.x, it.z - 1.0) <= CONFETTI_BOUNDS.radius + 1e-4, 'confetti radius exceeded');
+    }
+  }
+  pool.reset();
+  assert.equal(pool.active, false);
+  assert.ok(pool.items.every((it) => it.vx === 0 && it.vy === 0 && it.vz === 0), 'confetti velocities not reset');
+
+  // 3. Shot-glass phase visibility, non-shadow dance lights, and cleanup on brawl/restart
+  const makeMockNpc = (id) => {
+    const root = new THREE.Group();
+    const hand = new THREE.Group();
+    hand.name = 'Hand.R';
+    root.add(hand);
+    return {
+      id,
+      pos: { x: 0, z: 1.0 },
+      actor: { root, isFallback: false, modelOffset: Math.PI },
+      partyTimer: 10,
+      partyPhase: 'gather',
+      partyDrinkTimer: 0,
+      brawlState: null,
+    };
+  };
+  const mockNpcs = [makeMockNpc('npc_regular'), makeMockNpc('npc_buddy')];
+  const partyDrinkCalls = new Map();
+  const mockNpcProps = {
+    setPartyDrink(id, active) {
+      partyDrinkCalls.set(id, Boolean(active));
+    },
+  };
+  const scene = new THREE.Scene();
+  const fx = createPartyFx(scene, { npcs: mockNpcs, npcProps: mockNpcProps, room: DEFAULT_LAYOUT.room });
+  for (const light of fx.getState().lights) {
+    assert.equal(light.castShadow, false, 'party dance lights must not cast shadows');
+  }
+
+  // gather -> no shot glasses, no dance
+  fx.update(0.05, { time: 1, npcs: mockNpcs, partyActive: true, phase: 'playing' });
+  assert.deepEqual(fx.getState().activeShots, []);
+  assert.equal(fx.getState().dancing, false);
+
+  // drink -> shot glasses attached & npc_props notified
+  mockNpcs[0].partyPhase = 'drink';
+  mockNpcs[0].partyDrinkTimer = 1.8;
+  fx.update(0.05, { time: 2, npcs: mockNpcs, partyActive: true, phase: 'playing' });
+  assert.deepEqual(fx.getState().activeShots, ['npc_regular']);
+  assert.equal(partyDrinkCalls.get('npc_regular'), true);
+  assert.equal(mockNpcs[0].actor.root.children[0].children.length, 1, 'shot glass should be mounted in Hand.R');
+
+  // dance -> shot glass detached & npc_props restored; lights & confetti active
+  mockNpcs[0].partyPhase = 'dance';
+  mockNpcs[1].partyPhase = 'dance';
+  fx.update(0.1, { time: 3, npcs: mockNpcs, partyActive: true, phase: 'playing', beatEnergy: 0.7 });
+  assert.deepEqual(fx.getState().activeShots, []);
+  assert.equal(partyDrinkCalls.get('npc_regular'), false);
+  assert.equal(mockNpcs[0].actor.root.children[0].children.length, 0, 'shot glass should detach on leaving drink');
+  assert.equal(fx.getState().dancing, true);
+  assert.equal(fx.getState().confettiActive, true);
+  assert.ok(fx.getState().lightIntensity > 0, 'dance spot should illuminate');
+
+  // brawl -> immediate cleanup of shots, lights, confetti
+  mockNpcs[0].partyPhase = 'drink';
+  fx.update(0.05, { time: 4, npcs: mockNpcs, partyActive: true, phase: 'playing' });
+  assert.deepEqual(fx.getState().activeShots, ['npc_regular']);
+  fx.update(0.05, { time: 4.1, npcs: mockNpcs, partyActive: true, brawlActive: true, phase: 'playing' });
+  assert.deepEqual(fx.getState().activeShots, []);
+  assert.equal(partyDrinkCalls.get('npc_regular'), false);
+  assert.equal(fx.getState().dancing, false);
+  assert.equal(fx.getState().confettiActive, false);
+  assert.equal(fx.getState().lightIntensity, 0);
+
+  // restart reset clears photo mode as well
+  assert.equal(fx.togglePhotoMode(), true);
+  fx.reset({ clearPhoto: true });
+  assert.equal(fx.isPhotoMode(), false);
+  fx.dispose();
+  console.log('[ok] Party FX shot glasses, non-shadow dance lights, confetti pool, and Photo Mode');
+}
+
 function pw(...pwArgs) {
   return execFileSync('playwright-cli', [`-s=${SESSION}`, ...pwArgs], {
     encoding: 'utf8',
@@ -485,6 +595,40 @@ async function runSmokeTest() {
     assert.ok(Number.isFinite(afterPunch.playerPos.x) && Number.isFinite(afterPunch.playerPos.z), 'playerPos NaN after punch');
     pwScreenshot(path.join(shotsDir, '02_playing.png'));
 
+    // Toggle Photo Mode via P: hides HUD chrome cleanly, Esc exits back to playing
+    pw('press', 'KeyP');
+    await new Promise((r) => setTimeout(r, 250));
+    const photoCheck = pwEval(`(() => {
+      const root = document.getElementById('game-root');
+      const hud = document.getElementById('hud');
+      const chip = document.getElementById('photo-exit-chip');
+      return {
+        statePhoto: window.__pintaState().photoMode,
+        hasClass: root.classList.contains('photo-mode'),
+        hudDisplay: getComputedStyle(hud).display,
+        chipDisplay: getComputedStyle(chip).display,
+      };
+    })()`);
+    assert.equal(photoCheck.statePhoto, true, 'photoMode state should be true after KeyP');
+    assert.equal(photoCheck.hasClass, true, '#game-root should have photo-mode class');
+    assert.equal(photoCheck.hudDisplay, 'none', '#hud should be hidden in Photo Mode');
+    assert.notEqual(photoCheck.chipDisplay, 'none', '#photo-exit-chip should be visible in Photo Mode');
+    pwScreenshot(path.join(shotsDir, '03_photo_mode.png'));
+
+    pw('press', 'Escape');
+    await new Promise((r) => setTimeout(r, 200));
+    const afterExit = pwEval(`(() => ({
+      phase: window.__pintaState().phase,
+      statePhoto: window.__pintaState().photoMode,
+      hasClass: document.getElementById('game-root').classList.contains('photo-mode'),
+      hudDisplay: getComputedStyle(document.getElementById('hud')).display,
+    }))()`);
+    assert.equal(afterExit.phase, 'playing', 'Esc from Photo Mode should return to playing, not pause');
+    assert.equal(afterExit.statePhoto, false, 'photoMode should clear on Esc');
+    assert.equal(afterExit.hasClass, false, 'photo-mode class should be removed on Esc');
+    assert.notEqual(afterExit.hudDisplay, 'none', '#hud should be restored on exiting Photo Mode');
+    console.log('[ok] Photo Mode toggled via P, hid HUD, exited cleanly on Esc');
+
     const consoleOut = pw('console', 'error');
     const errorsMatch = consoleOut.match(/Errors:\s*(\d+)/);
     const errorCount = errorsMatch ? Number(errorsMatch[1]) : (consoleOut.includes('[ERROR]') ? 1 : 0);
@@ -504,6 +648,7 @@ checkHeroBoothPrompt();
 checkBarStoolsAndDance();
 checkLoadingTracker();
 checkSpatialAudio();
+checkPartyFx();
 if (!staticOnly) {
   await runSmokeTest();
 }

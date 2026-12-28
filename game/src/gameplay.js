@@ -71,6 +71,7 @@ export class GameSimulation {
     mediaScreens = null,
     multiplayer = null,
     touch = null,
+    partyFx = null,
   }) {
     this.layout = layout;
     this.player = player; // { root, handSocket, height, anim, isFallback, modelOffset }
@@ -87,6 +88,7 @@ export class GameSimulation {
     this.mediaScreens = mediaScreens;
     this.multiplayer = multiplayer;
     this.touch = touch;
+    this.partyFx = partyFx;
     this.seatedSeat = null;
     this.dancingOnBar = false;
     this.barDanceHeatToast = false;
@@ -202,6 +204,9 @@ export class GameSimulation {
       mpPlayers: this.multiplayer ? this.multiplayer.getRemotePlayers().length : 0,
       outside: this.boulevard ? this.boulevard.isOutside(this.playerPos) : false,
       partyActive: this.partyTimer > 0,
+      partyDancing: Boolean(this.partyFx?.getState?.().dancing),
+      partyShots: this.partyFx ? this.partyFx.getState().activeShots : [],
+      photoMode: Boolean(this.partyFx?.isPhotoMode?.()),
       heat: Number(this.heat.toFixed(2)),
       stars: Math.floor(this.heat),
       pintsOrdered: this.pintsOrdered,
@@ -286,6 +291,8 @@ export class GameSimulation {
       npc.partySlot = null;
     }
     this.partyTimer = 0;
+    this.partyFx?.reset({ clearPhoto: true });
+    this.hud.setPhotoMode(false);
     this.bouncerChasing = false;
     this.focusOverride = null;
     this.bubbles = [];
@@ -303,9 +310,26 @@ export class GameSimulation {
     this.hud.pushToast('FRESH TAB • ROUND TWO', 'success', 2.4);
   }
 
+  setPhotoMode(active) {
+    if (!this.partyFx) {
+      this.hud.setPhotoMode(false);
+      return false;
+    }
+    const next = Boolean(active) && this.phase === 'playing';
+    const result = this.partyFx.setPhotoMode(next);
+    this.hud.setPhotoMode(result);
+    return result;
+  }
+
+  togglePhotoMode() {
+    if (this.phase !== 'playing') return false;
+    return this.setPhotoMode(!this.partyFx?.isPhotoMode?.());
+  }
+
   pauseGame() {
     if (this.phase !== 'playing') return;
     if (document.pointerLockElement) document.exitPointerLock?.();
+    this.setPhotoMode(false);
     this.keys.clear();
     this.setBlocking(false);
     this.phase = 'paused';
@@ -536,6 +560,7 @@ export class GameSimulation {
 
     if (code === 'Escape') {
       if (this.phase === 'menu') this.closeMenu();
+      else if (this.phase === 'playing' && this.partyFx?.isPhotoMode?.()) this.setPhotoMode(false);
       else if (this.phase === 'playing') this.pauseGame();
       else if (this.phase === 'paused') this.resumeGame();
       return;
@@ -559,6 +584,8 @@ export class GameSimulation {
 
     if (code === 'KeyE' && !e.repeat) {
       this.triggerInteract();
+    } else if (code === 'KeyP' && !e.repeat) {
+      this.togglePhotoMode();
     } else if ((code === 'KeyF' || code === 'Space') && !e.repeat) {
       this.drinkSip();
     } else if (code === 'KeyH' && !e.repeat) {
@@ -911,6 +938,14 @@ export class GameSimulation {
     this.wastingKind = kind;
     this.koBy = koBy || '';
     this.wastingTimer = 0;
+    this.partyTimer = 0;
+    for (const npc of this.npcs) {
+      npc.partyTimer = 0;
+      npc.partyPhase = null;
+      npc.partySlot = null;
+    }
+    this.partyFx?.reset({ clearPhoto: true });
+    this.hud.setPhotoMode(false);
     this.phase = 'wasting';
     this.sound.playEndDrop('wasted');
     this.hud.setPhase('wasting');
@@ -926,6 +961,14 @@ export class GameSimulation {
     this.sound.restoreMusic();
     this.standUp(true);
     this.brawl?.reset();
+    this.partyTimer = 0;
+    for (const npc of this.npcs) {
+      npc.partyTimer = 0;
+      npc.partyPhase = null;
+      npc.partySlot = null;
+    }
+    this.partyFx?.reset({ clearPhoto: true });
+    this.hud.setPhotoMode(false);
     resetRagdollPose(this.player);
     this.clearHeldDrink();
     this.keys.clear();
@@ -960,6 +1003,14 @@ export class GameSimulation {
     if (document.pointerLockElement) document.exitPointerLock?.();
     this.standUp(true);
     this.setBlocking(false);
+    this.partyTimer = 0;
+    for (const npc of this.npcs) {
+      npc.partyTimer = 0;
+      npc.partyPhase = null;
+      npc.partySlot = null;
+    }
+    this.partyFx?.reset({ clearPhoto: true });
+    this.hud.setPhotoMode(false);
     this.phase = kind;
     this.keys.clear();
     this.sound.playEndDrop(kind);
@@ -1767,6 +1818,20 @@ export class GameSimulation {
         swatch: '#6d2530',
         badge: 'CHAT',
         onSelect: () => this._openNpcMenu(alexey),
+      });
+    }
+
+    if (this.partyFx) {
+      options.push({
+        title: 'Photo Mode',
+        subtitle: 'Hide the HUD for a clean Booth #2 postcard (P / Esc to exit)',
+        swatch: '#f2be60',
+        badge: 'PHOTO',
+        badgeClass: 'gold',
+        onSelect: () => {
+          this.closeMenu();
+          this.setPhotoMode(true);
+        },
       });
     }
 
@@ -2945,6 +3010,10 @@ export class GameSimulation {
       if (b.ttl <= 0) this.bubbles.splice(i, 1);
     }
 
+    if (this.phase !== 'playing' && this.partyFx?.isPhotoMode?.()) {
+      this.setPhotoMode(false);
+    }
+
     if (this.phase === 'title') {
       this.titleOrbitAngle += dt * 0.28;
       this.player.anim.play('Idle', { fade: 0.25 });
@@ -3024,6 +3093,47 @@ export class GameSimulation {
     }
     this.boulevard?.update(this.time, isOutside, this.hangover / 100);
     this._updateSpatialAudio(dt, isOutside);
+
+    const brawlState = this.brawl ? this.brawl.getState() : null;
+    const brawlActive = Boolean(
+      brawlState &&
+        (brawlState.activeFighters.length > 0 || brawlState.bystandersRecording.length > 0)
+    );
+    if (brawlActive || this.bouncerChasing) {
+      this.partyTimer = 0;
+      for (const npc of this.npcs) {
+        npc.partyTimer = 0;
+        npc.partyPhase = null;
+        npc.partySlot = null;
+      }
+    }
+    if (this.partyFx) {
+      let partySumX = 0;
+      let partySumZ = 0;
+      let partyCount = 0;
+      for (const npc of this.npcs) {
+        if ((npc.partyTimer || 0) > 0 && npc.partyPhase) {
+          partySumX += npc.pos.x;
+          partySumZ += npc.pos.z;
+          partyCount += 1;
+        }
+      }
+      const partyCenter =
+        partyCount > 0
+          ? { x: partySumX / partyCount, z: partySumZ / partyCount }
+          : { x: this.playerPos.x, z: this.playerPos.z };
+      this.partyFx.update(dt, {
+        time: this.time,
+        npcs: this.npcs,
+        partyActive: this.partyTimer > 0,
+        brawlActive,
+        bouncerChasing: this.bouncerChasing,
+        phase: this.phase,
+        partyCenter,
+        beatEnergy: this.sound?.beatEnergy || 0,
+        room: this.layout.room,
+      });
+    }
 
     if (this.phase !== 'wasted' && this.phase !== 'busted') {
       this._syncTransforms(dt);
@@ -3640,6 +3750,14 @@ export class GameSimulation {
   }
 
   _updateFollowCamera(dt) {
+    if (this.partyFx) {
+      const targetFov = this.partyFx.getPhotoTargetFov(this.seatedSeat);
+      if (Math.abs(this.camera.fov - targetFov) > 0.02) {
+        this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 7.5));
+        this.camera.updateProjectionMatrix();
+      }
+    }
+
     // Photo-angle camera override when sitting in a booth (especially Hero Booth #2!)
     if (this.seatedSeat?.camera && !this.focusOverride) {
       const targetPos = new THREE.Vector3(...this.seatedSeat.camera.pos);

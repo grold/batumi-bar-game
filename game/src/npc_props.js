@@ -1329,7 +1329,7 @@ function isRightName(n) {
   return n.endsWith('.r') || n.endsWith('_r') || n.endsWith('.r.001') || n.includes('right');
 }
 
-function resolveAttachmentSlot(actor, slot) {
+export function resolveAttachmentSlot(actor, slot) {
   const root = actor?.root;
   if (!root) return null;
 
@@ -1493,6 +1493,7 @@ export function attachNpcProps(npcs) {
       id,
       actor,
       mode: 'normal',
+      partyDrink: false,
       normalProps: [],
       secondaryProps: [], // stays visible during 'record' (e.g. Mikhail's draped bar towel)
       recordProp: null,
@@ -1568,12 +1569,23 @@ export function attachNpcProps(npcs) {
 
   function applyVisibility(entry) {
     const isRecord = entry.mode === 'record';
+    const isPartyDrink = !isRecord && Boolean(entry.partyDrink);
     for (const np of entry.normalProps) {
-      np.anchor.visible = !isRecord;
+      np.anchor.visible = !isRecord && !isPartyDrink;
     }
     if (entry.recordProp) {
       entry.recordProp.anchor.visible = isRecord;
     }
+  }
+
+  function setPartyDrink(npcId, active) {
+    if (disposed || !npcId) return;
+    const entry = entries.get(npcId);
+    if (!entry) return;
+    const next = Boolean(active);
+    if (Boolean(entry.partyDrink) === next) return;
+    entry.partyDrink = next;
+    applyVisibility(entry);
   }
 
   function setBystanderMode(npcId, mode) {
@@ -1719,6 +1731,7 @@ export function attachNpcProps(npcs) {
 
   return {
     setBystanderMode,
+    setPartyDrink,
     update,
     dispose,
   };
