@@ -58,6 +58,19 @@ blender blender/bar_game.blend -P blender/live_bridge.py
   ```
 - Keep commits atomic and scoped to one feature/fix each.
 
+## GitHub Issues & Pull Requests
+
+Before creating a new issue or opening a new PR, always check existing issues and pull requests (open and closed) in this repository to avoid duplicates and build on prior context:
+
+```bash
+gh issue list --state all --search "<keywords>"
+gh pr list --state all --search "<keywords>"
+```
+
+- When in doubt, also scan recent issues/PRs without `--search` (`gh issue list --state all --limit 50`, `gh pr list --state all --limit 50`) in case related work uses different wording.
+- Check `git worktree list` and `git branch -a` when starting feature work so you do not duplicate an in-progress branch that does not have a PR yet.
+- If a matching issue or PR already exists, comment on, update, or cross-reference it instead of posting a duplicate.
+
 ## Parallel Agent Isolation
 
 Other agents may be building, previewing, or Playwright-testing this game on the same machine. Before starting any server, browser, Blender session, or live restart, inspect what is already running and keep your work on unused resources.
