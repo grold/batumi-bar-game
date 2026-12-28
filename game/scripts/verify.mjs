@@ -6,6 +6,7 @@
  *  3. Runtime smoke (unless --static-only): headless Chromium via playwright-cli
  *     verifying no fallbacks, required clips, movement/punch, render stats,
  *     zero console errors, and screenshots.
+ *     Isolation flags: --port <n>, --session <name>, --url <preview>, --screenshots-dir <dir>.
  */
 
 import assert from 'node:assert/strict';
@@ -56,14 +57,19 @@ const DIST_DIR = path.join(GAME_DIR, 'dist');
 const LAYOUT_PATH = path.join(PUBLIC_DIR, 'bar_layout.json');
 const MAX_GLB_BYTES = 10_000_000;
 const REQUIRED_PLAYER_CLIPS = ['Idle', 'Walk', 'Drink', 'Crawl', 'Punch'];
-const SESSION = 'pinta-verify';
 
 const args = process.argv.slice(2);
 const staticOnly = args.includes('--static-only');
 const urlIdx = args.indexOf('--url');
 const providedUrl = urlIdx >= 0 ? args[urlIdx + 1] : null;
 const shotIdx = args.indexOf('--screenshots-dir');
-const shotsDir = shotIdx >= 0 ? path.resolve(args[shotIdx + 1]) : path.join(os.tmpdir(), 'pinta-verify');
+const sessionIdx = args.indexOf('--session');
+const SESSION = sessionIdx >= 0 ? String(args[sessionIdx + 1] || '') : 'pinta-verify';
+assert.match(SESSION, /^[A-Za-z0-9._-]+$/, `invalid --session '${SESSION}'`);
+const portIdx = args.indexOf('--port');
+const previewPort = portIdx >= 0 ? Number(args[portIdx + 1]) : 4173;
+assert.ok(Number.isInteger(previewPort) && previewPort > 0 && previewPort <= 65535, `invalid --port '${args[portIdx + 1]}'`);
+const shotsDir = shotIdx >= 0 ? path.resolve(args[shotIdx + 1]) : path.join(os.tmpdir(), SESSION);
 
 function near(a, b, tol = 1e-3) {
   return typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= tol;
@@ -279,10 +285,10 @@ async function waitForApp(timeoutMs = 20_000) {
 
 async function runSmokeTest() {
   let serverProc = null;
-  const url = providedUrl || 'http://127.0.0.1:4173';
+  const url = providedUrl || `http://127.0.0.1:${previewPort}`;
   if (!providedUrl) {
     assert.ok(fs.existsSync(path.join(DIST_DIR, 'index.html')), 'game/dist missing — run `npm run build` first');
-    serverProc = spawn('npx', ['vite', 'preview', '--host', '127.0.0.1', '--port', '4173', '--strictPort'], {
+    serverProc = spawn('npx', ['vite', 'preview', '--host', '127.0.0.1', '--port', String(previewPort), '--strictPort', '--bypass-lock'], {
       cwd: GAME_DIR,
       stdio: 'ignore',
     });

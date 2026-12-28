@@ -57,3 +57,30 @@ blender blender/bar_game.blend -P blender/live_bridge.py
   npm run verify                    # Full headless Playwright smoke check
   ```
 - Keep commits atomic and scoped to one feature/fix each.
+
+## Parallel Agent Isolation
+
+Other agents may be building, previewing, or Playwright-testing this game on the same machine. Before starting any server, browser, Blender session, or live restart, inspect what is already running and keep your work on unused resources.
+
+1. Check occupancy first:
+
+   ```bash
+   ss -ltnp | grep -E ':5173|:5174|:5175|:4173|:417[4-9]|:418'
+   pgrep -af 'start.sh|vite|playwright-cli|cliamp-stream|multiplayer-server|blender'
+   git worktree list
+   ```
+
+2. Work in your own git worktree under `~/worktrees/batumi-bar-game/<feature>/`. Do not edit, rebuild, or test inside another agent's worktree or the live `master` checkout while that instance is serving.
+3. Never reuse another agent's preview URL, Playwright session, screenshot directory, or Blender GUI/bridge. Never kill, restart, or attach to a process you did not start.
+4. Leave the public/live game on `5173` / `5174` / `5175` alone unless the user asked you to restart it. Feature testing belongs on a separate preview port.
+5. Default `npm run verify` uses `127.0.0.1:4173`, Playwright session `pinta-verify`, and screenshots `/tmp/pinta-verify`. If any of those are busy, isolate:
+
+   ```bash
+   cd game
+   npm run build
+   npm run verify -- --port 4188 --session pinta-<feature> --screenshots-dir /tmp/pinta-<feature>
+   ```
+
+   Vite also locks one preview per checkout. A second preview in the same `game/` directory fails unless you pass `--bypass-lock`. Prefer a separate worktree; if you must share a checkout with the live `5173` server, start the extra preview with `--bypass-lock --strictPort` on a free port and pass that URL to `--url`. Do not point verify at another agent's server.
+6. `game/vite.config.js` proxies `/api/cliamp` and `/api/mp` to `5174` and `5175`. Smoke verify already mocks cliamp. Start extra MP/cliamp backends only on free ports, and only if you also point your preview at those ports.
+7. The Blender live bridge is a single shared GUI session bound to this repository. If another agent is driving Blender, wait or use a headless `blender --background` run on your own worktree copy. Do not submit scripts into a busy `blender/queue/`.
