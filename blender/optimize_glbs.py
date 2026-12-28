@@ -30,20 +30,29 @@ def _pad4(data: bytes, fill: bytes) -> bytes:
 
 
 def _image_roles(gltf: dict) -> dict[int, set[str]]:
-    tex_to_img = {i: t.get("source") for i, t in enumerate(gltf.get("textures", []))}
+    tex_to_img = {
+        i: (
+            t.get("source")
+            if t.get("source") is not None
+            else (t.get("extensions") or {}).get("EXT_texture_webp", {}).get("source")
+        )
+        for i, t in enumerate(gltf.get("textures", []))
+    }
     roles: dict[int, set[str]] = {i: set() for i in range(len(gltf.get("images", [])))}
     for mat in gltf.get("materials", []):
         pbr = mat.get("pbrMetallicRoughness", {})
-        if "baseColorTexture" in pbr:
-            roles[tex_to_img[pbr["baseColorTexture"]["index"]]].add("baseColor")
-        if "metallicRoughnessTexture" in pbr:
-            roles[tex_to_img[pbr["metallicRoughnessTexture"]["index"]]].add("metalRough")
-        if "normalTexture" in mat:
-            roles[tex_to_img[mat["normalTexture"]["index"]]].add("normal")
-        if "emissiveTexture" in mat:
-            roles[tex_to_img[mat["emissiveTexture"]["index"]]].add("emissive")
-        if "occlusionTexture" in mat:
-            roles[tex_to_img[mat["occlusionTexture"]["index"]]].add("occlusion")
+        for tex_info, role in (
+            (pbr.get("baseColorTexture"), "baseColor"),
+            (pbr.get("metallicRoughnessTexture"), "metalRough"),
+            (mat.get("normalTexture"), "normal"),
+            (mat.get("emissiveTexture"), "emissive"),
+            (mat.get("occlusionTexture"), "occlusion"),
+        ):
+            if not tex_info:
+                continue
+            img_idx = tex_to_img.get(tex_info["index"])
+            if img_idx is not None:
+                roles[img_idx].add(role)
     return roles
 
 
@@ -149,6 +158,7 @@ def _encode_textures_webp(
     quality: int,
     signage_quality: int,
     max_npc_tex: int = 1024,
+    is_npc: bool | None = None,
 ) -> int:
     """Re-encode embedded PNG/JPEG textures to WebP with Pillow (no extra deps).
 
@@ -173,7 +183,8 @@ def _encode_textures_webp(
     bvs = gltf.get("bufferViews", [])
     roles = _image_roles(gltf)
     img_bvs = {im["bufferView"]: idx for idx, im in enumerate(images) if "bufferView" in im}
-    is_npc = in_path.name.startswith("npc_")
+    if is_npc is None:
+        is_npc = in_path.name.startswith("npc_")
 
     new_bin = bytearray()
     converted = 0
@@ -187,9 +198,10 @@ def _encode_textures_webp(
             mime = im.get("mimeType")
             if mime in ("image/png", "image/jpeg"):
                 pil = Image.open(io.BytesIO(chunk))
+                orig_max = max(pil.size)
                 is_data = bool(im_roles & {"normal", "metalRough", "occlusion"})
-                if is_npc and max(pil.size) > max_npc_tex:
-                    scale = max_npc_tex / max(pil.size)
+                if is_npc and orig_max > max_npc_tex:
+                    scale = max_npc_tex / orig_max
                     new_sz = (max(1, int(round(pil.width * scale))), max(1, int(round(pil.height * scale))))
                     pil = pil.resize(new_sz, Image.Resampling.LANCZOS)
                 has_alpha = (
@@ -210,7 +222,7 @@ def _encode_textures_webp(
                         method=5,
                     )
                 wp = buf.getvalue()
-                if len(wp) < len(chunk) or (is_npc and max(Image.open(io.BytesIO(chunk)).size) > max_npc_tex):
+                if len(wp) < len(chunk) or (is_npc and orig_max > max_npc_tex):
                     chunk = wp
                     im["mimeType"] = "image/webp"
                     converted += 1
@@ -231,6 +243,8 @@ def _encode_textures_webp(
         ext_used.append("EXT_texture_webp")
     for tex in gltf.get("textures", []):
         src = tex.get("source")
+        if src is None:
+            src = (tex.get("extensions") or {}).get("EXT_texture_webp", {}).get("source")
         if src is not None and images[src].get("mimeType") == "image/webp":
             tex.setdefault("extensions", {})["EXT_texture_webp"] = {"source": src}
             # Remove base source only if unsupported; keeping source lets loaders without WebP check fallback?
@@ -276,7 +290,9 @@ def optimize_glb_meshopt_webp(
 
         # 2. Encode embedded images to WebP via Pillow BEFORE meshopt so meshopt
         #    computes every EXT_meshopt_compression bufferView offset cleanly!
-        n_webp = _encode_textures_webp(tmp1, tmp2, quality, signage_quality)
+        n_webp = _encode_textures_webp(
+            tmp1, tmp2, quality, signage_quality, is_npc=path.name.startswith("npc_")
+        )
 
         # 3. Compress geometry, skinned weights, AND animations with Meshopt + KHR_mesh_quantization
         subprocess.run(

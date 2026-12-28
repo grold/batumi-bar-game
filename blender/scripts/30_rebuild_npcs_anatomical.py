@@ -148,7 +148,10 @@ def _make_pbr_mat(
         bsdf.inputs["Coat Weight"].default_value = coat
     if alpha < 0.999:
         bsdf.inputs["Alpha"].default_value = alpha
-        m.blend_method = "BLEND" if hasattr(m, "blend_method") else "HASHED"
+        if hasattr(m, "surface_render_method"):
+            m.surface_render_method = "BLENDED"
+        if hasattr(m, "blend_method"):
+            m.blend_method = "BLEND"
 
     img = albedo_img or (_load_tex(albedo_file, "sRGB") if albedo_file else None)
     if img is not None:
@@ -1896,58 +1899,60 @@ def polish_grold() -> None:
     col = bpy.data.collections["NPC_Bartender"]
     arm = bpy.data.objects["Grold_Armature"]
 
-    # 1. Tighten floating T-shirt collar smoothly around neck base
-    collar = bpy.data.objects.get("Casual_TShirtCollar")
-    if collar and collar.type == "MESH":
-        for v in collar.data.vertices:
-            r = math.hypot(v.co.x, v.co.y)
-            if r > 0.062:
-                k = 0.062 / r
-                v.co.x = v.co.x * (0.28 + 0.72 * k)
-                v.co.y = v.co.y * (0.28 + 0.72 * k)
-            v.co.z = 1.448 + (v.co.z - 1.44) * 0.55
-        collar.data.update()
+    # 1-3. One-time geometry cleanup guarded so repeated rebuilds never re-deform Grold
+    if not arm.get("_v2_grold_polished"):
+        collar = bpy.data.objects.get("Casual_TShirtCollar")
+        if collar and collar.type == "MESH":
+            for v in collar.data.vertices:
+                r = math.hypot(v.co.x, v.co.y)
+                if r > 0.062:
+                    k = 0.062 / r
+                    v.co.x = v.co.x * (0.28 + 0.72 * k)
+                    v.co.y = v.co.y * (0.28 + 0.72 * k)
+                v.co.z = 1.448 + (v.co.z - 1.44) * 0.55
+            collar.data.update()
 
-    # 2. Taper boxy pelvis hips cleanly underneath tee hem (no square corners poking out!)
-    pelvis = bpy.data.objects.get("Casual_PantsPelvis")
-    if pelvis and pelvis.type == "MESH":
-        for v in pelvis.data.vertices:
-            if v.co.z > 0.90:
-                t = _smoothstep(0.90, 1.00, v.co.z)
-                v.co.x *= 1.0 - 0.14 * t
-                v.co.y *= 1.0 - 0.12 * t
-            if abs(v.co.x) > 0.155:
-                v.co.x = math.copysign(0.155 + (abs(v.co.x) - 0.155) * 0.45, v.co.x)
-        pelvis.data.update()
+        # 2. Taper boxy pelvis hips cleanly underneath tee hem (no square corners poking out!)
+        pelvis = bpy.data.objects.get("Casual_PantsPelvis")
+        if pelvis and pelvis.type == "MESH":
+            for v in pelvis.data.vertices:
+                if v.co.z > 0.90:
+                    t = _smoothstep(0.90, 1.00, v.co.z)
+                    v.co.x *= 1.0 - 0.14 * t
+                    v.co.y *= 1.0 - 0.12 * t
+                if abs(v.co.x) > 0.155:
+                    v.co.x = math.copysign(0.155 + (abs(v.co.x) - 0.155) * 0.45, v.co.x)
+            pelvis.data.update()
 
-    # 3. Blend upper-arm tops cleanly inside draped shirt sleeves (eliminate hard cut clipping!)
-    for side in ("L", "R"):
-        sgn = 1.0 if side == "L" else -1.0
-        arm_m = bpy.data.objects.get(f"Casual_ArmHand_{side}")
-        slv_m = bpy.data.objects.get(f"Casual_TShirtSleeve_{side}")
-        cuf_m = bpy.data.objects.get(f"Grold_D_SleeveCuff_{side}")
-        if slv_m and slv_m.type == "MESH":
-            for v in slv_m.data.vertices:
-                # Gently round & widen sleeve mouth slightly over upper arm
-                if v.co.z < 1.34 and abs(v.co.x) > 0.22:
-                    cx = sgn * 0.275
-                    cy = 0.015
-                    dx, dy = v.co.x - cx, v.co.y - cy
-                    v.co.x = cx + dx * 1.12
-                    v.co.y = cy + dy * 1.12
-            slv_m.data.update()
-        if cuf_m and cuf_m.type == "MESH":
-            bpy.data.objects.remove(cuf_m, do_unlink=True)
-        if arm_m and arm_m.type == "MESH":
-            for v in arm_m.data.vertices:
-                if v.co.z > 1.24:
-                    t = _smoothstep(1.24, 1.33, v.co.z)
-                    # Tuck upper rim gently inward along sleeve centerline
-                    cx = sgn * (0.272 - 0.045 * t)
-                    cy = 0.018
-                    v.co.x = v.co.x + (cx - v.co.x) * 0.32 * t
-                    v.co.y = v.co.y + (cy - v.co.y) * 0.32 * t
-            arm_m.data.update()
+        # 3. Blend upper-arm tops cleanly inside draped shirt sleeves (eliminate hard cut clipping!)
+        for side in ("L", "R"):
+            sgn = 1.0 if side == "L" else -1.0
+            arm_m = bpy.data.objects.get(f"Casual_ArmHand_{side}")
+            slv_m = bpy.data.objects.get(f"Casual_TShirtSleeve_{side}")
+            cuf_m = bpy.data.objects.get(f"Grold_D_SleeveCuff_{side}")
+            if slv_m and slv_m.type == "MESH":
+                for v in slv_m.data.vertices:
+                    # Gently round & widen sleeve mouth slightly over upper arm
+                    if v.co.z < 1.34 and abs(v.co.x) > 0.22:
+                        cx = sgn * 0.275
+                        cy = 0.015
+                        dx, dy = v.co.x - cx, v.co.y - cy
+                        v.co.x = cx + dx * 1.12
+                        v.co.y = cy + dy * 1.12
+                slv_m.data.update()
+            if cuf_m and cuf_m.type == "MESH":
+                bpy.data.objects.remove(cuf_m, do_unlink=True)
+            if arm_m and arm_m.type == "MESH":
+                for v in arm_m.data.vertices:
+                    if v.co.z > 1.24:
+                        t = _smoothstep(1.24, 1.33, v.co.z)
+                        # Tuck upper rim gently inward along sleeve centerline
+                        cx = sgn * (0.272 - 0.045 * t)
+                        cy = 0.018
+                        v.co.x = v.co.x + (cx - v.co.x) * 0.32 * t
+                        v.co.y = v.co.y + (cy - v.co.y) * 0.32 * t
+                arm_m.data.update()
+        arm["_v2_grold_polished"] = True
 
     # 4. Lift Grold's dark pants into readable washed slate-indigo denim with macro folds
     pants_mat = bpy.data.materials.get("Mat_CharcoalPants")
@@ -2051,9 +2056,9 @@ def author_personality_clips() -> None:
     boris = bpy.data.objects["Boris_Armature"]
     _set_rot_keys(boris, "Boris_Armature_Idle", 96, lambda t: {
         "_hips_z": 0.004 * math.sin(t * 2.0),
-        "Spine": (0.02 * math.sin(t), 0.0, 0.02 * math.sin(t * 0.5)),
+        "Spine": (0.02 * math.sin(t), 0.0, 0.02 * math.sin(t)),
         "Chest": (0.03 + 0.022 * math.sin(t * 2.0), 0.0, -0.02 * math.sin(t)),
-        "Head": (-0.02, 0.14 * math.sin(t), 0.02 * math.cos(t * 0.5)),
+        "Head": (-0.02, 0.14 * math.sin(t), 0.02 * math.cos(t)),
         "UpperArm.L": (0.14, 0.0, -0.18 - 0.02 * math.sin(t)),
         "LowerArm.L": (-0.52 + 0.04 * math.sin(t * 2.0), 0.0, 0.25),
         "UpperArm.R": (0.14, 0.0, 0.18 + 0.02 * math.sin(t)),
@@ -2090,7 +2095,7 @@ def author_personality_clips() -> None:
         "Hips": (0.0, 0.0, 0.03 * math.sin(t)),
         "Spine": (0.025 + 0.02 * math.sin(t * 2.0), 0.0, -0.04 * math.sin(t)),
         "Chest": (0.02 + 0.02 * math.sin(t * 2.0), 0.0, 0.03 * math.cos(t)),
-        "Head": (0.03 * math.sin(t), 0.09 * math.sin(t * 0.5), 0.03 * math.sin(t)),
+        "Head": (0.03 * math.sin(t), 0.09 * math.sin(t), 0.03 * math.sin(t)),
         "UpperArm.L": (0.06, 0.0, -0.10),
         "LowerArm.L": (-0.34 + 0.05 * math.sin(t), 0.0, 0.10),
         "UpperArm.R": (-0.12 + 0.04 * math.sin(t), 0.0, 0.14),
