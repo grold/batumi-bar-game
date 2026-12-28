@@ -236,13 +236,13 @@ Mini-games support keyboard, mouse, and touch (`Esc` cancels/forfeits). Darts, B
 - **Top-right stats panel:** Cash (`₾`), HP bar, 5 Trouble Stars (flashing during chase), Respect, Buzz meter, conditional Hangover meter (shown when `> 0%`), and Held Drink card (live liquid fill + remaining sips).
 - **Bottom-left camera-up radar:** Room & walls, Batumi Boulevard terrace/benches/Black Sea, east twilight windows, furniture/colliders, beer tap (`🍺`), flight dot, jukebox (`♪`), dartboard & beer pong icons, NPC blips (Boris blinks red/blue during chase), remote player diamonds, directional player arrow, and North compass badge (`N`).
 - **Bottom-center:** Up to 3 stacked toasts, clickable contextual `[E]` interact prompt, and controls legend.
-- **World-space overlays:** Floating speech bubbles (clamped clear of the top-right stats panel), drunk/hangover CSS distortion layers, bouncer alert flash border, and byte-weighted boot **loading bar overlay** (`loading.js`).
+- **World-space overlays:** Floating speech bubbles (clamped clear of the top-right stats panel), drunk/hangover CSS distortion layers, bouncer alert flash border, and weighted boot **loading bar overlay** (`loading.js`).
 
 ### Persistent Bar Tab, Cosmetics & VIP Leaderboard (`progression.js`, `cosmetics.js`)
 Click the **VIP pill** to view saved progress (`localStorage` key `pinta_bar_progression_v1`), mini-game high scores, leaderboard (merged with `/api/mp/leaderboard`), and cosmetic wardrobe (attached to Valeko's `Head` bone / held glasses):
-- **Batumi Sunglasses (`Shades`):** `30` Respect unlock, `35₾`.
-- **Georgian Papakha (`Papakha`):** `80` Respect unlock, `75₾`.
-- **Golden Pint Mug (`Gold Mug`):** `140` Respect unlock, `120₾`.
+- **Batumi Sunglasses (`Shades`):** Unlock free at `30` Respect, or buy early for `35₾`.
+- **Georgian Papakha (`Papakha`):** Unlock free at `80` Respect, or buy early for `75₾`.
+- **Golden Pint Mug (`Gold Mug`):** Unlock free at `140` Respect, or buy early for `120₾`.
 
 ---
 
@@ -250,7 +250,7 @@ Click the **VIP pill** to view saved progress (`localStorage` key `pinta_bar_pro
 
 - **Server:** Zero-dependency Node WebSocket server on `127.0.0.1:5175` (proxied by Vite at `/api/mp` and `/api/mp/health`, launched automatically by `start.sh`).
 - **Capacity & throttling:** Up to **`24` concurrent clients**, `~12 Hz` position/yaw/anim/buzz/sitting/outside updates, rate limit `30 msg/window`, max frame `4 KB`, exponential reconnect backoff (`2s–15s`).
-- **Synced events & social (`mp_social.js`):** `join`/`leave` toasts, `wave`, `drink` clinks, `punch` bursts & swing SFX, `bubble` speech bubbles, `jukebox` track changes, **quick emotes** (`B`: `Gaumarjos!`, `Dance`, `Toast`, `Cheers!`), **`round_party` sync**, `booth_invite`, and **PvP duels** (`darts`, `beer_pong`, `arm_wrestling`, bets `5–100₾`, server-validated scores/payouts and disconnect cancellation).
+- **Synced events & social (`mp_social.js`):** `join`/`leave` toasts, `wave`, `drink` clinks, `punch` bursts & swing SFX, `bubble` speech bubbles, `jukebox` track changes, **quick emotes** (`B`: `Gaumarjos!`, `Dance`, `Toast`, `Cheers!`), **`round_party` sync**, `booth_invite`, and **PvP duels** (`darts`, `beer_pong`, `arm_wrestling`, bets `5–100₾`, server-checked score bounds, client-applied payouts, and disconnect cancellation).
 - **Leaderboard HTTP endpoint:** `GET/POST /api/mp/leaderboard` (sanitized, bounded top entries).
 - **Graceful solo fallback:** If the WebSocket server is offline, the HUD pill reads `SOLO • <name>` and the game runs normally.
 
