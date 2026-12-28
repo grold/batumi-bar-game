@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-BLENDER_DIR = Path("/home/grold/Work/tries/2026-12-27-blender-game/blender")
+BLENDER_DIR = Path(__file__).resolve().parent
 QUEUE_DIR = BLENDER_DIR / "queue"
 DONE_DIR = BLENDER_DIR / "done"
 
