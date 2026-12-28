@@ -808,7 +808,7 @@ export function buildMediaScreens(scene, barRoot) {
     img.src = `./api/cliamp/art?k=${encodeURIComponent(key)}`;
   }
 
-  function drawTV(t, info, status, beat) {
+  function drawTV(t, info, status, beat, matchState = null) {
     if (!tvCtx) return;
     const ctx = tvCtx;
     const w = TV_WIDTH;
@@ -1028,7 +1028,64 @@ export function buildMediaScreens(scene, barRoot) {
       ctx.fill();
     }
 
-    // 5. Bottom signature broadcast bar (matches tv_screen.png!)
+    // Live Dinamo Batumi scoreboard PIP pill cleanly centered in top header row (never covers art/title)
+    if (matchState?.live) {
+      const leftEdge = 28 + pillW + 10;
+      const rightEdge = status?.online && qLen > 0
+        ? w - 118 - (ctx.measureText(`${Math.min(qIdx + 1, qLen)} / ${qLen}${status.shuffle ? '  ⇄' : ''}`).width + 20) - 10
+        : w - 114;
+      const pipW = Math.max(0, rightEdge - leftEdge);
+      if (pipW >= 150) {
+        const pipX = leftEdge + Math.max(0, (pipW - 220) * 0.5);
+        const drawW = Math.min(220, pipW);
+        drawRoundedRectPath(ctx, pipX, 16, drawW, 26, 13);
+        ctx.fillStyle = matchState.goalFlash ? 'rgba(196, 140, 24, 0.90)' : 'rgba(16, 26, 44, 0.88)';
+        ctx.fill();
+        ctx.strokeStyle = matchState.goalFlash ? '#fff2b8' : 'rgba(255, 86, 86, 0.82)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        const livePulse = 0.55 + 0.45 * Math.sin(t * 7.0);
+        ctx.beginPath();
+        ctx.arc(pipX + 13, 29, 4, 0, Math.PI * 2);
+        ctx.fillStyle = matchState.goalFlash ? '#fff8d4' : '#ff4646';
+        ctx.globalAlpha = livePulse;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+
+        const scoreLabel = `${matchState.homeShort || 'DIN'} ${matchState.homeScore}–${matchState.awayScore} ${matchState.awayShort || 'OPP'}  ${matchState.minuteLabel}`;
+        ctx.font = `800 12px ${FONT_STACK}`;
+        ctx.fillStyle = matchState.goalFlash ? '#1a1206' : '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.fillText(truncateText(ctx, scoreLabel, drawW - 30), pipX + drawW * 0.5 + 6, 29.5);
+      }
+    }
+
+    // 5. Goal / Save / Kickoff flash ribbon (sits cleanly over lower edge above broadcast strip)
+    if (matchState?.live && matchState.banner) {
+      const bY = 262;
+      const bH = 32;
+      const bColor = matchState.bannerKind === 'goal'
+        ? 'rgba(214, 152, 24, 0.94)'
+        : matchState.bannerKind === 'against'
+          ? 'rgba(182, 38, 44, 0.94)'
+          : matchState.bannerKind === 'save'
+            ? 'rgba(34, 108, 178, 0.92)'
+            : 'rgba(20, 32, 52, 0.92)';
+      drawRoundedRectPath(ctx, 28, bY, w - 56, bH, 8);
+      ctx.fillStyle = bColor;
+      ctx.fill();
+      ctx.strokeStyle = matchState.bannerKind === 'goal' ? '#fff4c2' : 'rgba(255,255,255,0.65)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.fillStyle = matchState.bannerKind === 'goal' ? '#1a1106' : '#ffffff';
+      ctx.font = `800 15px ${FONT_STACK}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(truncateText(ctx, matchState.banner, w - 84), w * 0.5, bY + bH * 0.5 + 0.5);
+    }
+
+    // 6. Bottom signature broadcast bar (matches tv_screen.png!)
     const stripY = 300;
     const stripH = 32;
     ctx.fillStyle = '#c12026';
@@ -1046,8 +1103,15 @@ export function buildMediaScreens(scene, barRoot) {
 
     ctx.fillStyle = '#14171c';
     ctx.textAlign = 'left';
-    ctx.font = `800 16px ${FONT_STACK}`;
-    ctx.fillText('DINAMO BATUMI  2 – 1  •  LIVE', 142, stripY + stripH * 0.5 + 0.5);
+    ctx.font = `800 15px ${FONT_STACK}`;
+    const stripHeadline = matchState
+      ? matchState.live
+        ? `${matchState.home}  ${matchState.homeScore}–${matchState.awayScore}  ${matchState.awayShort || matchState.away}  •  ${matchState.minuteLabel}`
+        : matchState.status === 'fulltime'
+          ? `${matchState.home}  ${matchState.homeScore}–${matchState.awayScore}  ${matchState.awayShort || matchState.away}  •  FT`
+          : `${matchState.home} vs ${matchState.awayShort || matchState.away}  •  SOON`
+      : 'DINAMO BATUMI  2 – 1  •  LIVE';
+    ctx.fillText(truncateText(ctx, stripHeadline, 384), 140, stripY + stripH * 0.5 + 0.5);
 
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
@@ -1275,7 +1339,7 @@ export function buildMediaScreens(scene, barRoot) {
     marqueeTexture.needsUpdate = true;
   }
 
-  function update(dt, t, cliampStatus, beatEnergy = 0, localTrackName = '') {
+  function update(dt, t, cliampStatus, beatEnergy = 0, localTrackName = '', matchState = null) {
     if (disposed) return;
 
     const safeDt = clamp(Number.isFinite(dt) ? dt : 0.016, 0, 0.25);
@@ -1303,7 +1367,10 @@ export function buildMediaScreens(scene, barRoot) {
       dirty = true;
     }
 
-    const stateSig = `${trackSig}|${cliampStatus?.index ?? ''}|${cliampStatus?.queueLength ?? ''}|${cliampStatus?.shuffle ?? ''}|${artLoadedKey}`;
+    const matchSig = matchState
+      ? `${matchState.live ? 1 : 0}|${matchState.homeScore}-${matchState.awayScore}|${matchState.minuteLabel}|${matchState.banner || ''}`
+      : '';
+    const stateSig = `${trackSig}|${cliampStatus?.index ?? ''}|${cliampStatus?.queueLength ?? ''}|${cliampStatus?.shuffle ?? ''}|${artLoadedKey}|${matchSig}`;
     if (stateSig !== lastRenderedStateSig) {
       lastRenderedStateSig = stateSig;
       dirty = true;
@@ -1389,7 +1456,7 @@ export function buildMediaScreens(scene, barRoot) {
     if (dirty || drawAccum >= interval) {
       dirty = false;
       drawAccum = 0;
-      drawTV(safeT, info, cliampStatus, safeBeat);
+      drawTV(safeT, info, cliampStatus, safeBeat, matchState);
       drawMarquee(safeT, info, cliampStatus, safeBeat);
     }
   }

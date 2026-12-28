@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 import {
+  createAtmosphereScheduler,
+  getEffectiveDrinkPrice,
+  shouldEmitEventPopup,
+} from './atmosphere.js';
+import {
   BEER_MENU,
   GAME_TUNING,
   JUKEBOX_TRACKS,
@@ -89,6 +94,8 @@ export class GameSimulation {
     this.multiplayer = multiplayer;
     this.touch = touch;
     this.partyFx = partyFx;
+    this.atmosphereScheduler = createAtmosphereScheduler();
+    this.atmosphereState = this.atmosphereScheduler.getState();
     this.seatedSeat = null;
     this.dancingOnBar = false;
     this.barDanceHeatToast = false;
@@ -203,6 +210,19 @@ export class GameSimulation {
         : null,
       mpPlayers: this.multiplayer ? this.multiplayer.getRemotePlayers().length : 0,
       outside: this.boulevard ? this.boulevard.isOutside(this.playerPos) : false,
+      atmosphere: this.atmosphereState
+        ? {
+            phaseId: this.atmosphereState.phaseId,
+            phaseLabel: this.atmosphereState.phaseLabel,
+            elapsedSec: Number(this.atmosphereState.elapsedSec.toFixed(1)),
+            happyHourActive: this.atmosphereState.happyHourActive,
+            drinkDiscount: this.atmosphereState.drinkDiscount,
+            matchLive: Boolean(this.atmosphereState.match?.live),
+            matchScore: this.atmosphereState.match?.live
+              ? `${this.atmosphereState.match.homeScore}-${this.atmosphereState.match.awayScore}`
+              : null,
+          }
+        : null,
       partyActive: this.partyTimer > 0,
       partyDancing: Boolean(this.partyFx?.getState?.().dancing),
       partyShots: this.partyFx ? this.partyFx.getState().activeShots : [],
@@ -295,6 +315,7 @@ export class GameSimulation {
     this.hud.setPhotoMode(false);
     this.bouncerChasing = false;
     this.focusOverride = null;
+    this.atmosphereState = this.atmosphereScheduler.reset();
     this.bubbles = [];
     this.bumpCooldown.clear();
     this.hud.clearToasts();
@@ -1465,26 +1486,102 @@ export class GameSimulation {
     });
   }
 
+  _getDrinkPrice(basePrice) {
+    return getEffectiveDrinkPrice(basePrice, this.atmosphereState);
+  }
+
+  _promoPriceMeta(basePrice) {
+    const price = this._getDrinkPrice(basePrice);
+    const discounted = price < basePrice;
+    return {
+      price,
+      discounted,
+      badge: `${price}₾`,
+      badgeClass: discounted ? 'gold' : '',
+      suffix: discounted && this.atmosphereState?.promoLabel
+        ? ` • ${this.atmosphereState.promoLabel} (was ${basePrice}₾)`
+        : '',
+    };
+  }
+
+  _handleAtmosphereEvents(events) {
+    if (!events || events.length === 0) return;
+    const lena = this.npcs.find((n) => n.id === 'npc_jukebox');
+    const igor = this.npcs.find((n) => n.id === 'npc_regular');
+    const alexey = this.npcs.find((n) => n.id === 'npc_buddy');
+
+    for (const ev of events) {
+      if (ev.kind === 'happy_hour_start') {
+        this.sound.playCheers();
+        this.hud.pushToast(ev.label, 'legend', 3.6);
+        if (this.bartender) {
+          this.spawnBubble(this.bartender, "Mikhail 'grold'", 'Happy Hour starts now! 25% off every pour!', 'npc', 3.8);
+        }
+        if (lena) {
+          this.spawnBubble(lena, 'Lena', 'Happy Hour, boys! Drinks and Chacha 25% off!', 'npc', 3.8);
+        }
+      } else if (ev.kind === 'phase_change') {
+        this.hud.pushToast(ev.label, 'default', 3.0);
+      } else if (ev.kind === 'match_kickoff') {
+        this.sound.playCrowdCheer();
+        this.hud.pushToast(`DINAMO BATUMI LIVE ON TV • -15% DRINKS`, 'success', 3.4);
+        if (igor) {
+          this.spawnBubble(igor, 'Igor', 'Dinamo Batumi is live on the TV! გაუმარჯოს!', 'npc', 3.2);
+        }
+      } else if (ev.kind === 'match_goal') {
+        this.sound.playCrowdCheer();
+        this.hud.pushToast(ev.label, 'legend', 3.4);
+        if (this.bartender) {
+          this.spawnBubble(this.bartender, "Mikhail 'grold'", `GOAL!! ${ev.match.homeScore}–${ev.match.awayScore} Dinamo Batumi!`, 'npc', 3.4);
+        }
+        if (alexey) {
+          this.spawnBubble(alexey, 'Alexey', 'What a strike! Cheers to Batumi!', 'npc', 3.2);
+        }
+      } else if (ev.kind === 'match_save') {
+        this.sound.playCrowdGroan();
+        this.hud.pushToast(ev.label, 'warning', 2.8);
+        if (igor) {
+          this.spawnBubble(igor, 'Igor', 'Oooooh! So close — come on Dinamo!', 'npc', 3.0);
+        }
+      } else if (ev.kind === 'match_opponent_goal') {
+        this.sound.playCrowdGroan();
+        this.hud.pushToast(ev.label, 'warning', 3.2);
+        if (igor) {
+          this.spawnBubble(igor, 'Igor', 'Oof... pour another stout, we need a comeback.', 'npc', 3.2);
+        }
+      } else if (ev.kind === 'match_fulltime') {
+        this.sound.playCrowdCheer();
+        this.hud.pushToast(ev.label, 'success', 3.4);
+      }
+    }
+  }
+
   _openBartenderMenu() {
     this.phase = 'menu';
     this.hud.setPhase('menu');
+    const promoNote = this.atmosphereState?.promoLabel
+      ? ` (${this.atmosphereState.promoLabel}!)`
+      : '';
     const quote =
-      this.heat >= 2
+      (this.heat >= 2
         ? NPC_LINES.npc_bartender.wantedGreeting
         : this.buzz >= 45
           ? NPC_LINES.npc_bartender.drunkGreeting
-          : NPC_LINES.npc_bartender.greeting;
+          : NPC_LINES.npc_bartender.greeting) + promoNote;
 
-    const options = BEER_MENU.map((beer) => ({
-      title: beer.name,
-      subtitle: beer.subtitle,
-      swatch: beer.liquidColor,
-      badge: `${beer.price}₾`,
-      disabled: this.cash < beer.price,
-      onSelect: () => {
-        if (this.cash < beer.price) return;
-        this.cash -= beer.price;
-        this.pintsOrdered += beer.isWater ? 0 : 1;
+    const options = BEER_MENU.map((beer) => {
+      const pm = this._promoPriceMeta(beer.price);
+      return {
+        title: beer.name,
+        subtitle: `${beer.subtitle}${pm.suffix}`,
+        swatch: beer.liquidColor,
+        badge: pm.badge,
+        badgeClass: pm.badgeClass,
+        disabled: this.cash < pm.price,
+        onSelect: () => {
+          if (this.cash < pm.price) return;
+          this.cash -= pm.price;
+          this.pintsOrdered += beer.isWater ? 0 : 1;
         this.sound.playCashDing();
         setTimeout(() => this.sound.playBeerPour(), 90);
         this.equipDrink(beer);
@@ -1519,7 +1616,8 @@ export class GameSimulation {
         }
         this.closeMenu();
       },
-    }));
+      };
+    });
 
     if (this.minigames) {
       options.push({
@@ -1978,14 +2076,18 @@ export class GameSimulation {
   _openBoothTableOrderMenu() {
     this.phase = 'menu';
     this.hud.setPhase('menu');
-    const options = BEER_MENU.map((beer) => ({
-      title: beer.name,
-      subtitle: `${beer.subtitle} • table service`,
-      swatch: beer.liquidColor,
-      badge: `${beer.price}₾`,
-      disabled: this.cash < beer.price,
-      onSelect: () => this._orderDrinkToBooth(beer),
-    }));
+    const options = BEER_MENU.map((beer) => {
+      const pm = this._promoPriceMeta(beer.price);
+      return {
+        title: beer.name,
+        subtitle: `${beer.subtitle} • table service${pm.suffix}`,
+        swatch: beer.liquidColor,
+        badge: pm.badge,
+        badgeClass: pm.badgeClass,
+        disabled: this.cash < pm.price,
+        onSelect: () => this._orderDrinkToBooth(beer),
+      };
+    });
     this.hud.openMenu({
       kicker: 'BOOTH #1 • TABLE SERVICE',
       title: "Mikhail 'grold' Runs It Over",
@@ -1996,8 +2098,9 @@ export class GameSimulation {
   }
 
   _orderDrinkToBooth(beer) {
-    if (!beer || this.cash < beer.price) return;
-    this.cash -= beer.price;
+    const price = this._getDrinkPrice(beer?.price ?? 0);
+    if (!beer || this.cash < price) return;
+    this.cash -= price;
     this.pintsOrdered += beer.isWater ? 0 : 1;
     this.sound.playCashDing();
     setTimeout(() => this.sound.playBeerPour(), 90);
@@ -2500,23 +2603,31 @@ export class GameSimulation {
           if (this.buzz >= GAME_TUNING.wastedBuzz) this.triggerWastedSequence();
         },
       },
-      {
-        title: 'Order Your Own Flight (32₾)',
-        subtitle: 'Carry all four glasses like a Batumi legend!',
-        swatch: '#b95516',
-        badge: '32₾',
-        disabled: this.cash < 32,
-        onSelect: () => {
-          const flight = BEER_MENU.find((b) => b.id === 'flight');
-          this.cash -= flight.price;
-          this.pintsOrdered += 1;
-          this.sound.playCashDing();
-          this.equipDrink(flight);
-          this.addRespect(16);
-          this.hud.pushToast('TASTING FLIGHT EQUIPPED!', 'success', 2.6);
-          this.closeMenu();
-        },
-      },
+      ...(() => {
+        const pm = this._promoPriceMeta(32);
+        return [
+          {
+            title: `Order Your Own Flight (${pm.price}₾)`,
+            subtitle: `Carry all four glasses like a Batumi legend!${pm.suffix}`,
+            swatch: '#b95516',
+            badge: pm.badge,
+            badgeClass: pm.badgeClass,
+            disabled: this.cash < pm.price,
+            onSelect: () => {
+              const flight = BEER_MENU.find((b) => b.id === 'flight');
+              const flightPrice = this._getDrinkPrice(flight.price);
+              if (this.cash < flightPrice) return;
+              this.cash -= flightPrice;
+              this.pintsOrdered += 1;
+              this.sound.playCashDing();
+              this.equipDrink(flight);
+              this.addRespect(16);
+              this.hud.pushToast('TASTING FLIGHT EQUIPPED!', 'success', 2.6);
+              this.closeMenu();
+            },
+          },
+        ];
+      })(),
     ];
     this.hud.openMenu({
       kicker: 'BOOTH #2 • HERO TABLE',
@@ -2571,20 +2682,22 @@ export class GameSimulation {
     this.hud.setPhase('menu');
     npc.talkingTimer = 4.0;
     const data = NPC_LINES.npc_jukebox;
+    const shotMeta = this._promoPriceMeta(10);
+    const roundMeta = this._promoPriceMeta(35);
     const options = [
       {
-        title: 'Chacha Shot (10₾)',
+        title: `Chacha Shot (${shotMeta.price}₾)`,
         subtitle:
-          this.cash < 10
-            ? 'Need 10₾ for Chacha! Help Mikhail pour pints.'
-            : '60% Kakheti grape fire • +24% Buzz, +14 Respect',
+          this.cash < shotMeta.price
+            ? `Need ${shotMeta.price}₾ for Chacha! Help Mikhail pour pints.`
+            : `60% Kakheti grape fire • +24% Buzz, +14 Respect${shotMeta.suffix}`,
         swatch: '#f5d27a',
-        badge: '10₾',
+        badge: shotMeta.badge,
         badgeClass: 'gold',
-        disabled: this.cash < 10,
+        disabled: this.cash < shotMeta.price,
         onSelect: () => {
-          if (this.cash < 10) return;
-          this.cash -= 10;
+          if (this.cash < shotMeta.price) return;
+          this.cash -= shotMeta.price;
           this.sound.playCashDing();
           this.sound.playChachaPour();
           setTimeout(() => this.sound.playGulp(), 420);
@@ -2600,18 +2713,18 @@ export class GameSimulation {
         },
       },
       {
-        title: 'Round of Chacha for Everyone (35₾)',
+        title: `Round of Chacha for Everyone (${roundMeta.price}₾)`,
         subtitle:
-          this.cash < 35
-            ? 'Need 35₾ for a round! Help Mikhail pour pints.'
-            : 'Cheers the whole pub! +22% Buzz, +40 Rep, -0.4 Stars',
+          this.cash < roundMeta.price
+            ? `Need ${roundMeta.price}₾ for a round! Help Mikhail pour pints.`
+            : `Cheers the whole pub! +22% Buzz, +40 Rep, -0.4 Stars${roundMeta.suffix}`,
         swatch: '#ff9c2e',
-        badge: '35₾',
+        badge: roundMeta.badge,
         badgeClass: 'gold',
-        disabled: this.cash < 35,
+        disabled: this.cash < roundMeta.price,
         onSelect: () => {
-          if (this.cash < 35) return;
-          this.cash -= 35;
+          if (this.cash < roundMeta.price) return;
+          this.cash -= roundMeta.price;
           this.sound.playCashDing();
           this.sound.playChachaPour();
           setTimeout(() => this.sound.playCheers(), 240);
@@ -3067,6 +3180,19 @@ export class GameSimulation {
       }
     }
 
+    if (this.phase === 'playing' || this.phase === 'menu') {
+      const allowPopups = shouldEmitEventPopup({
+        phase: this.phase,
+        minigameOpen: Boolean(this.minigames?.isOpen()),
+      });
+      const { state: atmState, events: atmEvents } = this.atmosphereScheduler.tick(dt, {
+        active: true,
+        allowPopups,
+      });
+      this.atmosphereState = atmState;
+      this._handleAtmosphereEvents(atmEvents);
+    }
+
     this.barProps?.update(this.time, this.playerPos);
     this.atm?.update(this.time, this.playerPos);
     this.boothSeating?.update(this.time, this.playerPos, this.seatedSeat?.id || null);
@@ -3091,7 +3217,7 @@ export class GameSimulation {
         this.spawnPlayerBubble('The glass is gone. Should have stayed under two stars.', 2.8);
       }
     }
-    this.boulevard?.update(this.time, isOutside, this.hangover / 100);
+    this.boulevard?.update(this.time, isOutside, this.hangover / 100, this.atmosphereState);
     this._updateSpatialAudio(dt, isOutside);
 
     const brawlState = this.brawl ? this.brawl.getState() : null;

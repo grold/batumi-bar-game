@@ -348,13 +348,30 @@ body,
   box-shadow: 0 0 8px var(--amber-hot);
 }
 
+#phase-badge {
+  padding-left: 10px;
+  border-left: 1px solid rgba(242, 190, 96, 0.28);
+  color: var(--amber);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+#phase-badge.promo {
+  color: var(--cash-green);
+}
+
+#phase-badge.match-live {
+  color: #ff9c6e;
+}
+
 #track-badge {
   padding-left: 10px;
   border-left: 1px solid rgba(242, 190, 96, 0.28);
   color: var(--twilight-teal);
   font-family: var(--font-mono);
   font-size: 11px;
-  max-width: 340px;
+  max-width: 260px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

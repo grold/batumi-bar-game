@@ -1677,19 +1677,33 @@ export function buildBatumiBoulevard(scene) {
       pos.z = clamp(pos.z, minZ, maxZ);
       return pos;
     },
-    update(t = 0, outsideActive = true, hangoverNorm = 0) {
+    update(t = 0, outsideActive = true, hangoverNorm = 0, atmState = null) {
       const active = outsideActive !== false;
       const h = clamp(Number(hangoverNorm) || 0, 0, 1);
+
+      if (atmState) {
+        skyDomeMat.color.set(atmState.skyTintHex);
+        if (!moonMat.transparent) {
+          moonMat.transparent = true;
+          moonMat.needsUpdate = true;
+        }
+        moonMat.opacity = atmState.moonOpacity;
+        moonHaloMat.opacity = 0.42 * atmState.moonOpacity;
+        waterMat.color.set(atmState.waterTintHex);
+        waterMat.emissive.set(atmState.waterTintHex);
+        extLights[3].light.color.set(atmState.twilightColorHex);
+      }
 
       group.visible = active;
       for (const el of extLights) {
         if (!active) {
           el.light.intensity = 0;
         } else {
+          const factor = atmState ? (el.warm ? atmState.pendantFactor : atmState.twilightIntensity / 1.45) : 1.0;
           const shimmer = el.warm
             ? 1.0 + Math.sin(t * 2.4 + el.pos[0]) * (0.04 + h * 0.08)
             : 1.0 + Math.sin(t * 0.85) * 0.05;
-          el.light.intensity = el.base * shimmer;
+          el.light.intensity = el.base * factor * shimmer;
         }
       }
       if (!active) return;

@@ -69,6 +69,20 @@ import {
   createPartyFx,
   createPhotoModeState,
 } from '../src/party_fx.js';
+import {
+  CYCLE_PHASES,
+  DEFAULT_PHASE_DURATION_SEC,
+  HAPPY_HOUR_DISCOUNT,
+  MATCH_DURATION_SEC,
+  MATCH_PROMO_DISCOUNT,
+  MATCH_START_OFFSET_SEC,
+  createAtmosphereScheduler,
+  getEffectiveDrinkPrice,
+  getNightPhase,
+  sampleAtmosphereState,
+  sampleMatchState,
+  shouldEmitEventPopup,
+} from '../src/atmosphere.js';
 
 const GAME_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = path.join(GAME_DIR, 'public');
@@ -475,6 +489,79 @@ function checkPartyFx() {
   console.log('[ok] Party FX shot glasses, non-shadow dance lights, confetti pool, and Photo Mode');
 }
 
+function checkAtmosphereAndMatchEvents() {
+  // Phase sequence order and smooth cyclic wrap
+  const expectedIds = ['sunset', 'happy_hour', 'peak_night', 'afterparty', 'sunrise'];
+  assert.deepEqual(CYCLE_PHASES.map((p) => p.id), expectedIds, 'atmosphere phase sequence mismatch');
+  for (let i = 0; i < expectedIds.length; i++) {
+    const p = getNightPhase(i * DEFAULT_PHASE_DURATION_SEC + 1, DEFAULT_PHASE_DURATION_SEC);
+    assert.equal(p.id, expectedIds[i], `phase ${i} mismatch`);
+  }
+  assert.equal(getNightPhase(-10, DEFAULT_PHASE_DURATION_SEC).id, 'sunrise', 'negative time should wrap cleanly');
+
+  // Smooth RGB interpolation across entire loop with zero NaN and valid bounds
+  const totalSec = CYCLE_PHASES.length * DEFAULT_PHASE_DURATION_SEC;
+  let prevBg = sampleAtmosphereState(0).bgRgb;
+  for (let s = 1; s <= totalSec; s += 4) {
+    const st = sampleAtmosphereState(s);
+    for (const rgb of [st.bgRgb, st.fogRgb, st.skyTintRgb, st.windowTintRgb, st.hemiSkyRgb, st.hemiGroundRgb, st.twilightColorRgb, st.waterTintRgb]) {
+      for (const ch of ['r', 'g', 'b']) {
+        assert.ok(Number.isFinite(rgb[ch]) && rgb[ch] >= 0 && rgb[ch] <= 255, `invalid RGB channel at t=${s}: ${JSON.stringify(rgb)}`);
+      }
+    }
+    assert.ok(Number.isFinite(st.hemiIntensity) && st.hemiIntensity >= 0.8, `bar too dark at t=${s}`);
+    assert.ok(Number.isFinite(st.pendantFactor) && st.pendantFactor >= 0.7, `pendants too dim at t=${s}`);
+    // Ensure smooth transition between adjacent samples (no harsh pops)
+    const maxDelta = Math.max(
+      Math.abs(st.bgRgb.r - prevBg.r),
+      Math.abs(st.bgRgb.g - prevBg.g),
+      Math.abs(st.bgRgb.b - prevBg.b)
+    );
+    assert.ok(maxDelta < 18, `harsh sky/bg pop at t=${s} (delta=${maxDelta})`);
+    prevBg = st.bgRgb;
+  }
+
+  // Happy Hour & match discount bounds (never drops positive price below 1₾)
+  assert.equal(getEffectiveDrinkPrice(12, { drinkDiscount: 0 }), 12);
+  assert.equal(getEffectiveDrinkPrice(12, { happyHourActive: true }), Math.max(1, Math.round(12 * (1 - HAPPY_HOUR_DISCOUNT))));
+  assert.equal(getEffectiveDrinkPrice(10, { matchPromoActive: true }), Math.max(1, Math.round(10 * (1 - MATCH_PROMO_DISCOUNT))));
+  assert.equal(getEffectiveDrinkPrice(1, { drinkDiscount: 0.99 }), 1, 'discounted positive price must stay >= 1₾');
+  assert.equal(getEffectiveDrinkPrice(0, { happyHourActive: true }), 0, 'zero base price stays 0');
+
+  // Dinamo Batumi match lifecycle
+  const preMatch = sampleMatchState(5);
+  assert.equal(preMatch.live, false);
+  const kickoff = sampleMatchState(MATCH_START_OFFSET_SEC + 1);
+  assert.equal(kickoff.live, true);
+  assert.equal(kickoff.homeScore, 0);
+  assert.equal(kickoff.promoActive, true);
+  const afterFirstGoal = sampleMatchState(MATCH_START_OFFSET_SEC + 19);
+  assert.equal(afterFirstGoal.homeScore, 1);
+  assert.equal(afterFirstGoal.goalFlash, true);
+  assert.ok(afterFirstGoal.banner.includes('GOAL'));
+  const postMatch = sampleMatchState(MATCH_START_OFFSET_SEC + MATCH_DURATION_SEC + 5);
+  assert.equal(postMatch.live, false);
+  assert.equal(postMatch.status, 'fulltime');
+
+  // Non-interrupting toast gating during menus / mini-games
+  assert.equal(shouldEmitEventPopup({ phase: 'playing', minigameOpen: false }), true);
+  assert.equal(shouldEmitEventPopup({ phase: 'menu', minigameOpen: false }), false);
+  assert.equal(shouldEmitEventPopup({ phase: 'playing', minigameOpen: true }), false);
+
+  const sched = createAtmosphereScheduler({ phaseDurationSec: 100 });
+  const suppressed = sched.tick(105, { active: true, allowPopups: false });
+  assert.equal(suppressed.state.phaseId, 'happy_hour');
+  assert.equal(suppressed.state.happyHourActive, true);
+  assert.equal(suppressed.events.length, 0, 'popups must stay suppressed when menus or minigames are open');
+  const nextTick = sched.tick(1, { active: true, allowPopups: true });
+  assert.equal(nextTick.events.length, 0, 'suppressed phase transition must not fire stale popup later');
+
+  const liveSched = createAtmosphereScheduler({ phaseDurationSec: 100 });
+  const hh = liveSched.tick(105, { active: true, allowPopups: true });
+  assert.ok(hh.events.some((e) => e.kind === 'happy_hour_start'), 'happy hour event should emit while playing');
+  console.log('[ok] Atmosphere cycle, Happy Hour discounts, Dinamo match lifecycle, and popup gating');
+}
+
 function pw(...pwArgs) {
   return execFileSync('playwright-cli', [`-s=${SESSION}`, ...pwArgs], {
     encoding: 'utf8',
@@ -649,6 +736,7 @@ checkBarStoolsAndDance();
 checkLoadingTracker();
 checkSpatialAudio();
 checkPartyFx();
+checkAtmosphereAndMatchEvents();
 if (!staticOnly) {
   await runSmokeTest();
 }
