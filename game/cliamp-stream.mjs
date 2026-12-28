@@ -19,6 +19,7 @@ const PIPEWIRE_TARGET = process.env.CLIAMP_PW_TARGET || 'alsa_playback.cliamp';
 const CONTROL_TOKEN = process.env.CLIAMP_CONTROL_TOKEN || '';
 const CONTROL_RATE_WINDOW_MS = 10_000;
 const CONTROL_RATE_MAX = 20;
+const CONTROL_MAX_KEYS = 256;
 const STATUS_POLL_MS = 2000;
 const IDLE_STOP_MS = 5000;
 const controlHits = new Map();
@@ -30,7 +31,7 @@ function safeTokenMatch(provided, expected) {
   return crypto.timingSafeEqual(a, b);
 }
 
-/** Validate Origin (CSRF), optional CLIAMP_CONTROL_TOKEN, and per-IP rate limit. */
+/** Validate Origin (CSRF), optional CLIAMP_CONTROL_TOKEN, and bounded per-peer rate limit. */
 export function checkControlRequest(req, { token = CONTROL_TOKEN, now = Date.now(), hits = controlHits } = {}) {
   const origin = req.headers?.origin;
   const host = req.headers?.host;
@@ -55,12 +56,26 @@ export function checkControlRequest(req, { token = CONTROL_TOKEN, now = Date.now
     }
   }
 
-  const key = String(req.headers?.['x-forwarded-for'] || req.socket?.remoteAddress || 'local').split(',')[0].trim();
+  // Never trust client-supplied X-Forwarded-For (Vite proxy does not overwrite it).
+  // shortcut: proxied clients share the loopback peer bucket (20/10s) until a reverse proxy sets a trusted client header.
+  const key = String(req.socket?.remoteAddress || 'local');
   const cutoff = now - CONTROL_RATE_WINDOW_MS;
+
+  // Prune expired entries so inactive peer keys never accumulate unboundedly.
+  for (const [k, times] of hits.entries()) {
+    if (times.length === 0 || times[times.length - 1] <= cutoff) {
+      hits.delete(k);
+    }
+  }
+
   const list = (hits.get(key) || []).filter((t) => t > cutoff);
   if (list.length >= CONTROL_RATE_MAX) {
     hits.set(key, list);
     return { ok: false, status: 429, error: 'Too many control requests' };
+  }
+  if (!hits.has(key) && hits.size >= CONTROL_MAX_KEYS) {
+    const oldestKey = hits.keys().next().value;
+    if (oldestKey !== undefined) hits.delete(oldestKey);
   }
   list.push(now);
   hits.set(key, list);

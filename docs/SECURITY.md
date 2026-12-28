@@ -9,7 +9,7 @@ Documenting what is intentionally exposed vs strictly local stops agents from ei
 - **Safe today:**
   - Captures strictly the PipeWire target `alsa_playback.cliamp` (no mic, browser, or desktop audio).
   - `/api/cliamp/queue` strips local file paths and provider tokens, exposing only display metadata.
-  - `POST /api/cliamp/control` uses `execFile('cliamp', ...)` (no shell interpolation), validates an allowlisted action + integer track index `[0, 499]`, enforces same-origin when an `Origin` header is present (`403` on cross-origin CSRF), and rate-limits to `20` requests per `10s` (`429`).
+  - `POST /api/cliamp/control` uses `execFile('cliamp', ...)` (no shell interpolation), validates an allowlisted action + integer track index `[0, 499]`, enforces same-origin when an `Origin` header is present (`403` on cross-origin CSRF), and rate-limits to `20` requests per `10s` (`429`) keyed strictly on peer `socket.remoteAddress` (ignores client-supplied `X-Forwarded-For`, prunes expired keys, caps at `256` keys). Note that proxied requests via Vite share the loopback peer bucket (`20/10s`).
 - **Optional auth token:**
   - By default `POST /api/cliamp/control` stays open for same-origin shared play with trusted friends.
   - Set `CLIAMP_CONTROL_TOKEN=<secret>` when launching `start.sh` / `cliamp-stream.mjs` to require `Authorization: Bearer <secret>` or `X-Cliamp-Token: <secret>` (`401` otherwise, compared with `crypto.timingSafeEqual`). `GET /status`, `GET /art`, and `GET /stream` stay read-only.

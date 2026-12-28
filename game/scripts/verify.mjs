@@ -1482,11 +1482,22 @@ function checkCliampControlGuard() {
 
   const rateHits = new Map();
   for (let i = 0; i < 20; i++) {
-    assert.equal(checkControlRequest(baseReq(), { token: '', now: 10_000 + i, hits: rateHits }).status, 200);
+    // Rotating spoofed X-Forwarded-For must NOT bypass the peer-socket quota.
+    assert.equal(checkControlRequest(baseReq({ 'x-forwarded-for': `203.0.113.${i}` }), { token: '', now: 10_000 + i, hits: rateHits }).status, 200);
   }
-  assert.equal(checkControlRequest(baseReq(), { token: '', now: 10_050, hits: rateHits }).status, 429);
+  assert.equal(checkControlRequest(baseReq({ 'x-forwarded-for': '203.0.113.250' }), { token: '', now: 10_050, hits: rateHits }).status, 429);
+  assert.equal(rateHits.size, 1, 'spoofed X-Forwarded-For must not create extra rate-limit keys');
   assert.equal(checkControlRequest(baseReq(), { token: '', now: 21_000, hits: rateHits }).status, 200);
-  console.log('[ok] cliamp control CSRF origin, optional token auth & rate limit guard');
+
+  // Stale keys expire and active map size stays bounded at 256.
+  const capHits = new Map();
+  for (let i = 0; i < 320; i++) {
+    checkControlRequest({ headers: { host: '127.0.0.1:5173' }, socket: { remoteAddress: `198.51.100.${i}` } }, { token: '', now: 50_000, hits: capHits });
+  }
+  assert.ok(capHits.size <= 256, `expected controlHits bounded <= 256, got ${capHits.size}`);
+  checkControlRequest(baseReq(), { token: '', now: 65_000, hits: capHits });
+  assert.equal(capHits.size, 1, 'expired peer keys must be pruned after window elapses');
+  console.log('[ok] cliamp control CSRF origin, optional token auth & bounded peer rate limit');
 }
 
 checkStaticContracts();
