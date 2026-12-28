@@ -49,6 +49,9 @@ jobs:
       - name: Run static verification
         run: npm run verify -- --static-only
 
+      - name: Run hygiene & doc-freshness checks
+        run: node scripts/hygiene.mjs
+
   container:
     name: Build & smoke-test container
     needs: verify
