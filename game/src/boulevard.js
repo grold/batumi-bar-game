@@ -1,22 +1,33 @@
 import * as THREE from 'three';
+import {
+  ALPHABET_TOWER_POS,
+  ALPHABET_VIEWPOINT_POS,
+  BALUSTRADE_Z,
+  DECK_BOUNDS,
+  DOOR_INSIDE_POS,
+  DOOR_OUTSIDE_POS,
+  FOOD_STAND_POS,
+  LIGHTHOUSE_POS,
+  SEA_AIR_ZONES,
+  SIDE_BALUSTRADE_X,
+  STREET_INTERACTABLES,
+  WAKE_POS,
+  clampToStreetBounds,
+  createStrayDogState,
+  tickStrayDog,
+} from './boulevard_street.js';
 
 const TAU = Math.PI * 2;
 const DOOR_X = -0.2;
 const FACADE_Z = 5.62;
-const TERRACE_MIN_X = -9.5;
-const TERRACE_MAX_X = 9.5;
-const TERRACE_MIN_Z = 5.5;
-const TERRACE_MAX_Z = 16.5;
-const BALUSTRADE_Z = 15.8;
+const TERRACE_MIN_X = DECK_BOUNDS.minX;
+const TERRACE_MAX_X = DECK_BOUNDS.maxX;
+const TERRACE_MIN_Z = DECK_BOUNDS.minZ;
+const TERRACE_MAX_Z = DECK_BOUNDS.maxZ;
 const WATER_Y = -0.85;
 
 // Georgian Mkhedruli alphabet for the illuminated Alphabet Tower DNA band.
 const GEORGIAN_LETTERS = 'აბგდევზთიკლმნოპჟრსტუფქღყშჩცძწჭხჯჰ';
-
-const BENCH_COLLIDERS = [
-  { minX: -5.02, maxX: -3.38, minZ: 13.44, maxZ: 14.16 },
-  { minX: 2.98, maxX: 4.62, minZ: 13.44, maxZ: 14.16 },
-];
 
 function clamp(v, min, max) {
   return Math.max(min, Math.min(max, v));
@@ -105,10 +116,10 @@ function makeStonePaverTextures(disposables) {
   }
 
   return {
-    map: registerTexture(new THREE.CanvasTexture(colCanvas), disposables, { repeatX: 6, repeatY: 3.6 }),
+    map: registerTexture(new THREE.CanvasTexture(colCanvas), disposables, { repeatX: 12, repeatY: 4.0 }),
     roughnessMap: registerTexture(new THREE.CanvasTexture(roughCanvas), disposables, {
-      repeatX: 6,
-      repeatY: 3.6,
+      repeatX: 12,
+      repeatY: 4.0,
       srgb: false,
     }),
   };
@@ -464,6 +475,616 @@ function makeSoftGlowSpriteTexture(disposables, inner = 'rgba(255,220,140,0.95)'
   return registerTexture(new THREE.CanvasTexture(canvas), disposables);
 }
 
+function makeFoodSignTexture(disposables) {
+  const [canvas, ctx] = makeCanvas(768, 224);
+  const bg = ctx.createLinearGradient(0, 0, 0, 224);
+  bg.addColorStop(0, '#2a120d');
+  bg.addColorStop(1, '#1a0b09');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 768, 224);
+
+  ctx.strokeStyle = '#e0a24a';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(10, 10, 748, 204);
+
+  ctx.save();
+  ctx.shadowColor = '#ff7d26';
+  ctx.shadowBlur = 18;
+  ctx.strokeStyle = '#ffcb74';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(22, 22, 724, 180);
+  ctx.restore();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '800 58px "Noto Sans Georgian", "DejaVu Sans", sans-serif';
+  ctx.save();
+  ctx.shadowColor = '#ff7d1a';
+  ctx.shadowBlur = 24;
+  ctx.fillStyle = '#ffcf76';
+  ctx.fillText('ხინკალი • შაურმა', 384, 92);
+  ctx.shadowBlur = 8;
+  ctx.fillStyle = '#fff3d6';
+  ctx.fillText('ხინკალი • შაურმა', 384, 92);
+  ctx.restore();
+
+  ctx.font = '700 30px "DejaVu Sans", sans-serif';
+  ctx.save();
+  ctx.shadowColor = '#00bcd4';
+  ctx.shadowBlur = 14;
+  ctx.fillStyle = '#6cf7f2';
+  ctx.fillText('KHINKALI  •  SHAWARMA  •  BORJOMI', 384, 158);
+  ctx.restore();
+
+  return registerTexture(new THREE.CanvasTexture(canvas), disposables);
+}
+
+function makeAwningStripeTexture(disposables) {
+  const [canvas, ctx] = makeCanvas(256, 128);
+  const stripes = 8;
+  const sw = 256 / stripes;
+  for (let i = 0; i < stripes; i++) {
+    ctx.fillStyle = i % 2 === 0 ? '#8c2432' : '#efe3c8';
+    ctx.fillRect(i * sw, 0, sw, 128);
+  }
+  ctx.fillStyle = 'rgba(0,0,0,0.18)';
+  ctx.fillRect(0, 108, 256, 20);
+  return registerTexture(new THREE.CanvasTexture(canvas), disposables, { repeatX: 2, repeatY: 1 });
+}
+
+function makeViewpointPlaqueTexture(disposables) {
+  const [canvas, ctx] = makeCanvas(512, 192);
+  ctx.fillStyle = '#122138';
+  ctx.fillRect(0, 0, 512, 192);
+  ctx.strokeStyle = '#dfae54';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(8, 8, 496, 176);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '800 36px "Noto Sans Georgian", "DejaVu Sans", sans-serif';
+  ctx.fillStyle = '#73f9f2';
+  ctx.fillText('ალფაბეტის კოშკი', 256, 68);
+  ctx.font = '700 24px "DejaVu Sans", sans-serif';
+  ctx.fillStyle = '#ffe09b';
+  ctx.fillText('ALPHABET TOWER VIEWPOINT', 256, 122);
+  ctx.font = '600 18px "DejaVu Sans", sans-serif';
+  ctx.fillStyle = '#9ec7e8';
+  ctx.fillText('130M • DNA GEORGIAN SCRIPT • 2012', 256, 158);
+  return registerTexture(new THREE.CanvasTexture(canvas), disposables);
+}
+
+function makeLighthouseStripeTexture(disposables) {
+  const [canvas, ctx] = makeCanvas(128, 512);
+  const bands = 6;
+  const bh = 512 / bands;
+  for (let i = 0; i < bands; i++) {
+    ctx.fillStyle = i % 2 === 0 ? '#ede6d8' : '#b83232';
+    ctx.fillRect(0, i * bh, 128, bh);
+  }
+  return registerTexture(new THREE.CanvasTexture(canvas), disposables);
+}
+
+function createStreetFoodStand(disposables, mats, textures) {
+  const { creamStoneMat, trimWoodMat, oakBenchMat, ironMat, brassMat, lampGlassMat } = mats;
+  const { foodSignTex, awningTex, warmHaloTex, spillTex } = textures;
+  const trackGeo = (g) => {
+    disposables.geometries.push(g);
+    return g;
+  };
+  const trackMat = (m) => {
+    disposables.materials.push(m);
+    return m;
+  };
+
+  const stand = new THREE.Group();
+  stand.position.set(FOOD_STAND_POS.x, 0, FOOD_STAND_POS.z);
+
+  // Base counter & tiled front facade
+  const baseBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.45, 1.02, 1.52)), trimWoodMat);
+  baseBody.position.set(0, 0.51, 0);
+  baseBody.castShadow = true;
+  baseBody.receiveShadow = true;
+  stand.add(baseBody);
+
+  const frontTrim = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(3.2, 0.72, 0.08)),
+    trackMat(new THREE.MeshStandardMaterial({ color: '#8f3a29', roughness: 0.68, metalness: 0.08 }))
+  );
+  frontTrim.position.set(0, 0.48, 0.76);
+  stand.add(frontTrim);
+
+  // Countertop slab overhanging slightly on the customer side (+Z)
+  const counterTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.62, 0.1, 1.78)), creamStoneMat);
+  counterTop.position.set(0, 1.05, 0.08);
+  counterTop.castShadow = true;
+  counterTop.receiveShadow = true;
+  stand.add(counterTop);
+
+  // Rear half-wall shelving backing
+  const backPanel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.45, 1.45, 0.14)), trimWoodMat);
+  backPanel.position.set(0, 1.72, -0.7);
+  stand.add(backPanel);
+
+  // Four corner canopy posts
+  const postGeo = trackGeo(new THREE.BoxGeometry(0.09, 2.55, 0.09));
+  for (const px of [-1.62, 1.62]) {
+    for (const pz of [-0.68, 0.68]) {
+      const post = new THREE.Mesh(postGeo, ironMat);
+      post.position.set(px, 1.275, pz);
+      post.castShadow = true;
+      stand.add(post);
+    }
+  }
+
+  // Striped pitched Georgian street-food awning
+  const awningMat = trackMat(new THREE.MeshStandardMaterial({ map: awningTex, roughness: 0.78, side: THREE.DoubleSide }));
+  const awningRoof = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.85, 0.12, 2.38)), awningMat);
+  awningRoof.position.set(0, 2.58, 0.18);
+  awningRoof.rotation.x = 0.2;
+  awningRoof.castShadow = true;
+  stand.add(awningRoof);
+
+  // Glowing overhead signboard ("ხინკალი • შაურმა")
+  const signBack = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.75, 0.82, 0.12)), ironMat);
+  signBack.position.set(0, 3.04, 0.78);
+  stand.add(signBack);
+
+  const signFace = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(2.62, 0.74)),
+    trackMat(new THREE.MeshBasicMaterial({ map: foodSignTex, fog: false }))
+  );
+  signFace.position.set(0, 3.04, 0.848);
+  stand.add(signFace);
+
+  const signHalo = new THREE.Sprite(
+    trackMat(
+      new THREE.SpriteMaterial({
+        map: warmHaloTex,
+        color: '#ffba66',
+        transparent: true,
+        opacity: 0.24,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        fog: false,
+      })
+    )
+  );
+  signHalo.position.set(0, 3.04, 0.96);
+  signHalo.scale.set(4.2, 1.7, 1);
+  stand.add(signHalo);
+
+  // Spinning vertical shawarma spit + warm ceramic heater
+  const spitGroup = new THREE.Group();
+  spitGroup.position.set(-1.05, 1.56, 0.08);
+  const spitRod = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.025, 0.025, 0.98, 8)), brassMat);
+  spitGroup.add(spitRod);
+
+  const meatMat = trackMat(new THREE.MeshStandardMaterial({ color: '#9c5626', roughness: 0.72, metalness: 0.05 }));
+  const meatCone = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.24, 0.1, 0.68, 12)), meatMat);
+  meatCone.position.y = 0.02;
+  spitGroup.add(meatCone);
+  stand.add(spitGroup);
+
+  const heaterBar = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.08, 0.68, 0.22)),
+    trackMat(new THREE.MeshBasicMaterial({ color: '#ff6f28', fog: false }))
+  );
+  heaterBar.position.set(-1.32, 1.56, 0.08);
+  stand.add(heaterBar);
+
+  // Copper steaming khinkali pot on counter
+  const potMat = trackMat(new THREE.MeshStandardMaterial({ color: '#b8683a', roughness: 0.34, metalness: 0.78 }));
+  const pot = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.28, 0.24, 0.32, 14)), potMat);
+  pot.position.set(0.95, 1.26, 0.12);
+  stand.add(pot);
+
+  const steamPuffs = [];
+  for (let i = 0; i < 3; i++) {
+    const sm = trackMat(
+      new THREE.SpriteMaterial({
+        map: warmHaloTex,
+        color: '#eef6ff',
+        transparent: true,
+        opacity: 0.22,
+        depthWrite: false,
+        fog: false,
+      })
+    );
+    const puff = new THREE.Sprite(sm);
+    puff.position.set(0.95 + (i - 1) * 0.08, 1.52 + i * 0.16, 0.12);
+    puff.scale.set(0.35, 0.35, 1);
+    stand.add(puff);
+    steamPuffs.push({ sprite: puff, mat: sm, offset: i * 0.7 });
+  }
+
+  // Plate of 5 pinched khinkali dumplings
+  const plate = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.68, 0.04, 0.42)), oakBenchMat);
+  plate.position.set(0.05, 1.12, 0.42);
+  stand.add(plate);
+
+  const khinPts = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.075, 0.01),
+    new THREE.Vector2(0.09, 0.055),
+    new THREE.Vector2(0.045, 0.1),
+    new THREE.Vector2(0.025, 0.135),
+    new THREE.Vector2(0.0, 0.13),
+  ];
+  const khinGeo = trackGeo(new THREE.LatheGeometry(khinPts, 10));
+  const khinMat = trackMat(new THREE.MeshStandardMaterial({ color: '#f1e4c9', roughness: 0.82 }));
+  [
+    [-0.18, 0.34],
+    [0.02, 0.34],
+    [0.22, 0.34],
+    [-0.08, 0.5],
+    [0.14, 0.5],
+  ].forEach(([kx, kz]) => {
+    const k = new THREE.Mesh(khinGeo, khinMat);
+    k.position.set(0.05 + kx, 1.14, kz);
+    stand.add(k);
+  });
+
+  // Row of chilled green-teal Borjomi bottles
+  const borjomiGeo = trackGeo(new THREE.CylinderGeometry(0.045, 0.048, 0.28, 8));
+  const borjomiMat = trackMat(new THREE.MeshStandardMaterial({ color: '#27a39b', roughness: 0.22, metalness: 0.18 }));
+  for (let i = 0; i < 4; i++) {
+    const b = new THREE.Mesh(borjomiGeo, borjomiMat);
+    b.position.set(-0.62 + i * 0.13, 1.24, 0.56);
+    stand.add(b);
+  }
+
+  // Friendly stylized street vendor behind the counter
+  const vendor = new THREE.Group();
+  vendor.position.set(0.15, 0, -0.34);
+  const apronMat = trackMat(new THREE.MeshStandardMaterial({ color: '#f0e9db', roughness: 0.85 }));
+  const shirtMat = trackMat(new THREE.MeshStandardMaterial({ color: '#2b475e', roughness: 0.78 }));
+  const skinMat = trackMat(new THREE.MeshStandardMaterial({ color: '#d8a684', roughness: 0.72 }));
+  const capMat = trackMat(new THREE.MeshStandardMaterial({ color: '#241c18', roughness: 0.86 }));
+
+  const vTorso = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.22, 0.2, 0.56, 10)), shirtMat);
+  vTorso.position.y = 1.26;
+  vendor.add(vTorso);
+  const vApron = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.32, 0.52, 0.12)), apronMat);
+  vApron.position.set(0, 1.2, 0.16);
+  vendor.add(vApron);
+  const vHead = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.16, 12, 10)), skinMat);
+  vHead.position.y = 1.72;
+  vendor.add(vHead);
+  const vCap = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.16, 0.17, 0.08, 12)), capMat);
+  vCap.position.y = 1.84;
+  vendor.add(vCap);
+  const vBrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.24, 0.03, 0.14)), capMat);
+  vBrim.position.set(0, 1.8, 0.15);
+  vendor.add(vBrim);
+  const vArmR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.1, 0.36, 0.1)), shirtMat);
+  vArmR.position.set(0.28, 1.32, 0.12);
+  vArmR.rotation.x = -0.6;
+  vendor.add(vArmR);
+  stand.add(vendor);
+
+  // Warm hanging string-light bulbs along front eaves
+  const bulbGeo = trackGeo(new THREE.SphereGeometry(0.055, 8, 6));
+  for (let i = 0; i < 6; i++) {
+    const bx = -1.5 + i * 0.6;
+    const bulb = new THREE.Mesh(bulbGeo, lampGlassMat);
+    bulb.position.set(bx, 2.32, 0.92);
+    stand.add(bulb);
+  }
+
+  // Warm sidewalk light spill + interactive proximity ground ring
+  const spillMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: spillTex,
+      color: '#ffbe68',
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    })
+  );
+  const spill = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(4.4, 3.0)), spillMat);
+  spill.rotation.x = -Math.PI * 0.5;
+  spill.position.set(0, 0.014, 1.85);
+  stand.add(spill);
+
+  const ringMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: '#ffc668',
+      transparent: true,
+      opacity: 0.14,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  const ring = new THREE.Mesh(trackGeo(new THREE.RingGeometry(0.62, 0.74, 36)), ringMat);
+  ring.rotation.x = -Math.PI * 0.5;
+  ring.position.set(0, 0.018, 1.5);
+  stand.add(ring);
+
+  const light = new THREE.PointLight('#ffac52', 0, 10.5, 1.45);
+  light.position.set(0, 2.25, 1.15);
+  stand.add(light);
+
+  return { group: stand, spitGroup, steamPuffs, vendor, vArmR, ringMat, light };
+}
+
+function createStrayDog(disposables) {
+  const trackGeo = (g) => {
+    disposables.geometries.push(g);
+    return g;
+  };
+  const trackMat = (m) => {
+    disposables.materials.push(m);
+    return m;
+  };
+
+  const coatMat = trackMat(new THREE.MeshStandardMaterial({ color: '#c98c4b', roughness: 0.85 }));
+  const creamMat = trackMat(new THREE.MeshStandardMaterial({ color: '#f0dfc2', roughness: 0.88 }));
+  const darkMat = trackMat(new THREE.MeshStandardMaterial({ color: '#2b1e16', roughness: 0.65 }));
+  const collarMat = trackMat(new THREE.MeshStandardMaterial({ color: '#1b2630', roughness: 0.5 }));
+  const tagMat = trackMat(new THREE.MeshBasicMaterial({ color: '#45f5ec', fog: false }));
+  const eyeMat = trackMat(new THREE.MeshBasicMaterial({ color: '#121010', fog: false }));
+
+  const root = new THREE.Group();
+  root.name = 'BatumiStrayDog_Kupata';
+
+  const bodyPivot = new THREE.Group();
+  root.add(bodyPivot);
+
+  // Rounded cozy torso
+  const body = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.32, 0.28, 0.62)), coatMat);
+  body.position.set(0, 0.36, 0);
+  body.castShadow = true;
+  bodyPivot.add(body);
+
+  const chest = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.26, 0.22, 0.14)), creamMat);
+  chest.position.set(0, 0.34, 0.29);
+  bodyPivot.add(chest);
+
+  const collar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.13, 0.13, 0.055, 10)), collarMat);
+  collar.rotation.x = Math.PI * 0.35;
+  collar.position.set(0, 0.45, 0.26);
+  bodyPivot.add(collar);
+
+  const tag = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.032, 8, 6)), tagMat);
+  tag.position.set(0, 0.39, 0.36);
+  bodyPivot.add(tag);
+
+  // Head group with snout, floppy ears & expressive dark eyes
+  const head = new THREE.Group();
+  head.position.set(0, 0.52, 0.34);
+  bodyPivot.add(head);
+
+  const skull = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.25, 0.23, 0.24)), coatMat);
+  skull.castShadow = true;
+  head.add(skull);
+
+  const snout = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.11, 0.16)), creamMat);
+  snout.position.set(0, -0.04, 0.16);
+  head.add(snout);
+
+  const nose = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.036, 8, 6)), darkMat);
+  nose.position.set(0, -0.01, 0.245);
+  head.add(nose);
+
+  for (const ex of [-0.065, 0.065]) {
+    const eye = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.022, 6, 6)), eyeMat);
+    eye.position.set(ex, 0.04, 0.125);
+    head.add(eye);
+  }
+
+  for (const sx of [-1, 1]) {
+    const ear = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.065, 0.15, 0.11)), darkMat);
+    ear.position.set(sx * 0.14, 0.02, -0.01);
+    ear.rotation.z = sx * 0.32;
+    head.add(ear);
+  }
+
+  // Four pivoted legs with cream paws
+  const legGeo = trackGeo(new THREE.BoxGeometry(0.085, 0.26, 0.09));
+  const pawGeo = trackGeo(new THREE.BoxGeometry(0.095, 0.055, 0.12));
+  const makeLeg = (lx, lz) => {
+    const pivot = new THREE.Group();
+    pivot.position.set(lx, 0.26, lz);
+    const leg = new THREE.Mesh(legGeo, coatMat);
+    leg.position.y = -0.11;
+    leg.castShadow = true;
+    pivot.add(leg);
+    const paw = new THREE.Mesh(pawGeo, creamMat);
+    paw.position.set(0, -0.23, 0.025);
+    pivot.add(paw);
+    bodyPivot.add(pivot);
+    return pivot;
+  };
+  const legs = {
+    fl: makeLeg(-0.11, 0.22),
+    fr: makeLeg(0.11, 0.22),
+    bl: makeLeg(-0.11, -0.22),
+    br: makeLeg(0.11, -0.22),
+  };
+
+  // Pivoted wagging tail
+  const tailPivot = new THREE.Group();
+  tailPivot.position.set(0, 0.45, -0.28);
+  const tail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.065, 0.065, 0.28)), coatMat);
+  tail.position.set(0, 0.08, -0.11);
+  tail.rotation.x = 0.58;
+  tailPivot.add(tail);
+  const tailTip = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.04, 6, 6)), creamMat);
+  tailTip.position.set(0, 0.16, -0.22);
+  tailPivot.add(tailTip);
+  bodyPivot.add(tailPivot);
+
+  // Subtle proximity ring on the stone paving
+  const ringMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: '#45f5ec',
+      transparent: true,
+      opacity: 0.12,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  const ring = new THREE.Mesh(trackGeo(new THREE.RingGeometry(0.46, 0.55, 32)), ringMat);
+  ring.rotation.x = -Math.PI * 0.5;
+  ring.position.y = 0.015;
+  root.add(ring);
+
+  return { root, bodyPivot, head, legs, tailPivot, ringMat };
+}
+
+function createLighthouse(disposables, ironMat, darkSlateMat, lampGlassMat, warmHaloTex, stripeTex) {
+  const trackGeo = (g) => {
+    disposables.geometries.push(g);
+    return g;
+  };
+  const trackMat = (m) => {
+    disposables.materials.push(m);
+    return m;
+  };
+
+  const lh = new THREE.Group();
+  lh.position.set(LIGHTHOUSE_POS.x, WATER_Y, LIGHTHOUSE_POS.z);
+
+  // Basalt stone breakwater pier jetty
+  const jetty = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(8.5, 1.35, 18.0)), darkSlateMat);
+  jetty.position.set(1.8, 0.45, -7.2);
+  lh.add(jetty);
+
+  const plinth = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(2.6, 3.1, 1.6, 12)), darkSlateMat);
+  plinth.position.y = 0.8;
+  lh.add(plinth);
+
+  const tower = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.95, 1.55, 10.6, 16)),
+    trackMat(new THREE.MeshStandardMaterial({ map: stripeTex, roughness: 0.65, fog: false }))
+  );
+  tower.position.y = 6.9;
+  lh.add(tower);
+
+  const gallery = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(1.42, 1.25, 0.36, 14)), ironMat);
+  gallery.position.y = 12.2;
+  lh.add(gallery);
+
+  const lantern = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.86, 0.86, 1.32, 12)), lampGlassMat);
+  lantern.position.y = 13.02;
+  lh.add(lantern);
+
+  const roof = new THREE.Mesh(
+    trackGeo(new THREE.ConeGeometry(1.18, 1.15, 12)),
+    trackMat(new THREE.MeshStandardMaterial({ color: '#a82c2c', roughness: 0.55, fog: false }))
+  );
+  roof.position.y = 14.2;
+  lh.add(roof);
+
+  // Rotating volumetric dual light beam sweeping over the Black Sea
+  const beamPivot = new THREE.Group();
+  beamPivot.position.y = 13.02;
+  const coneGeo = trackGeo(new THREE.ConeGeometry(2.6, 20.0, 18, 1, true));
+  coneGeo.translate(0, -10.0, 0);
+  coneGeo.rotateX(Math.PI * 0.5);
+  const beamMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: '#ffe6a3',
+      transparent: true,
+      opacity: 0.14,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      fog: false,
+    })
+  );
+  const beamA = new THREE.Mesh(coneGeo, beamMat);
+  const beamB = new THREE.Mesh(coneGeo, beamMat);
+  beamB.rotation.y = Math.PI;
+  beamPivot.add(beamA, beamB);
+  lh.add(beamPivot);
+
+  const beaconHalo = new THREE.Sprite(
+    trackMat(
+      new THREE.SpriteMaterial({
+        map: warmHaloTex,
+        color: '#ffe6a0',
+        transparent: true,
+        opacity: 0.68,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        fog: false,
+      })
+    )
+  );
+  beaconHalo.position.y = 13.02;
+  beaconHalo.scale.set(5.4, 5.4, 1);
+  lh.add(beaconHalo);
+
+  return { group: lh, beamPivot, beaconHalo };
+}
+
+function createViewpointPedestal(disposables, ironMat, brassMat, plaqueTex) {
+  const trackGeo = (g) => {
+    disposables.geometries.push(g);
+    return g;
+  };
+  const trackMat = (m) => {
+    disposables.materials.push(m);
+    return m;
+  };
+
+  const vp = new THREE.Group();
+  vp.position.set(ALPHABET_VIEWPOINT_POS.x, 0, ALPHABET_VIEWPOINT_POS.z);
+
+  const base = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.28, 0.14, 12)), ironMat);
+  base.position.y = 0.07;
+  vp.add(base);
+
+  const pole = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.06, 0.09, 1.15, 10)), ironMat);
+  pole.position.y = 0.68;
+  vp.add(pole);
+
+  // Brass scenic telescope aimed directly toward Alphabet Tower
+  const scope = new THREE.Group();
+  scope.position.y = 1.32;
+  scope.lookAt(ALPHABET_TOWER_POS.x - ALPHABET_VIEWPOINT_POS.x, 6.2, ALPHABET_TOWER_POS.z - ALPHABET_VIEWPOINT_POS.z);
+  const barrel = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.075, 0.055, 0.52, 10)), brassMat);
+  barrel.rotation.x = Math.PI * 0.5;
+  scope.add(barrel);
+  const eyepiece = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.04, 0.045, 0.14, 8)), ironMat);
+  eyepiece.rotation.x = Math.PI * 0.5;
+  eyepiece.position.z = -0.3;
+  scope.add(eyepiece);
+  vp.add(scope);
+
+  // Angled glowing viewpoint info plaque beside the telescope
+  const plaquePost = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.88, 0.08)), ironMat);
+  plaquePost.position.set(-0.66, 0.44, 0.1);
+  vp.add(plaquePost);
+  const plaque = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.86, 0.34, 0.05)),
+    trackMat(new THREE.MeshBasicMaterial({ map: plaqueTex, fog: false }))
+  );
+  plaque.position.set(-0.66, 0.96, 0.08);
+  plaque.rotation.x = -0.58;
+  plaque.rotation.y = Math.PI; // faces north (-Z) toward approaching player!
+  vp.add(plaque);
+
+  const ringMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: '#5ef2ee',
+      transparent: true,
+      opacity: 0.16,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  const ring = new THREE.Mesh(trackGeo(new THREE.RingGeometry(0.58, 0.72, 36)), ringMat);
+  ring.rotation.x = -Math.PI * 0.5;
+  ring.position.set(-0.18, 0.018, -0.82);
+  vp.add(ring);
+
+  return { group: vp, ringMat };
+}
+
 // ---------- Helper Builders ----------
 
 function createPalmTree(disposables, trunkMat, frondMat, height = 5.4, lean = 0.55, yaw = 0, seed = 1) {
@@ -749,6 +1370,10 @@ export function buildBatumiBoulevard(scene) {
   const skylineTexB = makeSkylineWindowTexture(disposables, 209);
   const warmHaloTex = makeSoftGlowSpriteTexture(disposables, 'rgba(255,222,146,0.95)', 'rgba(255,148,40,0)');
   const coolHaloTex = makeSoftGlowSpriteTexture(disposables, 'rgba(130,224,255,0.95)', 'rgba(28,96,210,0)');
+  const foodSignTex = makeFoodSignTexture(disposables);
+  const awningTex = makeAwningStripeTexture(disposables);
+  const viewpointPlaqueTex = makeViewpointPlaqueTexture(disposables);
+  const lighthouseStripeTex = makeLighthouseStripeTexture(disposables);
 
   // Shared PBR materials
   const paverMat = trackMat(
@@ -802,7 +1427,7 @@ export function buildBatumiBoulevard(scene) {
     })
   );
 
-  // ---------- 1. Twilight Sky Dome (Radius 42 centered near z=12 -> stays inside camera.far=60) ----------
+  // ---------- 1. Twilight Sky Dome (Radius 58 fits cleanly inside camera.far=120) ----------
   const skyDomeMat = trackMat(
     new THREE.MeshBasicMaterial({
       map: skyTex,
@@ -811,8 +1436,8 @@ export function buildBatumiBoulevard(scene) {
       fog: false,
     })
   );
-  const skyDome = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(42, 32, 20)), skyDomeMat);
-  skyDome.position.set(0, 1.5, 12.0);
+  const skyDome = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(58, 32, 20)), skyDomeMat);
+  skyDome.position.set(0, 1.5, 14.0);
   group.add(skyDome);
 
   // Luminous twilight moon disk hovering softly above the Black Sea
@@ -916,13 +1541,19 @@ export function buildBatumiBoulevard(scene) {
   ];
   const balGeo = trackGeo(new THREE.LatheGeometry(balPts, 10));
   const southPositions = [];
-  for (let x = -9.0; x <= 9.01; x += 0.56) {
-    if (Math.abs(x) < 0.28 || Math.abs(Math.abs(x) - 4.7) < 0.3 || Math.abs(Math.abs(x) - 9.4) < 0.3) continue;
+  for (let x = -18.9; x <= 18.91; x += 0.62) {
+    if (
+      Math.abs(x) < 0.34 ||
+      Math.abs(Math.abs(x) - 4.7) < 0.34 ||
+      Math.abs(Math.abs(x) - 9.4) < 0.34 ||
+      Math.abs(Math.abs(x) - 14.4) < 0.34 ||
+      Math.abs(Math.abs(x) - SIDE_BALUSTRADE_X) < 0.34
+    ) continue;
     southPositions.push([x, 0.22, BALUSTRADE_Z]);
   }
   const sidePositions = [];
-  for (const sx of [-9.35, 9.35]) {
-    for (let z = 6.9; z <= 15.2; z += 0.62) {
+  for (const sx of [-SIDE_BALUSTRADE_X, SIDE_BALUSTRADE_X]) {
+    for (let z = 6.9; z <= BALUSTRADE_Z - 0.5; z += 0.64) {
       sidePositions.push([sx, 0.22, z]);
     }
   }
@@ -940,13 +1571,15 @@ export function buildBatumiBoulevard(scene) {
   balInst.instanceMatrix.needsUpdate = true;
   group.add(balInst);
 
-  // Side return curbs & top coping rails along x = ±9.35
-  for (const sx of [-9.35, 9.35]) {
-    const sCurb = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.32, 0.22, 9.6)), creamStoneMat);
-    sCurb.position.set(sx, 0.11, 11.0);
+  // Side return curbs & top coping rails along x = ±SIDE_BALUSTRADE_X
+  const sideLen = BALUSTRADE_Z - 5.6;
+  const sideCenterZ = (5.6 + BALUSTRADE_Z) * 0.5;
+  for (const sx of [-SIDE_BALUSTRADE_X, SIDE_BALUSTRADE_X]) {
+    const sCurb = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.32, 0.22, sideLen)), creamStoneMat);
+    sCurb.position.set(sx, 0.11, sideCenterZ);
     group.add(sCurb);
-    const sRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.36, 0.13, 9.6)), creamStoneMat);
-    sRail.position.set(sx, 0.985, 11.0);
+    const sRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.36, 0.13, sideLen)), creamStoneMat);
+    sRail.position.set(sx, 0.985, sideCenterZ);
     group.add(sRail);
   }
 
@@ -955,7 +1588,7 @@ export function buildBatumiBoulevard(scene) {
   const pierCapGeo = trackGeo(new THREE.BoxGeometry(0.68, 0.12, 0.68));
   const pierGlobeGeo = trackGeo(new THREE.SphereGeometry(0.145, 12, 10));
   const pierHalos = [];
-  for (const px of [-9.35, -4.7, 0.0, 4.7, 9.35]) {
+  for (const px of [-SIDE_BALUSTRADE_X, -14.4, -9.4, -4.7, 0.0, 4.7, 9.4, 14.4, SIDE_BALUSTRADE_X]) {
     const pier = new THREE.Mesh(pierGeo, creamStoneMat);
     pier.position.set(px, 0.56, BALUSTRADE_Z);
     pier.castShadow = true;
@@ -966,7 +1599,7 @@ export function buildBatumiBoulevard(scene) {
     cap.position.set(px, 1.16, BALUSTRADE_Z);
     group.add(cap);
 
-    if (px === -4.7 || px === 4.7 || px === 0.0) {
+    if (Math.abs(px) === 14.4 || Math.abs(px) === 4.7 || px === 0.0) {
       const neck = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.06, 0.08, 0.18, 8)), ironMat);
       neck.position.set(px, 1.3, BALUSTRADE_Z);
       group.add(neck);
@@ -1034,7 +1667,7 @@ export function buildBatumiBoulevard(scene) {
     facadeGroup.add(pil);
   }
 
-  // Flanking cafe terrace planters & hedges reaching x = ±9.5 so zero awkward wall cutoff!
+  // Flanking boulevard hedges & wrought-iron park borders extending cleanly to x = ±19.5
   for (const side of [-1, 1]) {
     const px = side * 8.42;
     const planter = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.15, 0.68, 0.72)), creamStoneMat);
@@ -1047,6 +1680,27 @@ export function buildBatumiBoulevard(scene) {
     hedge.position.set(px, 1.0, FACADE_Z + 0.38);
     hedge.castShadow = true;
     facadeGroup.add(hedge);
+
+    const wingLen = 10.0;
+    const wingCx = side * 14.5;
+    const wingWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wingLen, 0.85, 0.5)), creamStoneMat);
+    wingWall.position.set(wingCx, 0.425, FACADE_Z + 0.25);
+    wingWall.receiveShadow = true;
+    facadeGroup.add(wingWall);
+
+    const wingHedge = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wingLen - 0.3, 0.85, 0.42)), hedgeMat);
+    wingHedge.position.set(wingCx, 1.24, FACADE_Z + 0.22);
+    wingHedge.castShadow = true;
+    facadeGroup.add(wingHedge);
+
+    const fenceTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wingLen, 0.06, 0.06)), ironMat);
+    fenceTop.position.set(wingCx, 1.9, FACADE_Z + 0.42);
+    facadeGroup.add(fenceTop);
+    for (let fx = -wingLen * 0.5 + 0.5; fx < wingLen * 0.5; fx += 1.0) {
+      const picket = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.045, 1.05, 0.045)), ironMat);
+      picket.position.set(wingCx + fx, 1.38, FACADE_Z + 0.42);
+      facadeGroup.add(picket);
+    }
   }
 
   // Glowing Amber Tavern Windows flanking the door
@@ -1235,24 +1889,46 @@ export function buildBatumiBoulevard(scene) {
 
   group.add(facadeGroup);
 
-  // ---------- 5. Two Wooden / Cast-Iron Seafront Benches ----------
-  const benchLeft = createBench(disposables, oakBenchMat, ironMat, brassMat);
-  benchLeft.position.set(-4.2, 0, 13.8);
-  benchLeft.rotation.y = 0.16;
-  group.add(benchLeft);
+  // ---------- 5. Seafront Benches along the Expanded Promenade ----------
+  const benchSpecs = [
+    [-4.2, 14.0, 0.14],
+    [3.8, 14.0, -0.14],
+    [-12.8, 14.8, 0.08],
+    [10.6, 14.8, -0.08],
+  ];
+  for (const [bx, bz, byaw] of benchSpecs) {
+    const bench = createBench(disposables, oakBenchMat, ironMat, brassMat);
+    bench.position.set(bx, 0, bz);
+    bench.rotation.y = byaw;
+    group.add(bench);
+  }
 
-  const benchRight = createBench(disposables, oakBenchMat, ironMat, brassMat);
-  benchRight.position.set(3.8, 0, 13.8);
-  benchRight.rotation.y = -0.16;
-  group.add(benchRight);
+  // ---------- 5B. Street Khinkali & Shawarma Stand, Alphabet Viewpoint & Stray Dog ----------
+  const foodStand = createStreetFoodStand(
+    disposables,
+    { creamStoneMat, trimWoodMat, oakBenchMat, ironMat, brassMat, lampGlassMat },
+    { foodSignTex, awningTex, warmHaloTex, spillTex }
+  );
+  group.add(foodStand.group);
 
-  // ---------- 6. Warm Batumi Promenade Lamp Posts ----------
+  const viewpoint = createViewpointPedestal(disposables, ironMat, brassMat, viewpointPlaqueTex);
+  group.add(viewpoint.group);
+
+  const dogState = createStrayDogState();
+  const strayDog = createStrayDog(disposables);
+  strayDog.root.position.set(dogState.x, 0, dogState.z);
+  strayDog.root.rotation.y = dogState.yaw;
+  group.add(strayDog.root);
+
+  // ---------- 6. Warm Batumi Promenade Lamp Posts (tucked cleanly along seawall & facade) ----------
   const lampPosts = [];
   const lampCoords = [
-    [-7.6, 14.55],
-    [7.6, 14.55],
-    [-6.65, 8.65],
-    [6.65, 8.65],
+    [-15.2, 16.22],
+    [-7.6, 16.22],
+    [7.6, 16.22],
+    [17.4, 16.22],
+    [-6.9, 6.65],
+    [6.9, 6.65],
   ];
   for (const [lx, lz] of lampCoords) {
     const lp = createLampPost(disposables, ironMat, lampGlassMat, warmHaloTex, 3.55);
@@ -1262,16 +1938,17 @@ export function buildBatumiBoulevard(scene) {
     lampPosts.push(lp);
   }
 
-  // ---------- 7. Silhouette Palm Trees framing the Terrace ----------
+  // ---------- 7. Silhouette Palm Trees framing the Expanded Strip ----------
   const palms = [];
   const palmSpecs = [
-    [-9.15, 0.0, 12.1, 5.7, 0.72, 2.4, 11],
-    [9.15, 0.0, 11.7, 6.0, 0.68, -0.5, 22],
-    [-8.9, 0.0, 7.3, 4.9, 0.52, 2.9, 33],
-    [8.9, 0.0, 7.3, 5.1, 0.58, 0.3, 44],
-    [-12.2, -0.35, 16.4, 6.4, 0.78, 1.9, 55],
-    [12.4, -0.35, 16.6, 6.8, 0.85, -0.2, 66],
-    [15.8, -0.35, 19.2, 5.9, 0.65, 0.6, 77],
+    [-18.6, 0.0, 12.1, 5.7, 0.72, 2.4, 11],
+    [18.6, 0.0, 11.7, 6.0, 0.68, -0.5, 22],
+    [-18.4, 0.0, 7.3, 5.1, 0.52, 2.9, 33],
+    [18.4, 0.0, 7.3, 5.3, 0.58, 0.3, 44],
+    [-12.2, -0.35, 19.2, 6.4, 0.78, 1.9, 55],
+    [12.4, -0.35, 19.4, 6.8, 0.85, -0.2, 66],
+    [22.2, -0.35, 18.8, 5.9, 0.65, 0.6, 77],
+    [-21.8, -0.35, 17.6, 6.1, 0.62, 2.5, 88],
   ];
   for (const [px, py, pz, ph, lean, pyaw, seed] of palmSpecs) {
     const p = createPalmTree(disposables, palmTrunkMat, palmFrondMat, ph, lean, pyaw, seed);
@@ -1280,8 +1957,8 @@ export function buildBatumiBoulevard(scene) {
     palms.push(p);
   }
 
-  // ---------- 8. Animated Shimmering Black Sea Water (z in [16.0, 90.0]) ----------
-  const waterGeo = trackGeo(new THREE.PlaneGeometry(96, 74, 48, 30));
+  // ---------- 8. Animated Shimmering Black Sea Water (z in [16.0, 92.0]) ----------
+  const waterGeo = trackGeo(new THREE.PlaneGeometry(124, 76, 54, 30));
   waterGeo.rotateX(-Math.PI * 0.5);
   const waterBaseY = new Float32Array(waterGeo.attributes.position.count);
   for (let i = 0; i < waterBaseY.length; i++) {
@@ -1299,7 +1976,7 @@ export function buildBatumiBoulevard(scene) {
     })
   );
   const water = new THREE.Mesh(waterGeo, waterMat);
-  water.position.set(0, WATER_Y, 53.0);
+  water.position.set(0, WATER_Y, 55.0);
   group.add(water);
 
   // Subtle shoreline seafoam edge right beneath seawall
@@ -1312,9 +1989,9 @@ export function buildBatumiBoulevard(scene) {
       fog: false,
     })
   );
-  const foam = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(46, 0.65)), foamMat);
+  const foam = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(76, 0.75)), foamMat);
   foam.rotation.x = -Math.PI * 0.5;
-  foam.position.set(0, WATER_Y + 0.06, 16.75);
+  foam.position.set(0, WATER_Y + 0.06, TERRACE_MAX_Z + 0.35);
   group.add(foam);
 
   // Moonlight & landmark specular reflection ribbons across the Black Sea
@@ -1340,12 +2017,13 @@ export function buildBatumiBoulevard(scene) {
   addReflectionRibbon(-3.4, 29.0, 5.2, 24.0, '#cfe6ff', 0.26); // Moonpath
   addReflectionRibbon(7.2, 27.5, 4.4, 15.0, '#ff8cb4', 0.19); // Ferris Wheel
   addReflectionRibbon(16.8, 25.0, 4.0, 14.0, '#4ff0ea', 0.22); // Alphabet Tower
+  addReflectionRibbon(LIGHTHOUSE_POS.x + 1.5, 28.0, 4.2, 16.0, '#ffe39a', 0.22); // Lighthouse beam sheen
 
   // ---------- 9. Iconic Batumi Night Landmarks ----------
 
   // 9A. Alphabet Tower (east / screen-LEFT looking toward Black Sea!)
   const alphaGroup = new THREE.Group();
-  alphaGroup.position.set(18.2, WATER_Y, 29.8);
+  alphaGroup.position.set(ALPHABET_TOWER_POS.x, WATER_Y, ALPHABET_TOWER_POS.z);
 
   const alphaBase = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(3.2, 3.6, 1.35, 16)), darkSlateMat);
   alphaBase.position.y = 0.45;
@@ -1428,7 +2106,27 @@ export function buildBatumiBoulevard(scene) {
   beacon.position.y = 20.1;
   alphaGroup.add(beacon);
 
+  // Luminous viewpoint collar rings wrapping the tower shaft
+  const ringGlowMat = trackMat(new THREE.MeshBasicMaterial({ color: '#5ef2ee', transparent: true, opacity: 0.72, fog: false }));
+  for (const ry of [4.8, 10.6, 15.6]) {
+    const r = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(1.78 - (ry / 16) * 0.34, 0.08, 6, 24)), ringGlowMat);
+    r.rotation.x = Math.PI * 0.5;
+    r.position.y = ry;
+    alphaGroup.add(r);
+  }
+
   group.add(alphaGroup);
+
+  // 9A-2. Distant Batumi Lighthouse with Rotating Beam on the West Pier
+  const lighthouse = createLighthouse(
+    disposables,
+    ironMat,
+    darkSlateMat,
+    lampGlassMat,
+    warmHaloTex,
+    lighthouseStripeTex
+  );
+  group.add(lighthouse.group);
 
   // 9B. Batumi Illuminated Ferris Wheel (mid-left waterfront horizon)
   const wheelGroup = new THREE.Group();
@@ -1631,53 +2329,26 @@ export function buildBatumiBoulevard(scene) {
 
   return {
     group,
-    doorOutsidePos: [-0.2, 0, 7.25],
-    doorInsidePos: [-0.2, 0, 4.35],
-    wakePos: [-0.2, 0, 8.2],
+    doorOutsidePos: DOOR_OUTSIDE_POS,
+    doorInsidePos: DOOR_INSIDE_POS,
+    wakePos: WAKE_POS,
     wakeYaw: Math.PI, // facing +Z toward Black Sea (model yaw 0 faces -Z)
-    seaAirZones: [
-      { x: -4.2, z: 13.8, radius: 2.3, label: 'Breathe Sea Air (-Hangover)' },
-      { x: 3.8, z: 13.8, radius: 2.3, label: 'Watch Batumi Seafront' },
-    ],
+    seaAirZones: SEA_AIR_ZONES,
+    interactables: STREET_INTERACTABLES,
+    vendorPos: [FOOD_STAND_POS.x, 2.05, FOOD_STAND_POS.z - 0.3],
+    getDogState() {
+      return dogState;
+    },
+    getDogWorldPos() {
+      return { x: dogState.x, y: 0.92, z: dogState.z };
+    },
     isOutside(pos) {
       return Boolean(pos && pos.z > 5.55);
     },
     clampOutside(pos, radius = 0) {
-      if (!pos) return pos;
-      const r = clamp(Number(radius) || 0, 0, 0.42);
-      const minX = -8.8 + Math.min(r, 0.25);
-      const maxX = 8.8 - Math.min(r, 0.25);
-      const minZ = 6.15 + Math.min(r, 0.2);
-      const maxZ = 15.2 - Math.min(r, 0.2);
-
-      pos.x = clamp(pos.x, minX, maxX);
-      pos.z = clamp(pos.z, minZ, maxZ);
-
-      // Gently deflect around the two solid seafront benches so Valeko never clips through wood slats
-      for (const b of BENCH_COLLIDERS) {
-        const cx = clamp(pos.x, b.minX, b.maxX);
-        const cz = clamp(pos.z, b.minZ, b.maxZ);
-        const dx = pos.x - cx;
-        const dz = pos.z - cz;
-        const dSq = dx * dx + dz * dz;
-        const pad = Math.max(0.24, r);
-        if (dSq < pad * pad) {
-          if (dSq > 1e-6) {
-            const d = Math.sqrt(dSq);
-            const push = pad - d;
-            pos.x += (dx / d) * push;
-            pos.z += (dz / d) * push;
-          } else {
-            pos.z = b.minZ - pad;
-          }
-        }
-      }
-
-      pos.x = clamp(pos.x, minX, maxX);
-      pos.z = clamp(pos.z, minZ, maxZ);
-      return pos;
+      return clampToStreetBounds(pos, radius);
     },
-    update(t = 0, outsideActive = true, hangoverNorm = 0, atmState = null) {
+    update(t = 0, outsideActive = true, hangoverNorm = 0, atmState = null, dt = 0.016, playerPos = null) {
       const active = outsideActive !== false;
       const h = clamp(Number(hangoverNorm) || 0, 0, 1);
 
@@ -1706,7 +2377,55 @@ export function buildBatumiBoulevard(scene) {
           el.light.intensity = el.base * factor * shimmer;
         }
       }
+      foodStand.light.intensity = active ? 8.8 * (0.95 + Math.sin(t * 3.1) * 0.05) : 0;
       if (!active) return;
+
+      // Update street khinkali/shawarma stand details (spinning spit, steam, vendor sway)
+      foodStand.spitGroup.rotation.y = t * 1.45;
+      for (const p of foodStand.steamPuffs) {
+        const cycle = (t * 0.72 + p.offset) % 1;
+        p.sprite.position.y = 1.48 + cycle * 0.65;
+        p.sprite.scale.setScalar(0.28 + cycle * 0.38);
+        p.mat.opacity = Math.sin(cycle * Math.PI) * 0.28;
+      }
+      foodStand.vendor.rotation.y = Math.sin(t * 0.9) * 0.14;
+      foodStand.vArmR.rotation.x = -0.6 + Math.sin(t * 2.4) * 0.18;
+
+      if (playerPos) {
+        const dFood = Math.hypot(playerPos.x - FOOD_STAND_POS.x, playerPos.z - (FOOD_STAND_POS.z + 1.5));
+        const foodNear = clamp(1 - dFood / 4.2, 0, 1);
+        foodStand.ringMat.opacity = 0.12 + foodNear * (0.28 + Math.sin(t * 4.0) * 0.08);
+        const dVp = Math.hypot(playerPos.x - ALPHABET_VIEWPOINT_POS.x, playerPos.z - (ALPHABET_VIEWPOINT_POS.z - 0.9));
+        const vpNear = clamp(1 - dVp / 3.8, 0, 1);
+        viewpoint.ringMat.opacity = 0.14 + vpNear * (0.34 + Math.sin(t * 4.2) * 0.08);
+      }
+
+      // Tick & animate roaming Batumi stray dog (Kupata)
+      tickStrayDog(dogState, dt, playerPos);
+      strayDog.root.position.set(dogState.x, 0, dogState.z);
+      strayDog.root.rotation.y = dogState.yaw;
+
+      const happyHop = dogState.happyTimer > 0 ? Math.abs(Math.sin(dogState.jumpPhase)) * 0.16 : 0;
+      const walkBob = dogState.moving ? Math.abs(Math.sin(dogState.walkPhase)) * 0.025 : 0;
+      strayDog.bodyPivot.position.y = happyHop + walkBob;
+      strayDog.tailPivot.rotation.y = Math.sin(dogState.tailPhase) * (dogState.happyTimer > 0 ? 0.68 : 0.36);
+      strayDog.head.rotation.z = dogState.happyTimer > 0 ? Math.sin(dogState.jumpPhase * 0.7) * 0.14 : 0;
+
+      const swing = dogState.moving ? Math.sin(dogState.walkPhase) * 0.42 : 0;
+      strayDog.legs.fl.rotation.x = swing;
+      strayDog.legs.br.rotation.x = swing;
+      strayDog.legs.fr.rotation.x = -swing;
+      strayDog.legs.bl.rotation.x = -swing;
+
+      if (playerPos) {
+        const dDog = Math.hypot(playerPos.x - dogState.x, playerPos.z - dogState.z);
+        const dogNear = clamp(1 - dDog / 3.5, 0, 1);
+        strayDog.ringMat.opacity = 0.1 + dogNear * (0.32 + Math.sin(t * 4.5) * 0.08);
+      }
+
+      // Lighthouse rotating beam sweeping gently across the Black Sea waves
+      lighthouse.beamPivot.rotation.y = t * 0.56;
+      lighthouse.beaconHalo.material.opacity = 0.52 + Math.sin(t * 2.2) * 0.18;
 
       // Animated Black Sea gentle wave vertices & scrolling ripple sheen
       seaRippleTex.offset.set(t * 0.012, -t * 0.028);
@@ -1717,14 +2436,14 @@ export function buildBatumiBoulevard(scene) {
           const vx = posAttr.getX(i);
           const vz = posAttr.getZ(i);
           const swell =
-            Math.sin(vz * 0.24 + t * 1.15 + vx * 0.04) * 0.16 +
-            Math.cos(vx * 0.18 - t * 0.85 + vz * 0.09) * 0.08;
+            Math.sin(vz * 0.24 + t * 1.15 + vx * 0.04) * 0.18 +
+            Math.cos(vx * 0.18 - t * 0.85 + vz * 0.09) * 0.09;
           posAttr.setY(i, waterBaseY[i] + swell);
         }
         posAttr.needsUpdate = true;
         waterGeo.computeVertexNormals();
       }
-      foam.position.z = 16.72 + Math.sin(t * 1.4) * 0.14;
+      foam.position.z = TERRACE_MAX_Z + 0.32 + Math.sin(t * 1.4) * 0.14;
       foamMat.opacity = 0.2 + Math.sin(t * 1.8) * 0.06;
 
       // Shimmering water reflection ribbons
