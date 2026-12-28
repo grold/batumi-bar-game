@@ -59,6 +59,7 @@ import {
   takeParkedDrink,
   tickBoothTables,
 } from './booth_tables.js';
+import { pickCrowdLine } from './karaoke.js';
 
 function angleLerp(current, target, alpha) {
   let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -75,6 +76,8 @@ export class GameSimulation {
     hud,
     camera,
     barProps = null,
+    karaokeProp = null,
+    karaoke = null,
     atm = null,
     boulevard = null,
     minigames = null,
@@ -92,6 +95,8 @@ export class GameSimulation {
     this.player = player; // { root, handSocket, height, anim, isFallback, modelOffset }
     this.npcs = npcs; // array of { id, name, role, pos: Vector3, homePos: Vector3, yaw, homeYaw, actor, bubbleCooldown, talkingTimer }
     this.barProps = barProps;
+    this.karaokeProp = karaokeProp;
+    this.karaoke = karaoke;
     this.atm = atm;
     this.boulevard = boulevard;
     this.minigames = minigames;
@@ -254,6 +259,7 @@ export class GameSimulation {
       pintsOrdered: this.pintsOrdered,
       legendReached: this.legendReached,
       bouncerChasing: this.bouncerChasing,
+      karaokeActive: Boolean(this.karaoke?.isOpen()),
       track: JUKEBOX_TRACKS[this.sound.trackIndex].name,
       heldDrink: this.heldDrink
         ? {
@@ -308,6 +314,8 @@ export class GameSimulation {
     this.isCrawling = false;
     this.crawlPoseBlend = 0;
     this.standUp(true);
+    this.karaoke?.close();
+    this.karaokeProp?.reset?.();
     this.boothTables?.reset();
     this.brawl?.reset();
     this.wastingKind = 'wasted';
@@ -373,6 +381,7 @@ export class GameSimulation {
     if (this.phase !== 'playing') return;
     if (document.pointerLockElement) document.exitPointerLock?.();
     this.setPhotoMode(false);
+    this.karaoke?.close();
     this.keys.clear();
     this.setBlocking(false);
     this.phase = 'paused';
@@ -581,7 +590,7 @@ export class GameSimulation {
     }
     this.sound.unlock();
 
-    if (this.minigames?.isOpen()) return;
+    if (this.minigames?.isOpen() || this.karaoke?.isOpen()) return;
     if (this.phase === 'wasting') return;
 
     if (code === 'KeyM') {
@@ -752,7 +761,7 @@ export class GameSimulation {
   }
 
   handleMouseMove(dx, dy) {
-    if (this.phase !== 'playing' || this.minigames?.isOpen()) return;
+    if (this.phase !== 'playing' || this.minigames?.isOpen() || this.karaoke?.isOpen()) return;
     const sens = 0.0046;
     this.cameraYaw -= dx * sens;
     this.cameraPitch = THREE.MathUtils.clamp(this.cameraPitch + dy * sens * 0.65, 0.04, 0.42);
@@ -972,6 +981,7 @@ export class GameSimulation {
   triggerWastedSequence(kind = 'wasted', koBy = '') {
     if (this.phase === 'wasting' || this.phase === 'wasted' || this.phase === 'busted') return;
     if (document.pointerLockElement) document.exitPointerLock?.();
+    this.karaoke?.close();
     this.standUp(true);
     this.setBlocking(false);
     this.clearHeldDrink();
@@ -1044,6 +1054,7 @@ export class GameSimulation {
   triggerEnd(kind) {
     if (this.phase === 'wasted' || this.phase === 'busted') return;
     if (document.pointerLockElement) document.exitPointerLock?.();
+    this.karaoke?.close();
     this.standUp(true);
     this.setBlocking(false);
     this.partyTimer = 0;
@@ -1182,6 +1193,18 @@ export class GameSimulation {
       const dz = this.playerPos.z - item.pos[2];
       const d = Math.hypot(dx, dz);
       const r = item.radius || 2.2;
+      if (d <= r && d < bestDist) {
+        best = { ...item, dist: d };
+        bestDist = d;
+      }
+    }
+
+    // Karaoke mic stand beside the Jukebox corner
+    for (const item of this.karaokeProp?.interactables || []) {
+      const dx = this.playerPos.x - item.pos[0];
+      const dz = this.playerPos.z - item.pos[2];
+      const d = Math.hypot(dx, dz);
+      const r = item.radius || 1.55;
       if (d <= r && d < bestDist) {
         best = { ...item, dist: d };
         bestDist = d;
@@ -1328,6 +1351,8 @@ export class GameSimulation {
       this._openBetMenu('darts');
     } else if (p.type === 'beer_pong') {
       this._openBetMenu('beer_pong');
+    } else if (p.type === 'karaoke') {
+      this._openKaraoke();
     } else if (p.type === 'atm') {
       this._openAtmMenu();
     } else if (p.type === 'seat') {
@@ -1350,6 +1375,91 @@ export class GameSimulation {
     } else if (p.type === 'npc' && p.npc) {
       this._openNpcMenu(p.npc);
     }
+  }
+
+  _openKaraoke() {
+    if (!this.karaoke || this.karaoke.isOpen()) return;
+    if (document.pointerLockElement) document.exitPointerLock?.();
+    this.keys.clear();
+    this.setBlocking(false);
+    const activeTrack = JUKEBOX_TRACKS[this.sound.trackIndex] || JUKEBOX_TRACKS[1];
+    const trackLabel = this.sound.getTrackLabel(JUKEBOX_TRACKS);
+    const lena = this.npcs.find((n) => n.id === 'npc_jukebox') || null;
+    const patron = this.npcs.find((n) => n.id === 'npc_regular') || this.npcs.find((n) => n.id === 'npc_buddy') || null;
+    let missStreak = 0;
+
+    this.waveTimer = 0.6;
+    this.focusOverride = new THREE.Vector3(6.15, 1.38, -2.55);
+    const promise = this.karaoke.open({
+      trackName: trackLabel,
+      trackBpm: activeTrack.bpm || 0,
+      isLiveCliamp: Boolean(activeTrack.isLive),
+      buzz: this.buzz,
+      getBeatEnergy: () => this.sound?.beatEnergy || 0,
+      onJudge: (res) => {
+        if (res.rating === 'MISS') {
+          missStreak += 1;
+          if (missStreak === 3 && this.bouncer) {
+            this.bouncer.talkingTimer = 2.0;
+            this.spawnBubble(this.bouncer, 'Boris', 'Easy on the high notes, Valeko...', 'bouncer', 2.4);
+            this.karaokeProp?.spawnNapkinToss(this.bouncer.pos, 1);
+          }
+        } else {
+          missStreak = 0;
+          if (res.streak === 5 && lena) {
+            lena.talkingTimer = 2.2;
+            this.spawnBubble(lena, 'Lena', 'OPA! Keep that streak alive!', 'npc', 2.4);
+          }
+        }
+      },
+    });
+
+    promise.then((res) => {
+      this.focusOverride = null;
+      this.keys.clear();
+      if (!res || res.cancelled) {
+        if (this.phase === 'playing') {
+          this.hud.pushToast('STEPPED OFF THE MIC', 'default', 1.8);
+        }
+        return;
+      }
+
+      if (res.tips > 0) this.cash += res.tips;
+      if (res.respectDelta > 0) this.addRespect(res.respectDelta);
+      else if (res.respectDelta < 0) this.respect = Math.max(0, this.respect + res.respectDelta);
+      if (res.heatDelta) {
+        this.heat = THREE.MathUtils.clamp(this.heat + res.heatDelta, 0, 5);
+        this.bouncerChasing = this.heat >= 2.0 && Boolean(this.bouncer);
+      }
+
+      const lines = pickCrowdLine(res.crowdMood);
+      if (res.crowdMood === 'ecstatic' || res.crowdMood === 'cheer') {
+        this.sound.playCrowdCheer(res.crowdMood);
+        if (res.tips > 0) this.sound.playCashDing();
+        this.waveTimer = 1.2;
+        if (lena) {
+          lena.talkingTimer = 2.8;
+          this.spawnBubble(lena, 'Lena', lines.lena, 'npc', 3.2);
+        }
+        if (patron) {
+          patron.talkingTimer = 2.4;
+          this.spawnBubble(patron, patron.name, lines.patron, 'npc', 2.9);
+        }
+        this.hud.pushToast(
+          `KARAOKE! +${res.tips}₾ TIPS • +${res.respectDelta} REP`,
+          res.crowdMood === 'ecstatic' ? 'legend' : 'success',
+          3.4
+        );
+      } else {
+        this.sound.playCrowdCheer('heckle');
+        if (this.bouncer) {
+          this.bouncer.talkingTimer = 2.8;
+          this.spawnBubble(this.bouncer, 'Boris', lines.boris, 'bouncer', 3.2);
+        }
+        this.karaokeProp?.spawnNapkinToss(this.bouncer?.pos || { x: 1.2, z: 4.4 }, res.tossedNapkins || 3);
+        this.hud.pushToast('TOUGH CROWD • NAPKINS TOSSED!', 'warning', 3.0);
+      }
+    });
   }
 
   _runMinigamePromise(promise, { label = 'GAME', npc = null, bonusClearStars = 0 } = {}) {
@@ -3371,6 +3481,7 @@ export class GameSimulation {
       applyRagdollPose(this.player, k, 0);
       this.hud.setWastingProgress(k);
       this.barProps?.update(this.time, this.playerPos);
+      this.karaokeProp?.update(this.time, this.playerPos, this.sound?.beatEnergy || 0, dt);
       this.atm?.update(this.time, this.playerPos);
       const wastingOutside = this.boulevard ? this.boulevard.isOutside(this.playerPos) : false;
       this.boulevard?.update(this.time, wastingOutside, this.hangover / 100, this.atmosphereState);
@@ -3391,7 +3502,7 @@ export class GameSimulation {
       return;
     }
 
-    if (this.phase === 'playing' && !this.minigames?.isOpen()) {
+    if (this.phase === 'playing' && !this.minigames?.isOpen() && !this.karaoke?.isOpen()) {
       this._updatePlaying(dt);
     } else {
       // Keep animations softly breathing in menu/pause/minigame/end
@@ -3415,6 +3526,7 @@ export class GameSimulation {
     }
 
     this.barProps?.update(this.time, this.playerPos);
+    this.karaokeProp?.update(this.time, this.playerPos, this.sound?.beatEnergy || 0, dt);
     this.atm?.update(this.time, this.playerPos);
     this.boothSeating?.update(this.time, this.playerPos, this.seatedSeat?.id || null);
     this.boothTables?.update(this.time, this.playerPos, this.boothTables.state);

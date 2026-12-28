@@ -14,6 +14,7 @@ const OVERLAY_BLOCK_SELECTOR = [
   '#menu-panel',
   '#menu-backdrop',
   '.mg-backdrop',
+  '.karaoke-backdrop',
   '#title-screen',
   '#pause-screen',
   '#end-screen',
