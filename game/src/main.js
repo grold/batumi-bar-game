@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import {
   buildAtmosphere,
+  buildPubEnvironment,
+  createContactShadowSystem,
   fetchBarLayout,
   loadBarInterior,
   loadCharacterAsset,
@@ -159,6 +161,9 @@ async function boot() {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#142033'); // deep evening twilight beyond windows
   scene.fog = new THREE.FogExp2('#1f1814', 0.022);
+  const pubEnv = buildPubEnvironment(renderer);
+  scene.environment = pubEnv.texture;
+  scene.environmentIntensity = 0.62;
 
   const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 120);
 
@@ -396,6 +401,7 @@ async function boot() {
   });
 
   const atmosphere = buildAtmosphere(scene, layout, barAsset.root);
+  const contactShadows = createContactShadowSystem(scene, playerActor, npcs);
   sim = new GameSimulation({
     layout,
     player: playerActor,
@@ -550,6 +556,7 @@ async function boot() {
     const tSec = now * 0.001;
     atmosphere.update(tSec, beatEnergy, sound.trackIndex, sim.atmosphereState);
     sim.update(dt);
+    contactShadows.update(sim);
     mediaScreens.update(
       dt,
       tSec,
