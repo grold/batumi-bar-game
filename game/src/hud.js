@@ -155,6 +155,26 @@ export class HudController {
     this.duelAcceptBtn?.addEventListener('click', () => this.onDuelAccept?.());
     this.duelDeclineBtn?.addEventListener('click', () => this.onDuelDecline?.());
     this._buildEmoteWheel();
+    this.vipPill?.addEventListener('click', () => onOpenVip?.());
+    this.vipCloseBtn?.addEventListener('click', () => this.closeVipPanel());
+    this.vipBackdrop?.addEventListener('click', (e) => {
+      if (e.target === this.vipBackdrop) this.closeVipPanel();
+    });
+    this.vipNameSaveBtn?.addEventListener('click', () => {
+      const next = onVipSaveName?.(this.vipNameInput?.value || '');
+      if (typeof next === 'string' && this.vipNameInput) this.vipNameInput.value = next;
+      this.refreshVipIfOpen();
+    });
+    this.vipNameInput?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        this.vipNameSaveBtn?.click();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        this.closeVipPanel();
+      }
+      e.stopPropagation();
+    });
   }
 
   _buildEmoteWheel() {
@@ -215,26 +235,6 @@ export class HudController {
 
   hideDuelBanner() {
     this.duelBanner?.classList.add('hidden');
-    this.vipPill?.addEventListener('click', () => onOpenVip?.());
-    this.vipCloseBtn?.addEventListener('click', () => this.closeVipPanel());
-    this.vipBackdrop?.addEventListener('click', (e) => {
-      if (e.target === this.vipBackdrop) this.closeVipPanel();
-    });
-    this.vipNameSaveBtn?.addEventListener('click', () => {
-      const next = onVipSaveName?.(this.vipNameInput?.value || '');
-      if (typeof next === 'string' && this.vipNameInput) this.vipNameInput.value = next;
-      this.refreshVipIfOpen();
-    });
-    this.vipNameInput?.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        this.vipNameSaveBtn?.click();
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        this.closeVipPanel();
-      }
-      e.stopPropagation();
-    });
   }
 
   isVipOpen() {
