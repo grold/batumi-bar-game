@@ -95,6 +95,18 @@ import {
   createStrayDogState,
   tickStrayDog,
 } from '../src/boulevard_street.js';
+import {
+  KARAOKE_COLLIDER,
+  KARAOKE_DEFAULT_BPM,
+  KARAOKE_INTERACTABLE,
+  KARAOKE_MIC_POS,
+  KARAOKE_SONGS,
+  createKaraokeSession,
+  finishKaraokeSession,
+  hitKaraokeNote,
+  resolveKaraokeBpm,
+  tickKaraokeSession,
+} from '../src/karaoke.js';
 
 const GAME_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = path.join(GAME_DIR, 'public');
@@ -644,6 +656,77 @@ function checkBoulevardStreet() {
   console.log('[ok] Batumi Boulevard bounds, street food stand, and stray dog helpers');
 }
 
+function checkKaraoke() {
+  assert.ok(KARAOKE_SONGS.length >= 4, 'expected 4 karaoke songs');
+  const hightop = DEFAULT_LAYOUT.colliders.find((c) => c.id === 'hightop_2');
+  const jukebox = DEFAULT_LAYOUT.colliders.find((c) => c.id === 'jukebox');
+  const jukeboxInt = DEFAULT_LAYOUT.interactables.find((i) => i.id === 'jukebox');
+  assert.ok(hightop && jukebox && jukeboxInt, 'jukebox corner fixtures missing');
+  const gapToHightop = Math.hypot(KARAOKE_MIC_POS[0] - hightop.x, KARAOKE_MIC_POS[2] - hightop.z) - hightop.r - KARAOKE_COLLIDER.r;
+  assert.ok(gapToHightop >= 0.72, `mic stand too close to hightop_2 (gap=${gapToHightop.toFixed(3)}m)`);
+  assert.ok(KARAOKE_MIC_POS[2] > jukebox.maxZ + 0.5, 'mic stand overlaps jukebox collider');
+  const intSep = Math.hypot(KARAOKE_INTERACTABLE.pos[0] - jukeboxInt.pos[0], KARAOKE_INTERACTABLE.pos[2] - jukeboxInt.pos[2]);
+  assert.ok(intSep >= 1.2, `karaoke & jukebox prompts too close (${intSep.toFixed(2)}m)`);
+
+  // Live cliamp bpm: 0 fallback
+  assert.equal(resolveKaraokeBpm({ trackBpm: 0 }), KARAOKE_DEFAULT_BPM);
+  const liveSession = createKaraokeSession({ trackName: 'Live cliamp', trackBpm: 0, isLiveCliamp: true, beatCount: 6 });
+  assert.equal(liveSession.bpm, KARAOKE_DEFAULT_BPM);
+  assert.equal(liveSession.notes.length, 6);
+  tickKaraokeSession(liveSession, 0.2, { beatEnergy: 0.9 });
+  assert.ok(liveSession.beatEnergy >= 0.85, 'live cliamp beatEnergy should drive karaoke pulse');
+
+  // Built-in BPM cadence + PERFECT / GOOD / MISS + streak tips/Respect payout
+  const session = createKaraokeSession({ trackName: 'Synth Pub', trackBpm: 114, isLiveCliamp: false, beatCount: 4 });
+  assert.equal(session.bpm, 114);
+  const n0 = session.notes[0];
+  session.elapsed = n0.targetTime + 0.03;
+  const r0 = hitKaraokeNote(session);
+  assert.equal(r0.rating, 'PERFECT');
+  assert.equal(r0.streak, 1);
+
+  const n1 = session.notes[1];
+  session.elapsed = n1.targetTime - 0.16;
+  const r1 = hitKaraokeNote(session);
+  assert.equal(r1.rating, 'GOOD');
+  assert.equal(r1.streak, 2);
+
+  const n2 = session.notes[2];
+  session.elapsed = n2.targetTime + 0.30;
+  const { events } = tickKaraokeSession(session, 0.02);
+  assert.ok(events.some((e) => e.type === 'miss'), 'late note should auto-miss');
+  assert.equal(session.streak, 0);
+
+  const n3 = session.notes[3];
+  session.elapsed = n3.targetTime;
+  const r3 = hitKaraokeNote(session);
+  assert.equal(r3.rating, 'PERFECT');
+  assert.equal(r3.finished, true);
+  assert.equal(r3.summary.won, true);
+  assert.ok(r3.summary.tips > 0 && r3.summary.respectDelta > 0, 'winning set should pay tips and respect');
+  assert.equal(r3.summary.tossedNapkins, 0);
+
+  // Heckle set triggers tossed napkins
+  const bad = createKaraokeSession({ trackBpm: 92, beatCount: 4 });
+  tickKaraokeSession(bad, 0.01);
+  for (const n of bad.notes) {
+    bad.elapsed = n.targetTime + 0.4;
+    tickKaraokeSession(bad, 0.02);
+  }
+  assert.equal(bad.summary.crowdMood, 'heckle');
+  assert.equal(bad.summary.tips, 0);
+  assert.ok(bad.summary.tossedNapkins >= 2, 'heckle run should toss napkins');
+
+  // Clean cancel produces zero payout and no errors
+  const cancelled = createKaraokeSession({ trackBpm: 122, beatCount: 4 });
+  const cSum = finishKaraokeSession(cancelled, { cancelled: true });
+  assert.equal(cSum.cancelled, true);
+  assert.equal(cSum.tips, 0);
+  assert.equal(cSum.respectDelta, 0);
+  assert.equal(cSum.tossedNapkins, 0);
+  console.log('[ok] karaoke mic placement, live cliamp fallback, timing windows, payouts & cancel');
+}
+
 function pw(...pwArgs) {
   return execFileSync('playwright-cli', [`-s=${SESSION}`, ...pwArgs], {
     encoding: 'utf8',
@@ -820,6 +903,7 @@ checkSpatialAudio();
 checkPartyFx();
 checkAtmosphereAndMatchEvents();
 checkBoulevardStreet();
+checkKaraoke();
 if (!staticOnly) {
   await runSmokeTest();
 }

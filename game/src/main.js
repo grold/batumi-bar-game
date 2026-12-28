@@ -18,6 +18,8 @@ import { BEER_MENU, DEFAULT_LAYOUT } from './config.js';
 import { GameSimulation } from './gameplay.js';
 import { HudController } from './hud.js';
 import { DEFAULT_LOAD_WEIGHTS, createLoadingTracker } from './loading.js';
+import './karaoke.css';
+import { KaraokeOverlay, buildKaraokeMicProp } from './karaoke.js';
 import { buildMediaScreens } from './media_screens.js';
 import { MinigameManager } from './minigames.js';
 import { MultiplayerClient } from './multiplayer.js';
@@ -159,6 +161,7 @@ async function boot() {
 
   const sound = new SoundEngine();
   const minigames = new MinigameManager(document.getElementById('game-root'), sound);
+  const karaoke = new KaraokeOverlay(document.getElementById('game-root'), sound);
 
   let sim = null;
   let multiplayer = null;
@@ -270,6 +273,10 @@ async function boot() {
   if (Array.isArray(barProps.colliders)) {
     layout.colliders.push(...barProps.colliders);
   }
+  const karaokeProp = buildKaraokeMicProp(scene);
+  if (Array.isArray(karaokeProp.colliders)) {
+    layout.colliders.push(...karaokeProp.colliders);
+  }
   const atm = buildTbcAtm(scene);
   if (Array.isArray(atm.colliders)) {
     layout.colliders.push(...atm.colliders);
@@ -311,6 +318,8 @@ async function boot() {
     hud,
     camera,
     barProps,
+    karaokeProp,
+    karaoke,
     atm,
     boulevard,
     minigames,
@@ -366,7 +375,7 @@ async function boot() {
 
   // Mouse drag OR click-to-toggle Pointer Lock on canvas
   canvas.addEventListener('mousedown', (e) => {
-    if (sim.phase !== 'playing' || minigames.isOpen()) return;
+    if (sim.phase !== 'playing' || minigames.isOpen() || karaoke.isOpen()) return;
     sound.unlock();
     sim.isDragging = true;
     sim.lastPointerX = e.clientX;
@@ -381,7 +390,7 @@ async function boot() {
   });
 
   window.addEventListener('mousemove', (e) => {
-    if (minigames.isOpen()) return;
+    if (minigames.isOpen() || karaoke.isOpen()) return;
     if (document.pointerLockElement === canvas) {
       sim.handleMouseMove(e.movementX || 0, e.movementY || 0);
       return;
@@ -395,7 +404,7 @@ async function boot() {
   });
 
   canvas.addEventListener('dblclick', () => {
-    if (sim.phase !== 'playing' || minigames.isOpen()) return;
+    if (sim.phase !== 'playing' || minigames.isOpen() || karaoke.isOpen()) return;
     if (document.pointerLockElement === canvas) {
       document.exitPointerLock?.();
     } else {
@@ -460,7 +469,7 @@ async function boot() {
     );
     npcProps.update(tSec, npcs);
     multiplayer.update(dt, tSec);
-    touch.setGameplayActive(sim.phase === 'playing' && !minigames.isOpen());
+    touch.setGameplayActive(sim.phase === 'playing' && !minigames.isOpen() && !karaoke.isOpen());
     touch.setInteractHint(sim.activePrompt?.label || '');
     // Soften indoor fog automatically when stepping onto the Batumi Boulevard terrace
     const outside = boulevard.isOutside(sim.playerPos);

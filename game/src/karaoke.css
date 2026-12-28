@@ -1,0 +1,365 @@
+/* Pinta Bar Batumi — Karaoke Mic Night Overlay Styling */
+/* Palette: walnut #18110c, brass #f2be60, teal #4cc2c9, crimson #e05344, win #6dff8e */
+
+.karaoke-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 37;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(28, 19, 13, 0.62) 0%,
+    rgba(8, 5, 3, 0.86) 100%
+  );
+  backdrop-filter: blur(5px);
+}
+
+.karaoke-backdrop.hidden {
+  display: none !important;
+}
+
+.karaoke-card {
+  width: min(592px, 95vw);
+  max-height: 94vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px 14px;
+  border-radius: 18px;
+  background: linear-gradient(
+    165deg,
+    rgba(32, 22, 15, 0.98) 0%,
+    rgba(20, 14, 10, 0.98) 100%
+  );
+  border: 1.5px solid rgba(242, 190, 96, 0.6);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.8),
+    inset 0 1px 0 rgba(255, 232, 185, 0.16),
+    0 0 38px rgba(76, 194, 201, 0.12);
+  color: #fff3dd;
+  font-family: 'Inter', 'Noto Sans Georgian', 'Liberation Sans', 'DejaVu Sans', system-ui, sans-serif;
+}
+
+.karaoke-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(242, 190, 96, 0.24);
+}
+
+.karaoke-title-block {
+  min-width: 0;
+}
+
+.karaoke-kicker {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #4cc2c9;
+}
+
+.karaoke-title {
+  margin: 2px 0 0;
+  font-family: 'Impact', 'Arial Narrow', 'Noto Sans Georgian', sans-serif;
+  font-size: 25px;
+  letter-spacing: 0.04em;
+  line-height: 1.06;
+  color: #fff3dd;
+}
+
+.karaoke-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.karaoke-bpm-pill {
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(242, 190, 96, 0.14);
+  border: 1px solid rgba(242, 190, 96, 0.5);
+  color: #f2be60;
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.karaoke-close-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid rgba(242, 190, 96, 0.35);
+  background: rgba(255, 255, 255, 0.05);
+  color: #fff3dd;
+  font-size: 14px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.karaoke-close-btn:hover {
+  background: rgba(224, 83, 68, 0.25);
+  border-color: #e05344;
+}
+
+.karaoke-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.karaoke-chip {
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(12, 8, 6, 0.65);
+  border: 1px solid rgba(242, 190, 96, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.karaoke-chip-label {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #cbb595;
+}
+
+.karaoke-chip-val {
+  font-size: 15px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.karaoke-chip-val.amber { color: #f2be60; }
+.karaoke-chip-val.teal { color: #4cc2c9; }
+.karaoke-chip-val.green { color: #6dff8e; }
+.karaoke-chip-val.song { color: #fff3dd; font-size: 13px; }
+
+.karaoke-lyrics {
+  min-height: 68px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(12, 8, 6, 0.56);
+  border: 1px solid rgba(76, 194, 201, 0.24);
+  text-align: center;
+}
+
+.karaoke-lyric-prev,
+.karaoke-lyric-next {
+  font-size: 11px;
+  color: #cbb595;
+  opacity: 0.72;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.karaoke-lyric-now {
+  font-size: 16px;
+  font-weight: 800;
+  color: #f2be60;
+  text-shadow: 0 0 14px rgba(242, 190, 96, 0.34);
+  line-height: 1.25;
+}
+
+.karaoke-lane-wrap {
+  position: relative;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1.5px solid rgba(242, 190, 96, 0.36);
+  background: #120c08;
+}
+
+.karaoke-canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 540 / 148;
+  height: auto;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+
+.karaoke-result {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+  background: rgba(14, 9, 6, 0.84);
+  backdrop-filter: blur(4px);
+}
+
+.karaoke-result.hidden {
+  display: none !important;
+}
+
+.karaoke-result-card {
+  width: 100%;
+  max-width: 440px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  text-align: center;
+  background: linear-gradient(165deg, rgba(34, 24, 16, 0.98), rgba(18, 12, 8, 0.98));
+  border: 1.5px solid rgba(242, 190, 96, 0.65);
+}
+
+.karaoke-result-card.win {
+  border-color: rgba(109, 255, 142, 0.72);
+}
+
+.karaoke-result-card.loss {
+  border-color: rgba(224, 83, 68, 0.72);
+}
+
+.karaoke-result-kicker {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  color: #f2be60;
+}
+
+.karaoke-result-headline {
+  font-family: 'Impact', 'Arial Narrow', sans-serif;
+  font-size: 26px;
+  line-height: 1.05;
+  margin: 2px 0;
+}
+
+.karaoke-result-card.win .karaoke-result-headline { color: #6dff8e; }
+.karaoke-result-card.loss .karaoke-result-headline { color: #e05344; }
+
+.karaoke-result-summary {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: #f0dfc4;
+}
+
+.karaoke-result-pills {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.karaoke-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.karaoke-pill.pos { color: #6dff8e; border-color: rgba(109, 255, 142, 0.5); }
+.karaoke-pill.neg { color: #e05344; border-color: rgba(224, 83, 68, 0.5); }
+.karaoke-pill.gold { color: #f2be60; border-color: rgba(242, 190, 96, 0.52); }
+.karaoke-pill.teal { color: #4cc2c9; border-color: rgba(76, 194, 201, 0.5); }
+
+.karaoke-done-btn {
+  padding: 6px 18px;
+  border-radius: 8px;
+  border: 1.5px solid #f2be60;
+  background: linear-gradient(180deg, #f2be60 0%, #c88d2c 100%);
+  color: #18110c;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.karaoke-sing-btn {
+  width: 100%;
+  min-height: 58px;
+  border-radius: 12px;
+  border: 1.5px solid #f2be60;
+  background: linear-gradient(180deg, #f2be60 0%, #c88d2c 100%);
+  color: #18110c;
+  font-family: 'Impact', 'Arial Narrow', 'Noto Sans Georgian', sans-serif;
+  font-size: 24px;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 6px 18px rgba(242, 190, 96, 0.25);
+  transition: transform 0.06s ease, filter 0.08s ease;
+}
+
+.karaoke-sing-btn.is-pressed {
+  transform: scale(0.975);
+  filter: brightness(1.16);
+}
+
+.karaoke-sing-btn.is-disabled,
+.karaoke-sing-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.karaoke-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11px;
+  color: #cbb595;
+}
+
+.karaoke-hints {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.karaoke-footer kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(242, 190, 96, 0.42);
+  background: rgba(242, 190, 96, 0.1);
+  color: #f2be60;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.karaoke-source-tag {
+  color: #cbb595;
+  font-weight: 700;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.karaoke-source-tag.live {
+  color: #6dff8e;
+}
+
+@media (max-width: 520px) {
+  .karaoke-card { padding: 12px; gap: 8px; }
+  .karaoke-title { font-size: 21px; }
+  .karaoke-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .karaoke-lyric-now { font-size: 14px; }
+  .karaoke-sing-btn { min-height: 64px; font-size: 22px; }
+}

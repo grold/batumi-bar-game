@@ -1027,33 +1027,6 @@ export class SoundEngine {
     }
   }
 
-  playCrowdCheer() {
-    if (!this.ctx || this.muted) return;
-    const now = this.ctx.currentTime;
-    if (this.noiseBuffer) {
-      const src = this.ctx.createBufferSource();
-      src.buffer = this.noiseBuffer;
-      const filter = this.ctx.createBiquadFilter();
-      filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(680, now);
-      filter.frequency.exponentialRampToValueAtTime(1450, now + 0.45);
-      filter.frequency.exponentialRampToValueAtTime(920, now + 1.25);
-      filter.Q.value = 1.1;
-      const gain = this.ctx.createGain();
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(0.28, now + 0.18);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.35);
-      src.connect(filter);
-      filter.connect(gain);
-      gain.connect(this.sfxGain);
-      src.start(now);
-      src.stop(now + 1.4);
-    }
-    [392.0, 493.88, 587.33, 783.99].forEach((f, idx) => {
-      this._playTone(f, 'triangle', 0.42, 0.11, now + 0.06 + idx * 0.055, this.sfxGain, 2200);
-    });
-  }
-
   playCrowdGroan() {
     if (!this.ctx || this.muted) return;
     const now = this.ctx.currentTime;
@@ -1077,6 +1050,56 @@ export class SoundEngine {
     }
     this._playTone(233.08, 'sawtooth', 0.55, 0.08, now + 0.05, this.sfxGain, 520);
     this._playTone(174.61, 'triangle', 0.72, 0.1, now + 0.18, this.sfxGain, 420);
+  }
+
+  playMicTap(rating = 'GOOD') {
+    if (!this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    if (rating === 'PERFECT') {
+      this._playTone(587.33, 'triangle', 0.16, 0.16, now, this.sfxGain, 3200);
+      this._playTone(880, 'sine', 0.22, 0.14, now + 0.02, this.sfxGain, 4200);
+    } else if (rating === 'GOOD') {
+      this._playTone(440, 'triangle', 0.13, 0.13, now, this.sfxGain, 2600);
+    } else if (rating === 'MISS') {
+      this._playTone(135, 'sawtooth', 0.14, 0.11, now, this.sfxGain, 420);
+    } else {
+      this._playTone(260, 'sine', 0.05, 0.06, now, this.sfxGain, 1100);
+    }
+  }
+
+  playCrowdCheer(mood = 'cheer') {
+    if (!this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    if (mood === 'heckle') {
+      this._playTone(190, 'sawtooth', 0.26, 0.12, now, this.sfxGain, 520);
+      this._playTone(148, 'sawtooth', 0.34, 0.11, now + 0.14, this.sfxGain, 460);
+      return;
+    }
+    if (this.noiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(680, now);
+      filter.frequency.exponentialRampToValueAtTime(mood === 'ecstatic' ? 1550 : 1450, now + 0.45);
+      filter.frequency.exponentialRampToValueAtTime(920, now + 1.2);
+      filter.Q.value = 1.05;
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(mood === 'ecstatic' ? 0.3 : 0.24, now + 0.14);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + (mood === 'ecstatic' ? 1.35 : 1.05));
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.sfxGain);
+      src.start(now);
+      src.stop(now + 1.4);
+    }
+    const notes = mood === 'ecstatic'
+      ? [523.25, 659.25, 783.99, 1046.5]
+      : [392.0, 493.88, 587.33, 783.99];
+    notes.forEach((f, idx) => {
+      this._playTone(f, 'triangle', 0.42, 0.12, now + 0.05 + idx * 0.055, this.sfxGain, 2600);
+    });
   }
 
   playBouncerAlert() {
