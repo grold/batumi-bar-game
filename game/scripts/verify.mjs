@@ -87,14 +87,21 @@ import {
 } from '../src/atmosphere.js';
 import {
   DOG_FEED_COST,
+  JOHNSON_AMBIENT_LINES,
+  JOHNSON_INTERACT_RADIUS,
+  JOHNSON_TIP_COST,
+  JOHNSON_WAYPOINTS,
   STREET_BOUNDS,
   STREET_COLLIDERS,
   STREET_FOOD_MENU,
   STRAY_DOG_WAYPOINTS,
   applyDogInteraction,
+  applyJohnsonInteraction,
   applyStreetFoodOrder,
   clampToStreetBounds,
+  createJohnsonState,
   createStrayDogState,
+  tickJohnson,
   tickStrayDog,
 } from '../src/boulevard_street.js';
 import {
@@ -216,6 +223,7 @@ function checkStaticContracts() {
   const refs = new Set([
     rawLayout.models?.barInterior,
     rawLayout.models?.player,
+    './models/npc_johnson.glb',
     ...Object.values(rawLayout.models?.beers || {}),
     ...(rawLayout.npcs || []).map((n) => n.model),
     ...BEER_MENU.map((b) => b.model).filter(Boolean),
@@ -705,6 +713,55 @@ function checkBoulevardStreet() {
   assert.equal(feedRes.cash, 20 - DOG_FEED_COST);
   assert.ok(feedRes.respect > 8 && feedRes.buzz < 40 && feedRes.hangover < 50);
   console.log('[ok] Batumi Boulevard bounds, street food stand, and stray dog helpers');
+
+  // Harry Johnson boulevard patrol stays inside bounds and handles chat/photo/tip safely
+  const johnson = createJohnsonState();
+  assert.ok(JOHNSON_WAYPOINTS.length >= 4, 'expected Johnson patrol waypoints');
+  assert.ok(JOHNSON_AMBIENT_LINES.length >= 4, 'expected Johnson ambient lines');
+  assert.ok(JOHNSON_INTERACT_RADIUS > 1.5, 'expected positive Johnson interact radius');
+  for (let i = 0; i < 400; i++) {
+    tickJohnson(johnson, 0.08);
+    assert.ok(
+      johnson.x >= STREET_BOUNDS.minX &&
+        johnson.x <= STREET_BOUNDS.maxX &&
+        johnson.z >= STREET_BOUNDS.minZ &&
+        johnson.z <= STREET_BOUNDS.maxZ,
+      `Johnson escaped street bounds: ${johnson.x}, ${johnson.z}`
+    );
+  }
+  const jChat = applyJohnsonInteraction({ state: johnson, action: 'chat', cash: 20, hp: 80, buzz: 30, hangover: 40, respect: 0 });
+  assert.equal(jChat.ok, true);
+  assert.ok(jChat.respect > 0 && jChat.hangover < 40 && jChat.bubble.length > 0);
+  const jCd = applyJohnsonInteraction({ state: johnson, action: 'photo', cash: 20, hp: 80, respect: 6 });
+  assert.equal(jCd.ok, false);
+  assert.equal(jCd.reason, 'cooldown');
+  johnson.interactCooldown = 0;
+  const jPhoto = applyJohnsonInteraction({ state: johnson, action: 'photo', cash: 20, hp: 80, hangover: 40, respect: 6 });
+  assert.equal(jPhoto.ok, true);
+  assert.ok(jPhoto.respect > 6 && johnson.mood === 'pose' && johnson.photoCount === 1);
+  johnson.interactCooldown = 0;
+  const jBroke = applyJohnsonInteraction({ state: johnson, action: 'tip', cash: JOHNSON_TIP_COST - 1, hp: 80, respect: 18 });
+  assert.equal(jBroke.ok, false);
+  assert.equal(jBroke.reason, 'insufficient_cash');
+  const jTip = applyJohnsonInteraction({ state: johnson, action: 'tip', cash: 20, hp: 80, buzz: 30, hangover: 40, respect: 18 });
+  assert.equal(jTip.ok, true);
+  assert.equal(jTip.cash, 20 - JOHNSON_TIP_COST);
+  assert.ok(jTip.respect > 18 && jTip.hp > 80 && jTip.buzz < 30 && jTip.hangover < 40);
+  // Regression guard: non-textured materials in npc_johnson.glb must export explicit baseColorFactor
+  // (prevent Blender _v2_ao_mix preview node from washing solid velvet/brass/shades out to [1,1,1,1]).
+  const jGlb = fs.readFileSync(path.join(PUBLIC_DIR, 'models', 'npc_johnson.glb'));
+  const jJsonLen = jGlb.readUInt32LE(12);
+  const jGltf = JSON.parse(jGlb.subarray(20, 20 + jJsonLen).toString('utf8'));
+  const untexturedMissingBcf = (jGltf.materials || []).filter((m) => {
+    const pbr = m.pbrMetallicRoughness || {};
+    return !pbr.baseColorTexture && !Array.isArray(pbr.baseColorFactor);
+  });
+  assert.equal(
+    untexturedMissingBcf.length,
+    0,
+    `npc_johnson.glb untextured materials missing baseColorFactor: ${untexturedMissingBcf.map((m) => m.name).join(', ')}`
+  );
+  console.log('[ok] Harry Johnson boulevard patrol and chat/photo/tip helpers');
 }
 
 function checkKaraoke() {
@@ -1346,6 +1403,15 @@ async function runSmokeTest() {
     for (const npc of info.npcs) {
       assert.equal(npc.fallback, false, `${npc.id} fell back to procedural rig`);
       assert.ok(npc.clips.length > 0, `${npc.id} has no animation clips`);
+    }
+    const johnsonInfo = (info.externalNpcs || []).find((n) => n.id === 'npc_johnson');
+    assert.ok(johnsonInfo, 'missing external NPC npc_johnson');
+    assert.equal(johnsonInfo.fallback, false, 'npc_johnson fell back to procedural rig');
+    for (const clip of ['Idle', 'Talk', 'Walk']) {
+      assert.ok(
+        johnsonInfo.clips.some((c) => c.toLowerCase().includes(clip.toLowerCase())),
+        `npc_johnson missing clip ${clip}: ${johnsonInfo.clips}`
+      );
     }
 
     const titleState = pwEval('window.__pintaState()');

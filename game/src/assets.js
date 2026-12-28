@@ -16,6 +16,7 @@ export const MODEL_FORWARD_OFFSET = {
   npc_buddy: Math.PI,
   npc_jukebox: Math.PI,
   npc_bouncer: Math.PI,
+  npc_johnson: Math.PI,
 };
 
 function asNum(v, fallback) {

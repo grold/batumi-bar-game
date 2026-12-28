@@ -38,6 +38,7 @@ const NPC_FALLBACKS = {
   npc_buddy: { torsoColor: '#6d2530', sleeveColor: '#61212b', pantsColor: '#222833', hairColor: '#6c4930', scale: 1.0 },
   npc_jukebox: { torsoColor: '#266d78', sleeveColor: '#225f69', pantsColor: '#1f232c', hairColor: '#3b241d', headphones: true, scale: 0.94 },
   npc_bouncer: { torsoColor: '#171719', sleeveColor: '#1d1d21', pantsColor: '#121215', hairColor: '#23201e', sunglasses: true, broad: true, scale: 1.08 },
+  npc_johnson: { torsoColor: '#145852', sleeveColor: '#145852', pantsColor: '#4c283e', hairColor: '#cbc9c4', sunglasses: true, scale: 0.99 },
 };
 
 function createInitialLoadTasks() {
@@ -53,6 +54,11 @@ function createInitialLoadTasks() {
       weight: DEFAULT_LOAD_WEIGHTS[n.id] ?? 0.06,
     });
   }
+  tasks.push({
+    id: 'npc_johnson',
+    label: 'Loading Harry Johnson…',
+    weight: DEFAULT_LOAD_WEIGHTS.npc_johnson ?? 0.06,
+  });
   const seenModels = new Set();
   for (const b of BEER_MENU) {
     if (!b.model || seenModels.has(b.model)) continue;
@@ -300,7 +306,7 @@ async function boot() {
       loadingUI.render(loadingTracker.getState());
     });
 
-  const [barAsset, playerActor, ...npcActors] = await Promise.all([
+  const [barAsset, playerActor, johnsonActor, ...npcActors] = await Promise.all([
     trackAsset('bar_interior', 'Loading bar interior…', (onProgress) =>
       loadBarInterior(layout, onProgress)
     ),
@@ -318,6 +324,9 @@ async function boot() {
         },
         onProgress
       )
+    ),
+    trackAsset('npc_johnson', 'Loading Harry Johnson…', (onProgress) =>
+      loadCharacterAsset('./models/npc_johnson.glb', 'npc_johnson', NPC_FALLBACKS.npc_johnson, onProgress)
     ),
     ...layout.npcs.map((n) =>
       trackAsset(n.id, `Loading ${n.name}…`, (onProgress) =>
@@ -376,7 +385,7 @@ async function boot() {
   const partyFx = createPartyFx(scene, { npcs, npcProps, room: layout.room });
   const brawl = new BrawlSystem(scene, sound, npcProps);
   const mediaScreens = buildMediaScreens(scene, barAsset.root);
-  const boulevard = buildBatumiBoulevard(scene);
+  const boulevard = buildBatumiBoulevard(scene, { johnsonActor });
 
   multiplayer = new MultiplayerClient(scene, {
     name: progression.name,
@@ -453,6 +462,15 @@ async function boot() {
         height: Number((n.actor.height || 0).toFixed(3)),
         clips: Object.keys(n.actor.anim.actions || {}),
       })),
+      externalNpcs: [
+        {
+          id: 'npc_johnson',
+          name: 'Harry Johnson',
+          fallback: johnsonActor.isFallback,
+          height: Number((johnsonActor.height || 0).toFixed(3)),
+          clips: Object.keys(johnsonActor.anim.actions || {}),
+        },
+      ],
     };
   };
 

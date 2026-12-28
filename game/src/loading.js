@@ -9,6 +9,7 @@ export const DEFAULT_LOAD_WEIGHTS = {
   npc_buddy: 0.08,
   npc_jukebox: 0.08,
   npc_bouncer: 0.06,
+  npc_johnson: 0.06,
   beer_flight: 0.02,
   beer_default: 0.005,
   setup: 0.04,

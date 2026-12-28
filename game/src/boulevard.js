@@ -13,7 +13,9 @@ import {
   STREET_INTERACTABLES,
   WAKE_POS,
   clampToStreetBounds,
+  createJohnsonState,
   createStrayDogState,
+  tickJohnson,
   tickStrayDog,
 } from './boulevard_street.js';
 
@@ -1333,9 +1335,57 @@ function createAliNinoFigure(disposables, mat, isNino) {
   return fig;
 }
 
+function createJohnsonFallback(disposables) {
+  const trackGeo = (g) => {
+    disposables.geometries.push(g);
+    return g;
+  };
+  const trackMat = (m) => {
+    disposables.materials.push(m);
+    return m;
+  };
+  const root = new THREE.Group();
+  root.name = 'HarryJohnson_Fallback';
+  const coatMat = trackMat(new THREE.MeshStandardMaterial({ color: '#145852', roughness: 0.72 }));
+  const burgMat = trackMat(new THREE.MeshStandardMaterial({ color: '#5b1322', roughness: 0.74 }));
+  const tealMat = trackMat(new THREE.MeshStandardMaterial({ color: '#149a94', roughness: 0.42 }));
+  const goldMat = trackMat(new THREE.MeshStandardMaterial({ color: '#e6b84c', metalness: 0.85, roughness: 0.25 }));
+  const beardMat = trackMat(new THREE.MeshStandardMaterial({ color: '#d8d6d2', roughness: 0.88 }));
+  const skinMat = trackMat(new THREE.MeshStandardMaterial({ color: '#d2a282', roughness: 0.72 }));
+
+  const coat = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.25, 0.92, 12)), coatMat);
+  coat.position.y = 0.96;
+  coat.castShadow = true;
+  root.add(coat);
+  const head = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.12, 12, 10)), skinMat);
+  head.position.y = 1.60;
+  root.add(head);
+  const beard = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.10, 0.19, 10)), beardMat);
+  beard.position.set(0, 1.48, 0.06);
+  beard.rotation.x = Math.PI;
+  root.add(beard);
+  const brim = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.21, 0.21, 0.025, 16)), burgMat);
+  brim.position.y = 1.71;
+  root.add(brim);
+  const crown = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.13, 0.105, 0.21, 16)), burgMat);
+  crown.position.y = 1.82;
+  root.add(crown);
+  const band = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.112, 0.112, 0.055, 16)), tealMat);
+  band.position.y = 1.75;
+  root.add(band);
+  const feather = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.032, 0.30, 6)), tealMat);
+  feather.position.set(0.12, 1.94, 0.0);
+  feather.rotation.z = -0.25;
+  root.add(feather);
+  const cane = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.012, 0.010, 0.88, 8)), goldMat);
+  cane.position.set(-0.27, 0.44, 0.10);
+  root.add(cane);
+  return { root, anim: null, isFallback: true };
+}
+
 // ---------- Main Export: Batumi Boulevard Seafront Terrace ----------
 
-export function buildBatumiBoulevard(scene) {
+export function buildBatumiBoulevard(scene, { johnsonActor = null } = {}) {
   const group = new THREE.Group();
   group.name = 'BatumiBoulevard';
 
@@ -1920,6 +1970,58 @@ export function buildBatumiBoulevard(scene) {
   strayDog.root.rotation.y = dogState.yaw;
   group.add(strayDog.root);
 
+  // Iconic Batumi eccentric Harry Johnson (Джонсон / Гарри Джонсон) strolling the boulevard
+  const johnsonState = createJohnsonState();
+  const johnsonMount = new THREE.Group();
+  johnsonMount.name = 'BatumiNPC_HarryJohnson';
+  const johnsonVisual = johnsonActor || createJohnsonFallback(disposables);
+  // glTF exports from Blender (-Y front -> +Z glTF) match yaw=atan2(dx, dz) directly; fallback actor faces -Z
+  johnsonVisual.root.rotation.y = johnsonVisual.isFallback && johnsonActor ? Math.PI : 0;
+  johnsonMount.add(johnsonVisual.root);
+
+  const johnsonRingMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: '#f4c95d',
+      transparent: true,
+      opacity: 0.12,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  const johnsonRing = new THREE.Mesh(trackGeo(new THREE.RingGeometry(0.52, 0.62, 36)), johnsonRingMat);
+  johnsonRing.rotation.x = -Math.PI * 0.5;
+  johnsonRing.position.y = 0.016;
+  johnsonMount.add(johnsonRing);
+
+  // Soft contact shadow directly under Johnson's boots on the stone paving
+  const [jShadowCanvas, jsCtx] = makeCanvas(128, 128);
+  const jsGrad = jsCtx.createRadialGradient(64, 64, 6, 64, 64, 60);
+  jsGrad.addColorStop(0, 'rgba(6, 4, 3, 0.68)');
+  jsGrad.addColorStop(0.55, 'rgba(8, 5, 4, 0.34)');
+  jsGrad.addColorStop(1, 'rgba(8, 5, 4, 0.0)');
+  jsCtx.fillStyle = jsGrad;
+  jsCtx.fillRect(0, 0, 128, 128);
+  const jShadowTex = registerTexture(new THREE.CanvasTexture(jShadowCanvas), disposables);
+  const jShadowMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: jShadowTex,
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    })
+  );
+  const jShadow = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.92, 0.92)), jShadowMat);
+  jShadow.rotation.x = -Math.PI * 0.5;
+  jShadow.position.y = 0.008;
+  johnsonMount.add(jShadow);
+
+  johnsonMount.position.set(johnsonState.x, 0, johnsonState.z);
+  johnsonMount.rotation.y = johnsonState.yaw;
+  johnsonVisual.anim?.play('idle', { fade: 0.05 });
+  group.add(johnsonMount);
+
   // ---------- 6. Warm Batumi Promenade Lamp Posts (tucked cleanly along seawall & facade) ----------
   const lampPosts = [];
   const lampCoords = [
@@ -2342,6 +2444,12 @@ export function buildBatumiBoulevard(scene) {
     getDogWorldPos() {
       return { x: dogState.x, y: 0.92, z: dogState.z };
     },
+    getJohnsonState() {
+      return johnsonState;
+    },
+    getJohnsonWorldPos() {
+      return { x: johnsonState.x, y: 2.28, z: johnsonState.z };
+    },
     isOutside(pos) {
       return Boolean(pos && pos.z > 5.55);
     },
@@ -2421,6 +2529,25 @@ export function buildBatumiBoulevard(scene) {
         const dDog = Math.hypot(playerPos.x - dogState.x, playerPos.z - dogState.z);
         const dogNear = clamp(1 - dDog / 3.5, 0, 1);
         strayDog.ringMat.opacity = 0.1 + dogNear * (0.32 + Math.sin(t * 4.5) * 0.08);
+      }
+
+      // Tick & animate Harry Johnson promenading along the Batumi Boulevard
+      tickJohnson(johnsonState, dt, playerPos);
+      johnsonMount.position.set(johnsonState.x, 0, johnsonState.z);
+      johnsonMount.rotation.y = johnsonState.yaw;
+      if (johnsonVisual.anim) {
+        const clip = johnsonState.moving
+          ? 'walk'
+          : johnsonState.mood === 'talk' || johnsonState.mood === 'pose'
+            ? 'talk'
+            : 'idle';
+        johnsonVisual.anim.play(clip, { fade: 0.25, timeScale: clip === 'walk' ? 0.92 : 1.0 });
+        johnsonVisual.anim.update(dt);
+      }
+      if (playerPos) {
+        const dJ = Math.hypot(playerPos.x - johnsonState.x, playerPos.z - johnsonState.z);
+        const jNear = clamp(1 - dJ / 4.2, 0, 1);
+        johnsonRingMat.opacity = 0.1 + jNear * (0.34 + Math.sin(t * 3.8) * 0.08);
       }
 
       // Lighthouse rotating beam sweeping gently across the Black Sea waves
