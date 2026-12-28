@@ -1,0 +1,9 @@
+{
+  "strictness": 2,
+  "commentTypes": ["logic", "syntax", "style"],
+  "autoReview": ["open", "push"],
+  "triggerOnDrafts": false,
+  "includeConfidenceScore": true,
+  "statusCheck": true,
+  "ignorePatterns": "game/dist/**\ngame/node_modules/**\n**/*.glb\n**/*.blend\ndocs/screenshots/**\n.playwright-cli/**"
+}

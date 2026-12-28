@@ -1,0 +1,30 @@
+{
+  "files": [
+    {
+      "path": "AGENTS.md",
+      "description": "Project conventions, Blender bpy workflow, safety rules, and parallel agent isolation."
+    },
+    {
+      "path": "README.md",
+      "description": "Project overview, controls, environment variables, project layout, and verification commands."
+    },
+    {
+      "path": "docs/DESIGN.md",
+      "description": "Architecture, coordinate/facing contract, visual and asset budgets, and required character clips."
+    },
+    {
+      "path": "docs/SECURITY.md",
+      "description": "Security model covering /api/cliamp proxy boundaries, blender/live_bridge.py, read-only test hooks, and repository hygiene."
+    },
+    {
+      "path": "game/public/bar_layout.json",
+      "description": "Single source of truth for room bounds, spawn, colliders, NPCs, interactables, lights, and model paths.",
+      "scope": ["game/**", "blender/**"]
+    },
+    {
+      "path": "game/scripts/verify.mjs",
+      "description": "Static layout/GLB/gameplay contract checks and headless Playwright smoke verification harness.",
+      "scope": ["game/**", "blender/**"]
+    }
+  ]
+}

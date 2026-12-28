@@ -88,6 +88,7 @@ docs/
   DESIGN.md             # Architecture & design notes
   MANUAL.md             # Detailed player manual
   SECURITY.md           # Security model & proxy rules
+  GREPTILE.md           # Greptile PR review setup
   screenshots/          # Gameplay screenshots
 start.sh                # Launches preview, cliamp bridge, and multiplayer server
 ```
@@ -100,6 +101,8 @@ npm run build
 npm run verify -- --static-only   # Layout contract sync & GLB validity/size budget (<= 10 MB)
 npm run verify                    # Full check including headless Playwright smoke test
 ```
+
+PRs are configured for automated [Greptile](docs/GREPTILE.md) reviews via `.greptile/`.
 
 ## Roadmap
 
