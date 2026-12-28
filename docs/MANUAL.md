@@ -24,7 +24,7 @@ You play as **Valeko** during an evening out at Pinta Bar in Batumi, Georgia.
 | `Q` / `C` | Rotate camera left / right |
 | Mouse drag | Orbit camera |
 | Double-click canvas | Toggle Pointer Lock camera |
-| `E` | Interact (order, talk, sit/stand, ATM, mini-games, doors, benches) / close active menu |
+| `E` | Interact (order, talk, sit/stand, bar stool, bar dance, ATM, mini-games, doors, benches) / close active menu |
 | `F` or `Space` | Take a sip of the held drink |
 | `G` | Punch (right cross with hit-stop & knockback; disabled while seated or crawling) |
 | `H` | Wave & drop a toast bubble |
@@ -100,6 +100,12 @@ Standard NPC options (for everyone except Boris):
 ---
 
 ## 5. Bar Stations, Seating & Batumi Boulevard
+
+### Bar Stools & Bar-Top Dance
+Walk up to the main bar and press `E` for **Bar • Order, Sit & Dance**.
+- **Sit on Bar Stool:** take one of the four high chairs facing the taps. While seated you can order, drink (`F`), climb up to dance, or stand.
+- **Climb on the Bar & Dance:** Valeko hops onto the counter and dances to the beat. `WASD` shuffles along the bar top. `E` hops down. Boris slowly gains Trouble if the dance goes on.
+- Dancing auto-ends on crawl, pause, `WASTED`, `KO'D`, or `BUSTED`.
 
 ### TBC Bank ATM
 A blue **TBC Bank** cash machine stands in the northwest corner, left of the bar. Press `E` to check the card balance or withdraw `20₾` / `50₾` / `100₾`. The card starts with `300₾` each night and resets on restart. Radar marks it with a cyan `₾`.

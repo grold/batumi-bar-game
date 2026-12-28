@@ -249,8 +249,10 @@ function applySeatedPoseImpl(player, seat, drinkAlpha = 0, t = 0) {
 
     const hips = rest.bones.Hips;
     if (hips) {
-      // Lower Hips so world Y equals ~0.60m regardless of seat cushion height.
-      hips.node.position.y = HIPS_WORLD_Y - sy;
+      // Lower Hips so world Y matches the seat. Booth cushions use 0.60m;
+      // bar stools pass a higher hipsY so Valeko clears the 0.74m cushion.
+      const hipsY = Number.isFinite(seat.hipsY) ? seat.hipsY : HIPS_WORLD_Y;
+      hips.node.position.y = hipsY - sy;
       applyBoneOffset(hips, 0.04, 0.0, 0.0);
     }
 
