@@ -17,8 +17,8 @@ import bpy
 import bmesh
 import mathutils
 
-WORKSPACE = Path("/home/grold/Work/tries/2026-12-27-blender-game")
-BLENDER_DIR = WORKSPACE / "blender"
+BLENDER_DIR = Path(__file__).resolve().parent
+WORKSPACE = BLENDER_DIR.parent
 QUEUE_DIR = BLENDER_DIR / "queue"
 DONE_DIR = BLENDER_DIR / "done"
 STATUS_FILE = BLENDER_DIR / "bridge_status.json"
