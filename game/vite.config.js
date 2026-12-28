@@ -11,13 +11,21 @@ const ALLOWED_HOSTS = [
   ...EXTRA_HOSTS,
 ];
 
+function parsePort(raw, fallback) {
+  const port = Number(raw);
+  return Number.isInteger(port) && port > 0 && port <= 65535 ? port : fallback;
+}
+
+const CLIAMP_BRIDGE_PORT = parsePort(process.env.CLIAMP_BRIDGE_PORT, 5174);
+const MP_PORT = parsePort(process.env.MP_PORT, 5175);
+
 const CLIAMP_PROXY = {
   '/api/cliamp': {
-    target: 'http://127.0.0.1:5174',
+    target: `http://127.0.0.1:${CLIAMP_BRIDGE_PORT}`,
     changeOrigin: false,
   },
   '/api/mp': {
-    target: 'http://127.0.0.1:5175',
+    target: `http://127.0.0.1:${MP_PORT}`,
     ws: true,
     changeOrigin: false,
   },

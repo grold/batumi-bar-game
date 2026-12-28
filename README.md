@@ -58,6 +58,20 @@ For development with hot reload:
 ./start.sh --dev
 ```
 
+### Container (Docker / Podman)
+
+`./start.sh` remains the local dev path with optional host `cliamp` audio. To run the built game and multiplayer server without a local Node install:
+
+```bash
+docker build -t pinta-bar-batumi .
+docker run --rm -p 5173:5173 pinta-bar-batumi
+
+podman build -t pinta-bar-batumi -f Containerfile .
+podman run --rm -p 5173:5173 pinta-bar-batumi
+```
+
+The container runs as the non-root `node` user, publishes only port `5173` (keeping `5174`/`5175` on container localhost), and skips `cliamp-stream.mjs` by default so it runs cleanly without PipeWire or `ffmpeg`. Pass `VITE_ALLOWED_HOSTS`, `PUBLIC_URL`, `CLIAMP_BRIDGE_PORT`, `MP_PORT`, or `ENABLE_CLIAMP=1` with `-e` at runtime if needed.
+
 ### Environment Variables
 
 Configure external hosts without hardcoding them in the repository:
