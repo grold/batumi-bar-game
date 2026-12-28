@@ -26,6 +26,7 @@
 
 ## Visual & Asset Budgets
 - Lighting/fog: warm amber interior (`FogExp2('#1f1814', 0.022)`), cool blue boulevard outside (`0.0038`), `ACESFilmicToneMapping` (`1.12`), `PCFShadowMap`.
-- Embedded GLB textures: all opaque RGB `baseColor`/`emissive` textures are compressed to JPEG via `blender/optimize_glbs.py` (masters stay intact in `assets/textures/`). No Draco/Meshopt WASM decoders required.
+- Embedded GLB textures: all opaque RGB `baseColor`/`emissive` textures are compressed to JPEG via `blender/optimize_glbs.py` (masters stay intact in `assets/textures/`). No Draco/Meshopt WASM decoders required. Current total is `~9.85 MB / 10.00 MB` budget; if geometry pushes over `10 MB`, deduplicate the shared `128×128` NPC PBR maps or add Meshopt/Draco.
+- JS bundle splitting: `game/vite.config.js` groups `three` (~683 kB cached vendor), `world` (~132 kB), `minigames` (~98 kB), `social` (~68 kB), and `index` (~224 kB) via Rolldown `codeSplitting.groups`.
 - Verification hooks: preserve `window.__pintaState()` and `window.__pintaInfo` (now including `renderer` draw-call/triangle/memory counters) so headless Playwright checks can assert behavior and performance without brittle DOM scraping.
 - Character assets: keep `handSocket` (`DrinkSocket` or right hand bone fallback) and expected animation clips (`Idle`, `HoldIdle`, `Walk`, `Drink`, `Wave`, `Stagger`, `Crawl`, `Punch` on player).

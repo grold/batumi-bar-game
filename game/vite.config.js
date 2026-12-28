@@ -51,5 +51,17 @@ export default defineConfig({
     outDir: 'dist',
     assetsDir: 'assets',
     emptyOutDir: true,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: 'three', test: /node_modules[\\/]three[\\/]/, priority: 20 },
+            { name: 'minigames', test: /src[\\/](minigames|karaoke|nardi|supra)\.js/, priority: 15 },
+            { name: 'world', test: /src[\\/](boulevard|boulevard_street|bar_props|media_screens|npc_props|booth_seating|booth_tables|bar_stools|hero_booth|atm)\.js/, priority: 12 },
+            { name: 'social', test: /src[\\/](multiplayer|mp_social|progression|brawl|party_fx|touch_controls)\.js/, priority: 10 },
+          ],
+        },
+      },
+    },
   },
 });
