@@ -177,9 +177,22 @@ export async function fetchBarLayout() {
   }
 }
 
-function loadGLTF(url) {
+function loadGLTF(url, onProgress) {
   return new Promise((resolve, reject) => {
-    loader.load(url, resolve, undefined, reject);
+    loader.load(
+      url,
+      resolve,
+      typeof onProgress === 'function'
+        ? (xhr) => {
+            onProgress({
+              loaded: xhr?.loaded ?? 0,
+              total: xhr?.total ?? 0,
+              lengthComputable: Boolean(xhr?.lengthComputable),
+            });
+          }
+        : undefined,
+      reject
+    );
   });
 }
 
@@ -502,9 +515,9 @@ export function updateFallbackPose(actor, dt, drinkAlpha = 0) {
   }
 }
 
-export async function loadCharacterAsset(url, id, fallbackOpts) {
+export async function loadCharacterAsset(url, id, fallbackOpts, onProgress) {
   try {
-    const gltf = await loadGLTF(url);
+    const gltf = await loadGLTF(url, onProgress);
     const root = gltf.scene;
     enableShadows(root, true, true);
     const { height } = groundAndMeasure(root);
@@ -732,9 +745,9 @@ function buildFallbackBarInterior(layout) {
   return group;
 }
 
-export async function loadBarInterior(layout) {
+export async function loadBarInterior(layout, onProgress) {
   try {
-    const gltf = await loadGLTF('./models/bar_interior.glb');
+    const gltf = await loadGLTF('./models/bar_interior.glb', onProgress);
     const root = gltf.scene;
     enableShadows(root, true, true);
     console.info('[assets] Loaded bar_interior.glb');
@@ -748,19 +761,34 @@ export async function loadBarInterior(layout) {
 // ---------- Beer Glass Props Cache & Hand Attachment ----------
 const beerCache = new Map();
 
-export async function preloadBeerModels(menu) {
+export async function preloadBeerModels(menu, onProgress) {
+  const entries = [];
+  const seen = new Set();
+  for (const b of menu || []) {
+    if (!b?.model || seen.has(b.model)) continue;
+    seen.add(b.model);
+    entries.push(b);
+  }
   await Promise.all(
-    menu
-      .filter((b) => b.model)
-      .map(async (b) => {
-        if (beerCache.has(b.model)) return;
-        try {
-          const gltf = await loadGLTF(b.model);
-          beerCache.set(b.model, gltf.scene);
-        } catch {
-          // Graceful fallback handled in createBeerInstance
-        }
-      })
+    entries.map(async (b) => {
+      if (beerCache.has(b.model)) {
+        onProgress?.({ id: b.id, model: b.model, loaded: 1, total: 1, lengthComputable: true, done: true });
+        return;
+      }
+      try {
+        const gltf = await loadGLTF(
+          b.model,
+          typeof onProgress === 'function'
+            ? (p) => onProgress({ id: b.id, model: b.model, ...p, done: false })
+            : undefined
+        );
+        beerCache.set(b.model, gltf.scene);
+      } catch {
+        // Graceful fallback handled in createBeerInstance
+      } finally {
+        onProgress?.({ id: b.id, model: b.model, loaded: 1, total: 1, lengthComputable: true, done: true });
+      }
+    })
   );
 }
 
