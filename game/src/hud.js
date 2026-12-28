@@ -3,7 +3,18 @@ import * as THREE from 'three';
 const _proj = new THREE.Vector3();
 
 export class HudController {
-  constructor({ onCloseMenu, onRestart, onWakeUp, onPlay, onResume, onToggleMute, onInteractClick, onEditName }) {
+  constructor({
+    onCloseMenu,
+    onRestart,
+    onWakeUp,
+    onPlay,
+    onResume,
+    onToggleMute,
+    onTogglePhotoMode,
+    onEnterPhotoFromPause,
+    onInteractClick,
+    onEditName,
+  }) {
     this.root = document.getElementById('game-root');
     this.hud = document.getElementById('hud');
     this.titleScreen = document.getElementById('title-screen');
@@ -72,7 +83,9 @@ export class HudController {
 
     document.getElementById('play-btn').addEventListener('click', () => onPlay?.());
     document.getElementById('resume-btn').addEventListener('click', () => onResume?.());
+    document.getElementById('pause-photo-btn')?.addEventListener('click', () => onEnterPhotoFromPause?.());
     document.getElementById('pause-restart-btn').addEventListener('click', () => onRestart?.());
+    document.getElementById('photo-exit-chip')?.addEventListener('click', () => onTogglePhotoMode?.());
     this.wakeBtn?.addEventListener('click', () => onWakeUp?.());
     this.restartBtn.addEventListener('click', () => onRestart?.());
     this.menuCloseBtn.addEventListener('click', () => onCloseMenu?.());
@@ -93,9 +106,16 @@ export class HudController {
     this.mpText.textContent = online ? `${count} ONLINE • ${name}` : `SOLO • ${name}`;
   }
 
+  setPhotoMode(active) {
+    this.root.classList.toggle('photo-mode', Boolean(active));
+  }
+
   setPhase(phase, stats = {}) {
     this.root.classList.remove('state-title', 'state-playing', 'state-menu', 'state-paused', 'state-wasting', 'state-wasted', 'state-busted');
     this.root.classList.add(`state-${phase}`);
+    if (phase !== 'playing') {
+      this.root.classList.remove('photo-mode');
+    }
 
     this.titleScreen.classList.toggle('hidden', phase !== 'title');
     this.hud.classList.toggle('hidden', phase === 'title');

@@ -124,6 +124,7 @@
             <span><kbd>F</kbd>/<kbd>Space</kbd> Drink</span>
             <span><kbd>G</kbd> Punch</span>
             <span><kbd>V</kbd> Dodge/Block</span>
+            <span><kbd>P</kbd> Photo</span>
             <span><kbd>M</kbd> Audio</span>
             <span><kbd>Esc</kbd> Pause</span>
           </div>
@@ -132,6 +133,11 @@
         <!-- Quick Audio Pill -->
         <button id="mute-btn" type="button" title="Toggle Audio (M)">🔊</button>
       </div>
+
+      <!-- Minimal Photo Mode Exit Chip (visible only in Photo Mode) -->
+      <button id="photo-exit-chip" type="button" title="Exit Photo Mode (P / Esc)">
+        PHOTO • <kbd>P</kbd>/<kbd>Esc</kbd>
+      </button>
 
       <!-- Contextual Menu / Dialogue Panel -->
       <div id="menu-backdrop" class="hidden">
@@ -225,6 +231,7 @@
           </div>
           <div class="pause-actions">
             <button id="resume-btn" type="button" class="btn-primary">RESUME</button>
+            <button id="pause-photo-btn" type="button" class="btn-secondary">PHOTO MODE (P)</button>
             <button id="pause-restart-btn" type="button" class="btn-secondary">RESTART</button>
           </div>
         </div>

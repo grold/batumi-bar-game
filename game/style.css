@@ -58,6 +58,61 @@ body,
   transition: none;
 }
 
+/* Photo Mode: hide all HUD chrome cleanly for postcards while keeping a tiny exit chip */
+#photo-exit-chip {
+  position: fixed;
+  top: calc(14px + env(safe-area-inset-top, 0px));
+  right: calc(16px + env(safe-area-inset-right, 0px));
+  z-index: 60;
+  display: none;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(242, 190, 96, 0.42);
+  background: rgba(14, 10, 8, 0.48);
+  color: rgba(255, 243, 221, 0.86);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  opacity: 0.58;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  transition: opacity 0.18s ease, border-color 0.18s ease;
+}
+
+#photo-exit-chip:hover,
+#photo-exit-chip:focus-visible {
+  opacity: 1;
+  border-color: var(--amber);
+}
+
+#photo-exit-chip kbd {
+  min-width: auto;
+  height: 16px;
+  padding: 0 4px;
+  font-size: 9px;
+  background: rgba(242, 190, 96, 0.25);
+  color: var(--amber);
+  border: 1px solid rgba(242, 190, 96, 0.45);
+}
+
+#game-root.photo-mode #hud,
+#game-root.photo-mode #bubbles-layer,
+#game-root.photo-mode #toast-area,
+#game-root.photo-mode #interact-prompt,
+#game-root.photo-mode #alert-overlay,
+#game-root.photo-mode #drunk-overlay,
+#game-root.photo-mode .tc-layer {
+  display: none !important;
+}
+
+#game-root.photo-mode #photo-exit-chip {
+  display: inline-flex;
+}
+
 #game-root.state-wasted #scene-canvas,
 #game-root.state-busted #scene-canvas {
   filter: grayscale(0.95) contrast(1.18) brightness(0.62);

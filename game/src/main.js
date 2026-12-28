@@ -22,6 +22,7 @@ import { buildMediaScreens } from './media_screens.js';
 import { MinigameManager } from './minigames.js';
 import { MultiplayerClient } from './multiplayer.js';
 import { attachNpcProps } from './npc_props.js';
+import { createPartyFx } from './party_fx.js';
 import { TouchControls } from './touch_controls.js';
 
 const NPC_FALLBACKS = {
@@ -171,6 +172,11 @@ async function boot() {
     onWakeUp: () => sim?.wakeUpOnBoulevard(),
     onCloseMenu: () => sim?.closeMenu(),
     onToggleMute: () => sim?.toggleMute(),
+    onTogglePhotoMode: () => sim?.togglePhotoMode(),
+    onEnterPhotoFromPause: () => {
+      sim?.resumeGame();
+      sim?.setPhotoMode(true);
+    },
     onInteractClick: () => sim?.triggerInteract(),
     onEditName: () => {
       sim?.keys.clear();
@@ -272,6 +278,7 @@ async function boot() {
   const barStools = buildBarStools(layout);
   const boothTables = buildBoothTables(scene);
   const npcProps = attachNpcProps(npcs);
+  const partyFx = createPartyFx(scene, { npcs, npcProps, room: layout.room });
   const brawl = new BrawlSystem(scene, sound, npcProps);
   const mediaScreens = buildMediaScreens(scene, barAsset.root);
   const boulevard = buildBatumiBoulevard(scene);
@@ -315,6 +322,7 @@ async function boot() {
     mediaScreens,
     multiplayer,
     touch,
+    partyFx,
   });
 
   // Debug/verify metadata builder (exposed once initial frames finish rendering)
