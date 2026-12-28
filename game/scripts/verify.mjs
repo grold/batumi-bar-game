@@ -16,7 +16,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { normalizeLayout, updateFallbackPose } from '../src/assets.js';
+import {
+  applyNpcHeadLookAt,
+  normalizeLayout,
+  restoreNpcHeadLookAt,
+  updateFallbackPose,
+} from '../src/assets.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { BEER_MENU, DEFAULT_LAYOUT } from '../src/config.js';
 import {
   ATM_COLLIDER,
@@ -1713,8 +1720,94 @@ function checkNpcPipelineRegressions() {
   console.log('[ok] NPC pipeline regressions (is_npc 1024px cap, Blender guards, Grold idempotency, Idle loops, COLOR_0 AO)');
 }
 
+async function checkNpcHeadLookAtNoSpin() {
+  const prevSelf = globalThis.self;
+  const prevBitmap = globalThis.createImageBitmap;
+  globalThis.self = globalThis;
+  globalThis.createImageBitmap = async () => ({ width: 1, height: 1, close() {} });
+  try {
+    const loader = new GLTFLoader();
+    loader.setMeshoptDecoder(MeshoptDecoder);
+    await MeshoptDecoder.ready;
+
+    const npcFiles = [
+      'npc_bartender.glb',
+      'npc_bouncer.glb',
+      'npc_regular.glb',
+      'npc_buddy.glb',
+      'npc_jukebox.glb',
+      'npc_johnson.glb',
+    ];
+    for (const file of npcFiles) {
+      const buf = fs.readFileSync(path.join(PUBLIC_DIR, 'models', file));
+      const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+      const gltf = await new Promise((resolve, reject) => loader.parse(ab.slice(0), '', resolve, reject));
+      const refGltf = await new Promise((resolve, reject) => loader.parse(ab.slice(0), '', resolve, reject));
+      const findHead = (scene) => {
+        let found = null;
+        scene.traverse((obj) => {
+          if (!obj?.isBone) return;
+          const n = (obj.name || '').toLowerCase();
+          if (n === 'head') found = obj;
+          else if (n === 'def-spine.006' || n === 'def-spine006') found = found || obj;
+        });
+        return found;
+      };
+      const headBone = findHead(gltf.scene);
+      const refHeadBone = findHead(refGltf.scene);
+      assert.ok(headBone && refHeadBone, `${file}: missing head bone`);
+
+      for (const clipKey of ['walk', 'idle']) {
+        const clip = gltf.animations.find((a) => a.name.toLowerCase().includes(clipKey));
+        const refClip = refGltf.animations.find((a) => a.name.toLowerCase().includes(clipKey));
+        assert.ok(clip && refClip, `${file}: missing ${clipKey} clip`);
+        const mixer = new THREE.AnimationMixer(gltf.scene);
+        const refMixer = new THREE.AnimationMixer(refGltf.scene);
+        mixer.clipAction(clip).play();
+        refMixer.clipAction(refClip).play();
+        const root = gltf.scene;
+        root.position.set(0, 0, 0);
+        root.rotation.set(0, Math.PI, 0); // npc.yaw = 0, modelOffset = PI
+        const npc = {
+          id: file.replace('.glb', ''),
+          pos: new THREE.Vector3(0, 0, 0),
+          yaw: 0,
+          recoilTimer: 0,
+          partyPhase: null,
+          actor: { root, headBone },
+        };
+        const playerPos = new THREE.Vector3(-1.5, 0, -2.0); // left-front of NPC
+        for (let f = 0; f < 60; f++) {
+          restoreNpcHeadLookAt([npc]);
+          mixer.update(0.016);
+          refMixer.update(0.016);
+          applyNpcHeadLookAt([npc], playerPos, 1.56, 0.016);
+          const e = new THREE.Euler().setFromQuaternion(headBone.quaternion, 'YXZ');
+          const deg = (r) => Math.abs((r * 180) / Math.PI);
+          assert.ok(deg(e.y) <= 55, `${file}/${clipKey} frame ${f}: head yaw spun to ${deg(e.y).toFixed(1)}deg`);
+          assert.ok(deg(e.x) <= 45, `${file}/${clipKey} frame ${f}: head pitch exceeded ${deg(e.x).toFixed(1)}deg`);
+          assert.ok(deg(e.z) <= 22, `${file}/${clipKey} frame ${f}: head roll exceeded ${deg(e.z).toFixed(1)}deg`);
+        }
+        // Restoring must match an independent scene+mixer advanced without look-at
+        restoreNpcHeadLookAt([npc]);
+        assert.ok(
+          headBone.quaternion.angleTo(refHeadBone.quaternion) < 1e-4,
+          `${file}/${clipKey}: restored head pose diverged from independent reference mixer`
+        );
+      }
+    }
+    console.log('[ok] NPC head look-at stays bounded across 60 frames on Walk & Idle (all 6 NPCs)');
+  } finally {
+    if (prevSelf === undefined) delete globalThis.self;
+    else globalThis.self = prevSelf;
+    if (prevBitmap === undefined) delete globalThis.createImageBitmap;
+    else globalThis.createImageBitmap = prevBitmap;
+  }
+}
+
 checkStaticContracts();
 checkNpcPipelineRegressions();
+await checkNpcHeadLookAtNoSpin();
 checkCliampControlGuard();
 checkTbcAtm();
 checkHeroBoothPrompt();
