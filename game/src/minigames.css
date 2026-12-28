@@ -483,3 +483,341 @@
     font-size: 30px;
   }
 }
+
+/* Georgian Supra (Tamada) Bottom-Docked Toast Panel */
+.supra-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 34;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0 16px 18px;
+  background: linear-gradient(
+    to top,
+    rgba(14, 9, 6, 0.72) 0%,
+    rgba(14, 9, 6, 0.14) 48%,
+    transparent 100%
+  );
+  pointer-events: none;
+  animation: mgFadeIn 0.18s ease-out;
+}
+
+.supra-overlay.hidden {
+  display: none !important;
+}
+
+.supra-card {
+  pointer-events: auto;
+  width: min(640px, 96vw);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 13px 16px 12px;
+  border-radius: 16px;
+  background: linear-gradient(
+    165deg,
+    rgba(36, 23, 15, 0.96) 0%,
+    rgba(22, 14, 10, 0.97) 100%
+  );
+  border: 1.5px solid rgba(242, 190, 96, 0.62);
+  box-shadow:
+    0 20px 54px rgba(0, 0, 0, 0.78),
+    inset 0 1px 0 rgba(255, 232, 185, 0.16);
+  color: #fff3dd;
+  font-family: 'Inter', 'Noto Sans Georgian', 'Liberation Sans', 'DejaVu Sans', system-ui, sans-serif;
+  animation: mgCardPop 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.supra-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.supra-title-wrap {
+  min-width: 0;
+}
+
+.supra-kicker {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #f2be60;
+}
+
+.supra-title {
+  font-family: 'Impact', 'Arial Narrow', 'Noto Sans Georgian', sans-serif;
+  font-size: 22px;
+  letter-spacing: 0.03em;
+  line-height: 1.08;
+  color: #fff3dd;
+}
+
+.supra-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.supra-pill {
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid rgba(242, 190, 96, 0.38);
+  background: rgba(242, 190, 96, 0.12);
+  color: #f2be60;
+  white-space: nowrap;
+}
+
+.supra-pill.combo.hot {
+  border-color: rgba(109, 255, 142, 0.62);
+  background: rgba(109, 255, 142, 0.15);
+  color: #6dff8e;
+}
+
+.supra-pill.score {
+  border-color: rgba(76, 194, 201, 0.45);
+  background: rgba(76, 194, 201, 0.12);
+  color: #4cc2c9;
+}
+
+.supra-close {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid rgba(242, 190, 96, 0.35);
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff3dd;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.supra-close:hover {
+  background: rgba(224, 83, 68, 0.25);
+  border-color: #e05344;
+}
+
+.supra-cue {
+  font-size: 13px;
+  color: #ead6b7;
+  font-style: italic;
+}
+
+.supra-rhythm-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.supra-rhythm-label,
+.supra-rhythm-hint {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #cbb595;
+  white-space: nowrap;
+}
+
+.supra-rhythm-track {
+  position: relative;
+  flex: 1;
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.52);
+  border: 1px solid rgba(242, 190, 96, 0.32);
+  overflow: hidden;
+}
+
+.supra-sweet-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: linear-gradient(90deg, rgba(109, 255, 142, 0.22), rgba(109, 255, 142, 0.55), rgba(109, 255, 142, 0.22));
+  border-left: 1px solid rgba(109, 255, 142, 0.8);
+  border-right: 1px solid rgba(109, 255, 142, 0.8);
+}
+
+.supra-rhythm-marker {
+  position: absolute;
+  top: -2px;
+  width: 8px;
+  height: 14px;
+  margin-left: -4px;
+  border-radius: 4px;
+  background: #f2be60;
+  box-shadow: 0 0 8px rgba(242, 190, 96, 0.8);
+}
+
+.supra-rhythm-marker.sweet {
+  background: #6dff8e;
+  box-shadow: 0 0 12px rgba(109, 255, 142, 0.95);
+}
+
+.supra-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.supra-choices.locked {
+  opacity: 0.58;
+}
+
+.supra-choice-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(242, 190, 96, 0.28);
+  background: rgba(12, 8, 6, 0.62);
+  color: #fff3dd;
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease, transform 0.12s ease;
+}
+
+.supra-choice-btn.focused,
+.supra-choice-btn:hover:not(:disabled) {
+  border-color: #f2be60;
+  background: rgba(242, 190, 96, 0.16);
+  transform: translateX(2px);
+}
+
+.supra-choice-btn:disabled {
+  cursor: default;
+}
+
+.supra-key {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(242, 190, 96, 0.16);
+  border: 1px solid rgba(242, 190, 96, 0.5);
+  color: #f2be60;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.supra-feedback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  background: rgba(109, 255, 142, 0.12);
+  border: 1px solid rgba(109, 255, 142, 0.48);
+  color: #e9ffe9;
+}
+
+.supra-feedback.good {
+  background: rgba(242, 190, 96, 0.13);
+  border-color: rgba(242, 190, 96, 0.5);
+  color: #fff3dd;
+}
+
+.supra-feedback.weak {
+  background: rgba(224, 83, 68, 0.14);
+  border-color: rgba(224, 83, 68, 0.48);
+  color: #ffd6d0;
+}
+
+.supra-feedback.hidden,
+.supra-result.hidden,
+.supra-cue.hidden,
+.supra-rhythm-wrap.hidden,
+.supra-choices.hidden,
+.supra-foot.hidden {
+  display: none !important;
+}
+
+.supra-result {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 4px 2px;
+}
+
+.supra-result-tier {
+  font-size: 16px;
+  font-weight: 800;
+  color: #f2be60;
+  text-align: center;
+}
+
+.supra-result-pills {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.supra-continue-btn {
+  width: min(260px, 100%);
+  padding: 9px 16px;
+  border-radius: 10px;
+  border: 1.5px solid #f2be60;
+  background: linear-gradient(180deg, #f2be60 0%, #c88d2c 100%);
+  color: #18110c;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.supra-foot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 11px;
+  color: #cbb595;
+}
+
+.supra-foot kbd {
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(242, 190, 96, 0.42);
+  background: rgba(242, 190, 96, 0.1);
+  color: #f2be60;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+}
+
+@media (max-width: 520px) {
+  .supra-overlay {
+    padding: 0 8px 10px;
+  }
+  .supra-card {
+    padding: 10px 12px;
+    gap: 7px;
+  }
+  .supra-title {
+    font-size: 18px;
+  }
+  .supra-choice-btn {
+    font-size: 12px;
+    padding: 7px 9px;
+  }
+}

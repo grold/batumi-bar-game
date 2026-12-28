@@ -12,6 +12,7 @@ import { buildBarMiniGameProps } from './bar_props.js';
 import { buildBarStools } from './bar_stools.js';
 import { buildBoothSeating } from './booth_seating.js';
 import { buildBoothTables } from './booth_tables.js';
+import { buildSupraProps, createSupraOverlay } from './supra.js';
 import { buildBatumiBoulevard } from './boulevard.js';
 import { BrawlSystem } from './brawl.js';
 import { BEER_MENU, DEFAULT_LAYOUT } from './config.js';
@@ -284,6 +285,8 @@ async function boot() {
   const boothSeating = buildBoothSeating(scene, layout);
   const barStools = buildBarStools(layout);
   const boothTables = buildBoothTables(scene);
+  const supraProps = buildSupraProps(scene);
+  const supraOverlay = createSupraOverlay(document.getElementById('game-root'));
   const npcProps = attachNpcProps(npcs);
   const partyFx = createPartyFx(scene, { npcs, npcProps, room: layout.room });
   const brawl = new BrawlSystem(scene, sound, npcProps);
@@ -327,6 +330,8 @@ async function boot() {
     boothSeating,
     barStools,
     boothTables,
+    supraProps,
+    supraOverlay,
     brawl,
     mediaScreens,
     multiplayer,
@@ -375,7 +380,7 @@ async function boot() {
 
   // Mouse drag OR click-to-toggle Pointer Lock on canvas
   canvas.addEventListener('mousedown', (e) => {
-    if (sim.phase !== 'playing' || minigames.isOpen() || karaoke.isOpen()) return;
+    if (sim.phase !== 'playing' || minigames.isOpen() || karaoke.isOpen() || supraOverlay.isOpen()) return;
     sound.unlock();
     sim.isDragging = true;
     sim.lastPointerX = e.clientX;
@@ -390,7 +395,7 @@ async function boot() {
   });
 
   window.addEventListener('mousemove', (e) => {
-    if (minigames.isOpen() || karaoke.isOpen()) return;
+    if (minigames.isOpen() || karaoke.isOpen() || supraOverlay.isOpen()) return;
     if (document.pointerLockElement === canvas) {
       sim.handleMouseMove(e.movementX || 0, e.movementY || 0);
       return;
@@ -404,7 +409,7 @@ async function boot() {
   });
 
   canvas.addEventListener('dblclick', () => {
-    if (sim.phase !== 'playing' || minigames.isOpen() || karaoke.isOpen()) return;
+    if (sim.phase !== 'playing' || minigames.isOpen() || karaoke.isOpen() || supraOverlay.isOpen()) return;
     if (document.pointerLockElement === canvas) {
       document.exitPointerLock?.();
     } else {
@@ -469,7 +474,7 @@ async function boot() {
     );
     npcProps.update(tSec, npcs);
     multiplayer.update(dt, tSec);
-    touch.setGameplayActive(sim.phase === 'playing' && !minigames.isOpen() && !karaoke.isOpen());
+    touch.setGameplayActive(sim.phase === 'playing' && !minigames.isOpen() && !karaoke.isOpen() || supraOverlay.isOpen());
     touch.setInteractHint(sim.activePrompt?.label || '');
     // Soften indoor fog automatically when stepping onto the Batumi Boulevard terrace
     const outside = boulevard.isOutside(sim.playerPos);

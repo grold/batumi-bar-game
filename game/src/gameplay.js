@@ -28,6 +28,7 @@ import {
 } from './boulevard_street.js';
 import { ATM_START_BALANCE, ATM_WITHDRAWALS, applyAtmWithdraw } from './atm.js';
 import {
+  HERO_BOOTH_ID,
   HERO_PHOTO_SEAT_ID,
   HERO_SIDE_SEAT_ID,
   alexeyTalkRadius,
@@ -60,6 +61,18 @@ import {
   tickBoothTables,
 } from './booth_tables.js';
 import { pickCrowdLine } from './karaoke.js';
+import {
+  SUPRA_COST,
+  SUPRA_GATHER_LINES,
+  SUPRA_TABLES,
+  SUPRA_TOASTS,
+  advanceSupraToast,
+  cancelSupraState,
+  getSupraGatherSlots,
+  getSupraTableCenter,
+  isSupraBooth,
+  startSupra,
+} from './supra.js';
 
 function angleLerp(current, target, alpha) {
   let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -85,6 +98,8 @@ export class GameSimulation {
     boothSeating = null,
     barStools = null,
     boothTables = null,
+    supraProps = null,
+    supraOverlay = null,
     brawl = null,
     mediaScreens = null,
     multiplayer = null,
@@ -104,6 +119,9 @@ export class GameSimulation {
     this.boothSeating = boothSeating;
     this.barStools = barStools;
     this.boothTables = boothTables;
+    this.supraProps = supraProps;
+    this.supraOverlay = supraOverlay;
+    this.activeSupra = null;
     this.brawl = brawl;
     this.mediaScreens = mediaScreens;
     this.multiplayer = multiplayer;
@@ -215,6 +233,7 @@ export class GameSimulation {
       seated: Boolean(this.seatedSeat),
       seatedId: this.seatedSeat ? this.seatedSeat.id : null,
       dancingOnBar: Boolean(this.dancingOnBar),
+      supraActive: Boolean(this.activeSupra?.state?.active || this.supraOverlay?.isOpen()),
       boothTable: this.boothTables
         ? {
             leftoverPresent: Boolean(this.boothTables.state.leftoverPresent),
@@ -316,6 +335,7 @@ export class GameSimulation {
     this.standUp(true);
     this.karaoke?.close();
     this.karaokeProp?.reset?.();
+    this._cancelSupra('restart', true);
     this.boothTables?.reset();
     this.brawl?.reset();
     this.wastingKind = 'wasted';
@@ -339,6 +359,10 @@ export class GameSimulation {
       npc.partyTimer = 0;
       npc.partyPhase = null;
       npc.partySlot = null;
+      npc.supraSlot = null;
+      npc.supraBoothId = null;
+      npc.supraPhase = null;
+      npc.supraElapsed = 0;
     }
     this.partyTimer = 0;
     this.partyFx?.reset({ clearPhoto: true });
@@ -590,7 +614,7 @@ export class GameSimulation {
     }
     this.sound.unlock();
 
-    if (this.minigames?.isOpen() || this.karaoke?.isOpen()) return;
+    if (this.minigames?.isOpen() || this.karaoke?.isOpen() || this.supraOverlay?.isOpen()) return;
     if (this.phase === 'wasting') return;
 
     if (code === 'KeyM') {
@@ -735,6 +759,7 @@ export class GameSimulation {
     this.addHeat(rx.stars, rx.toast);
 
     // Bonus outrage behaviors + BrawlSystem fighter/bystander orchestration
+    this._cancelSupra('brawl');
     if (this.brawl) {
       this.brawl.onPlayerPunchedNpc(hitNpc, this.npcs, this.playerPos);
     }
@@ -982,6 +1007,7 @@ export class GameSimulation {
     if (this.phase === 'wasting' || this.phase === 'wasted' || this.phase === 'busted') return;
     if (document.pointerLockElement) document.exitPointerLock?.();
     this.karaoke?.close();
+    this._cancelSupra('ko', true);
     this.standUp(true);
     this.setBlocking(false);
     this.clearHeldDrink();
@@ -1055,6 +1081,7 @@ export class GameSimulation {
     if (this.phase === 'wasted' || this.phase === 'busted') return;
     if (document.pointerLockElement) document.exitPointerLock?.();
     this.karaoke?.close();
+    this._cancelSupra(kind, true);
     this.standUp(true);
     this.setBlocking(false);
     this.partyTimer = 0;
@@ -2099,6 +2126,7 @@ export class GameSimulation {
         },
       });
     }
+    options.push(this._supraMenuOption(HERO_BOOTH_ID));
 
     this.hud.openMenu({
       kicker: 'BOOTH #2 • HERO TABLE',
@@ -2169,6 +2197,7 @@ export class GameSimulation {
           badgeClass: 'gold',
           onSelect: () => this._openNardiBetMenu(),
         },
+        this._supraMenuOption(BOOTH1_ID),
         {
           title: 'Tip & Stand Up',
           subtitle: 'Leave 2₾ or 5₾, or just get back on your feet',
@@ -2228,6 +2257,7 @@ export class GameSimulation {
           badgeClass: 'gold',
           onSelect: () => this._boothTableToast(),
         },
+        this._supraMenuOption(BOOTH3_ID),
         {
           title: 'More / Stand Up',
           subtitle: 'Listen, slide a coaster, tip, or leave the booth',
@@ -2733,6 +2763,254 @@ export class GameSimulation {
 
   _openBoothLeaveMenu() {
     this._openBoothChillMenu(false);
+  }
+
+  _supraMenuOption(boothId) {
+    return {
+      title: `Host a Supra (${SUPRA_COST}₾)`,
+      subtitle:
+        this.cash < SUPRA_COST
+          ? `Need ${SUPRA_COST}₾ — Work a Pour Shift or hit the TBC ATM!`
+          : 'Khinkali, khachapuri, wine & chacha • Lead 4 toasts as Tamada!',
+      swatch: '#b8422a',
+      badge: `${SUPRA_COST}₾`,
+      badgeClass: 'gold',
+      disabled: this.cash < SUPRA_COST,
+      onSelect: () => this._startSupra(boothId),
+    };
+  }
+
+  _startSupra(boothId) {
+    if (!isSupraBooth(boothId)) return;
+    if (this.bouncerChasing || this.brawl?.getState()?.activeFighters?.length > 0) {
+      this.hud.pushToast('CANNOT HOST A SUPRA DURING A BRAWL!', 'danger', 2.2);
+      this.closeMenu();
+      return;
+    }
+    const started = startSupra({ boothId, cash: this.cash, cost: SUPRA_COST });
+    if (!started.ok) {
+      this.hud.pushToast(`NEED ${SUPRA_COST}₾ TO HOST A SUPRA`, 'danger', 2.2);
+      this.closeMenu();
+      return;
+    }
+    this._cancelSupra('replaced', true);
+    this.cash = started.cash;
+    this.keys.clear();
+    this.setBlocking(false);
+    this.phase = 'playing';
+    this.hud.setPhase('playing');
+    this.sound.playCashDing();
+    this.sound.playCheers();
+    this.supraProps?.setActive(boothId);
+
+    const tableCenter = getSupraTableCenter(boothId);
+    const shouldFocus = !this.seatedSeat && tableCenter;
+    if (shouldFocus) {
+      this.focusOverride = new THREE.Vector3(tableCenter.x + 0.52, 1.02, tableCenter.z);
+      this.cameraYaw = Math.PI * 0.42;
+      this.cameraPitch = 0.24;
+    }
+
+    const slots = getSupraGatherSlots(boothId);
+    const eligible = this.npcs
+      .filter((n) => {
+        if (n.id === 'npc_bartender') return false;
+        if (n.id === 'npc_bouncer' && (this.bouncerChasing || this.heat >= 2)) return false;
+        return n.brawlState !== 'fight' && n.brawlState !== 'record';
+      })
+      .sort(
+        (a, b) =>
+          Math.hypot(a.pos.x - tableCenter.x, a.pos.z - tableCenter.z) -
+          Math.hypot(b.pos.x - tableCenter.x, b.pos.z - tableCenter.z)
+      );
+
+    const gatheredIds = [];
+    eligible.slice(0, slots.length).forEach((npc, idx) => {
+      const raw = slots[idx];
+      const slot = new THREE.Vector3(raw.x, 0, raw.z);
+      this._resolveCollisions(slot, GAME_TUNING.npcRadius);
+      npc.supraSlot = slot;
+      npc.supraBoothId = boothId;
+      npc.supraPhase = 'gather';
+      npc.supraElapsed = 0;
+      npc.partyTimer = 0;
+      npc.partyPhase = null;
+      npc.errand = null;
+      npc.talkingTimer = 2.6;
+      gatheredIds.push(npc.id);
+      const line = SUPRA_GATHER_LINES[npc.id] || 'Gaumarjos! Coming over!';
+      this.spawnBubble(npc, npc.name, line, npc.id === 'npc_bouncer' ? 'bouncer' : 'npc', 3.0);
+    });
+    if (this.bartender) {
+      this.bartender.talkingTimer = 2.4;
+      this.spawnBubble(this.bartender, "Mikhail 'grold'", SUPRA_GATHER_LINES.npc_bartender, 'npc', 3.0);
+    }
+
+    const boothLabel = SUPRA_TABLES[boothId]?.label || 'Booth';
+    this.activeSupra = {
+      state: started.state,
+      boothId,
+      boothLabel,
+      gatheredIds,
+      focusedTable: Boolean(shouldFocus),
+      rewarded: false,
+      lastCheerIdx: 0,
+    };
+    this.hud.pushToast(`SUPRA STARTED • -${SUPRA_COST}₾`, 'legend', 2.6);
+    this.spawnPlayerBubble('Sit down, brothers! I am Tamada tonight!', 2.8);
+
+    this.supraOverlay?.open({
+      boothLabel,
+      toast: SUPRA_TOASTS[0],
+      index: 0,
+      total: SUPRA_TOASTS.length,
+      combo: 0,
+      score: 0,
+      onChoose: (choiceIdx, marker) => this._handleSupraChoice(choiceIdx, marker),
+      onCancel: () => this._cancelSupra('cancelled'),
+      onFinish: () => this._finishSupra(),
+    });
+  }
+
+  _handleSupraChoice(choiceIdx, marker) {
+    const active = this.activeSupra;
+    if (!active || !active.state?.active) return;
+    const { state, result } = advanceSupraToast(active.state, choiceIdx, { marker });
+    if (!result) return;
+    active.state = state;
+
+    this.drinkTimer = 1.0;
+    this.waveTimer = result.quality === 'weak' ? 0.5 : 1.15;
+    this.buzz = THREE.MathUtils.clamp(this.buzz + result.buzzDelta, 0, 100);
+    if (result.quality === 'weak') {
+      this.sound.playUiTick();
+    } else {
+      this.sound.playGlassClink();
+      this.sound.playCheers();
+    }
+
+    const chosenText = SUPRA_TOASTS[Math.max(0, state.toastIndex - 1)]?.choices?.[choiceIdx]?.text || 'Gaumarjos!';
+    this.spawnPlayerBubble(chosenText, 2.8);
+    const cheerId = active.gatheredIds[active.lastCheerIdx % Math.max(1, active.gatheredIds.length)];
+    active.lastCheerIdx += 1;
+    const cheerNpc = this.npcs.find((n) => n.id === cheerId);
+    if (cheerNpc) {
+      cheerNpc.talkingTimer = 2.4;
+      this.spawnBubble(cheerNpc, cheerNpc.name, result.cheerLine, cheerNpc.id === 'npc_bouncer' ? 'bouncer' : 'npc', 2.8);
+    }
+
+    if (this.buzz >= GAME_TUNING.wastedBuzz) {
+      this._cancelSupra('wasted', true);
+      this.triggerWastedSequence();
+      return;
+    }
+
+    if (result.complete && result.rewards) {
+      this._awardSupraRewards(result.rewards);
+      this.supraOverlay?.showToastFeedback({
+        result,
+        combo: state.combo,
+        score: state.score,
+        delayMs: 850,
+        onAfter: () => {
+          if (this.activeSupra !== active) return;
+          this.supraOverlay?.showResult({
+            boothLabel: active.boothLabel,
+            rewards: result.rewards,
+            total: SUPRA_TOASTS.length,
+          });
+        },
+      });
+      return;
+    }
+
+    const nextToast = SUPRA_TOASTS[state.toastIndex];
+    this.supraOverlay?.showToastFeedback({
+      result,
+      combo: state.combo,
+      score: state.score,
+      delayMs: 900,
+      onAfter: () => {
+        if (this.activeSupra !== active || !nextToast) return;
+        this.supraOverlay?.setToast({
+          boothLabel: active.boothLabel,
+          toast: nextToast,
+          index: state.toastIndex,
+          total: SUPRA_TOASTS.length,
+          combo: state.combo,
+          score: state.score,
+        });
+      },
+    });
+  }
+
+  _awardSupraRewards(rewards) {
+    const active = this.activeSupra;
+    if (!active || active.rewarded) return;
+    active.rewarded = true;
+    this.cash += rewards.tip;
+    this.addRespect(rewards.respect);
+    this.heat = Math.max(0, this.heat + rewards.heatDelta);
+    this.sound.playCashDing();
+    this.sound.playCheers();
+    this.hud.pushToast(
+      `${rewards.tier.toUpperCase()}! +${rewards.respect} REP • +${rewards.tip}₾ TIPS`,
+      rewards.tier === 'Grand Tamada' ? 'legend' : 'success',
+      3.6
+    );
+    for (const id of active.gatheredIds) {
+      const npc = this.npcs.find((n) => n.id === id);
+      if (!npc) continue;
+      npc.talkingTimer = 3.0;
+      this.spawnBubble(
+        npc,
+        npc.name,
+        rewards.tier === 'Grand Tamada' ? 'LEGENDARY Tamada! Gaumarjos!' : 'Gaumarjos, Valeko! What a feast!',
+        npc.id === 'npc_bouncer' ? 'bouncer' : 'npc',
+        3.2
+      );
+    }
+  }
+
+  _releaseSupraNpcs() {
+    for (const npc of this.npcs) {
+      if (npc.supraSlot || npc.supraBoothId || npc.supraPhase) {
+        npc.supraSlot = null;
+        npc.supraBoothId = null;
+        npc.supraPhase = null;
+        npc.supraElapsed = 0;
+        npc.patrolPause = 1.4 + Math.random() * 1.2;
+      }
+    }
+  }
+
+  _finishSupra() {
+    const active = this.activeSupra;
+    if (!active) return;
+    this.activeSupra = null;
+    this.supraOverlay?.close();
+    this.supraProps?.clear();
+    if (active.focusedTable) this.focusOverride = null;
+    this._releaseSupraNpcs();
+    this.sound.playUiTick();
+  }
+
+  _cancelSupra(reason = 'cancelled', silent = false) {
+    const hadSupra = Boolean(this.activeSupra || this.supraOverlay?.isOpen() || this.supraProps?.getActiveBoothId());
+    if (!hadSupra) return;
+    const focusedTable = Boolean(this.activeSupra?.focusedTable);
+    if (this.activeSupra?.state) {
+      cancelSupraState(this.activeSupra.state, reason);
+    }
+    this.activeSupra = null;
+    this.supraOverlay?.close();
+    this.supraProps?.clear();
+    if (focusedTable) this.focusOverride = null;
+    this._releaseSupraNpcs();
+    if (!silent) {
+      const msg = reason === 'brawl' ? 'SUPRA BROKEN UP BY BRAWL!' : 'SUPRA ENDED';
+      this.hud.pushToast(msg, reason === 'brawl' ? 'danger' : 'default', 2.2);
+    }
   }
 
   _openFlightMenu() {
@@ -3503,7 +3781,28 @@ export class GameSimulation {
     }
 
     if (this.phase === 'playing' && !this.minigames?.isOpen() && !this.karaoke?.isOpen()) {
-      this._updatePlaying(dt);
+      if (this.supraOverlay?.isOpen()) {
+        if (this.bouncerChasing || this.brawl?.getState()?.activeFighters?.length > 0) {
+          this._cancelSupra('brawl');
+        } else {
+          if (this.drinkTimer > 0) this.drinkTimer = Math.max(0, this.drinkTimer - dt);
+          if (this.waveTimer > 0) this.waveTimer = Math.max(0, this.waveTimer - dt);
+          const animName =
+            this.drinkTimer > 0.05 && this.player.anim.has('Drink')
+              ? 'Drink'
+              : this.waveTimer > 0.05 && this.player.anim.has('Wave')
+                ? 'Wave'
+                : 'Idle';
+          this.lastAnimName = this.seatedSeat ? 'Sit' : animName;
+          this.player.anim.play(animName, { fade: 0.18, timeScale: 1.0 });
+          this.player.anim.update(dt);
+          const drinkAlpha = this.drinkTimer > 0 ? Math.sin((this.drinkTimer / 1.0) * Math.PI) : 0;
+          updateFallbackPose(this.player, dt, drinkAlpha);
+          this._updateNpcs(dt);
+        }
+      } else {
+        this._updatePlaying(dt);
+      }
     } else {
       // Keep animations softly breathing in menu/pause/minigame/end
       this.player.anim.update(dt * (this.phase === 'wasted' || this.phase === 'busted' ? 0.2 : 0.6));
@@ -3515,7 +3814,7 @@ export class GameSimulation {
     if (this.phase === 'playing' || this.phase === 'menu') {
       const allowPopups = shouldEmitEventPopup({
         phase: this.phase,
-        minigameOpen: Boolean(this.minigames?.isOpen()),
+        minigameOpen: Boolean(this.minigames?.isOpen() || this.karaoke?.isOpen() || this.supraOverlay?.isOpen()),
       });
       const { state: atmState, events: atmEvents } = this.atmosphereScheduler.tick(dt, {
         active: true,
@@ -3525,6 +3824,8 @@ export class GameSimulation {
       this._handleAtmosphereEvents(atmEvents);
     }
 
+    this.supraProps?.update(this.time);
+    this.supraOverlay?.update(dt);
     this.barProps?.update(this.time, this.playerPos);
     this.karaokeProp?.update(this.time, this.playerPos, this.sound?.beatEnergy || 0, dt);
     this.atm?.update(this.time, this.playerPos);
@@ -3931,6 +4232,39 @@ export class GameSimulation {
       if (inBrawl || (npc === this.bouncer && this.bouncerChasing)) {
         npc.partyTimer = 0;
         npc.partyPhase = null;
+        npc.supraSlot = null;
+        npc.supraBoothId = null;
+        npc.supraPhase = null;
+      }
+
+      // Gather around the west booth table while hosting a Georgian supra
+      let inSupra = false;
+      if (!moving && npc.supraSlot && this.activeSupra && !inBrawl && !(npc === this.bouncer && this.bouncerChasing)) {
+        inSupra = true;
+        npc.supraElapsed = (npc.supraElapsed || 0) + dt;
+        const tableCenter = getSupraTableCenter(npc.supraBoothId) || this.playerPos;
+        const dx = npc.supraSlot.x - npc.pos.x;
+        const dz = npc.supraSlot.z - npc.pos.z;
+        const d = Math.hypot(dx, dz);
+        if (npc.supraPhase === 'gather' && d > 0.24 && npc.supraElapsed < 4.2) {
+          const step = Math.min(d, 2.1 * dt);
+          const prevX = npc.pos.x;
+          const prevZ = npc.pos.z;
+          npc.pos.x += (dx / d) * step;
+          npc.pos.z += (dz / d) * step;
+          this._resolveCollisions(npc.pos, GAME_TUNING.npcRadius);
+          if (Math.hypot(npc.pos.x - prevX, npc.pos.z - prevZ) < step * 0.2) {
+            npc.supraPhase = 'seated';
+          } else {
+            npc.yaw = angleLerp(npc.yaw, Math.atan2(-dx, -dz), Math.min(1, dt * 8));
+            moving = true;
+          }
+        } else {
+          npc.supraPhase = 'seated';
+          const fx = tableCenter.x - npc.pos.x;
+          const fz = tableCenter.z - npc.pos.z;
+          npc.yaw = angleLerp(npc.yaw, Math.atan2(-fx, -fz), Math.min(1, dt * 6));
+        }
       }
 
       // Gather around Valeko, drink together, then dance on a whole-bar round!
@@ -3988,7 +4322,7 @@ export class GameSimulation {
         }
       }
 
-      if (npc.errand && npc.errand.ttl > 0 && !moving && !inParty && !inBrawl && !(npc === this.bouncer && this.bouncerChasing)) {
+      if (npc.errand && npc.errand.ttl > 0 && !moving && !inParty && !inSupra && !inBrawl && !(npc === this.bouncer && this.bouncerChasing)) {
         npc.errand.ttl -= dt;
         const dx = npc.errand.x - npc.pos.x;
         const dz = npc.errand.z - npc.pos.z;
@@ -4004,7 +4338,7 @@ export class GameSimulation {
           npc.yaw = angleLerp(npc.yaw, Math.atan2(-(this.playerPos.x - npc.pos.x), -(this.playerPos.z - npc.pos.z)), Math.min(1, dt * 6));
         }
         if (npc.errand.ttl <= 0) npc.errand = null;
-      } else if (!moving && !inParty && patrol && !isEngaged && !inBrawl && !(npc === this.bouncer && this.bouncerChasing)) {
+      } else if (!moving && !inParty && !inSupra && patrol && !isEngaged && !inBrawl && !(npc === this.bouncer && this.bouncerChasing)) {
         if (npc.talkingTimer > 0) {
           const tx = this.playerPos.x - npc.pos.x;
           const tz = this.playerPos.z - npc.pos.z;
