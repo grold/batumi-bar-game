@@ -17,6 +17,13 @@ import { fileURLToPath } from 'node:url';
 import { normalizeLayout } from '../src/assets.js';
 import { BEER_MENU, DEFAULT_LAYOUT } from '../src/config.js';
 import {
+  ATM_COLLIDER,
+  ATM_INTERACTABLE,
+  ATM_START_BALANCE,
+  ATM_WITHDRAWALS,
+  applyAtmWithdraw,
+} from '../src/atm.js';
+import {
   ALEXEY_SEATED_TALK_RADIUS,
   ALEXEY_TALK_RADIUS,
   isAlexeyNearby,
@@ -98,6 +105,26 @@ function checkStaticContracts() {
   }
   assert.ok(totalBytes <= MAX_GLB_BYTES, `GLB payload ${(totalBytes / 1e6).toFixed(2)} MB exceeds ${(MAX_GLB_BYTES / 1e6).toFixed(2)} MB budget`);
   console.log(`[ok] ${refs.size} GLBs valid, total ${(totalBytes / 1e6).toFixed(2)} MB (budget <= ${(MAX_GLB_BYTES / 1e6).toFixed(2)} MB)`);
+}
+
+function checkTbcAtm() {
+  assert.equal(ATM_INTERACTABLE.type, 'atm');
+  assert.ok(ATM_COLLIDER.minX < -5.8 && ATM_COLLIDER.maxZ < -4.8, 'ATM should sit in the northwest corner left of the bar');
+  assert.deepEqual(ATM_WITHDRAWALS, [20, 50, 100]);
+
+  const start = applyAtmWithdraw({ cash: 120, bankBalance: ATM_START_BALANCE, amount: 50 });
+  assert.equal(start.ok, true);
+  assert.equal(start.cash, 170);
+  assert.equal(start.bankBalance, ATM_START_BALANCE - 50);
+
+  const broke = applyAtmWithdraw({ cash: 120, bankBalance: 10, amount: 20 });
+  assert.equal(broke.ok, false);
+  assert.equal(broke.cash, 120);
+  assert.equal(broke.bankBalance, 10);
+
+  const invalid = applyAtmWithdraw({ cash: 120, bankBalance: ATM_START_BALANCE, amount: 15 });
+  assert.equal(invalid.ok, false);
+  console.log('[ok] TBC ATM withdraw rules and northwest placement');
 }
 
 function checkHeroBoothPrompt() {
@@ -268,6 +295,7 @@ async function runSmokeTest() {
 }
 
 checkStaticContracts();
+checkTbcAtm();
 checkHeroBoothPrompt();
 if (!staticOnly) {
   await runSmokeTest();
