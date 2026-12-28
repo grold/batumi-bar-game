@@ -228,6 +228,73 @@ function findHeadBone(root) {
   return exact || fallback || null;
 }
 
+const _lookParentQ = new THREE.Quaternion();
+const _lookAnimWorldQ = new THREE.Quaternion();
+const _lookYawQ = new THREE.Quaternion();
+const _lookPitchQ = new THREE.Quaternion();
+const _lookTargetWorldQ = new THREE.Quaternion();
+const _lookUpAxis = new THREE.Vector3(0, 1, 0);
+const _lookRightAxis = new THREE.Vector3();
+
+// Restore animated Head quaternions before AnimationMixer runs.
+// Constant-track clips (e.g. Walk) do not rewrite Head.quaternion every frame in Three.js,
+// so without restoring, procedural look-at compounds onto last frame's rotation and spins the head.
+export function restoreNpcHeadLookAt(npcs) {
+  if (!npcs) return;
+  for (const npc of npcs) {
+    const head = npc?.actor?.headBone;
+    if (head && npc._hasPreLookHeadQ && npc._preLookHeadQ) {
+      head.quaternion.copy(npc._preLookHeadQ);
+      npc._hasPreLookHeadQ = false;
+    }
+  }
+}
+
+export function applyNpcHeadLookAt(npcs, playerPos, playerEyeY, dt) {
+  if (!npcs || !playerPos) return;
+  const damp = Math.min(1, dt * 5.2);
+
+  for (const npc of npcs) {
+    const head = npc.actor?.headBone;
+    if (!head || !head.parent) continue;
+    if (npc.lookYaw === undefined) {
+      npc.lookYaw = 0;
+      npc.lookPitch = 0;
+    }
+    let targetYaw = 0;
+    let targetPitch = 0;
+    const dx = playerPos.x - npc.pos.x;
+    const dz = playerPos.z - npc.pos.z;
+    const dist = Math.hypot(dx, dz);
+    const disabled = npc.recoilTimer > 0 || npc.partyPhase === 'dance';
+    if (!disabled && dist > 0.35 && dist < 4.6) {
+      const toPlayerYaw = Math.atan2(-dx, -dz);
+      const diff = Math.atan2(Math.sin(toPlayerYaw - npc.yaw), Math.cos(toPlayerYaw - npc.yaw));
+      if (Math.abs(diff) < 1.85) {
+        targetYaw = THREE.MathUtils.clamp(diff, -0.66, 0.66);
+        const dy = playerEyeY - (npc.id === 'npc_jukebox' ? 1.48 : 1.60);
+        targetPitch = THREE.MathUtils.clamp(Math.atan2(dy, dist), -0.28, 0.42);
+      }
+    }
+    npc.lookYaw += (targetYaw - npc.lookYaw) * damp;
+    npc.lookPitch += (targetPitch - npc.lookPitch) * damp;
+    if (Math.abs(npc.lookYaw) < 0.002 && Math.abs(npc.lookPitch) < 0.002) continue;
+
+    if (!npc._preLookHeadQ) npc._preLookHeadQ = new THREE.Quaternion();
+    npc._preLookHeadQ.copy(head.quaternion);
+    npc._hasPreLookHeadQ = true;
+
+    npc.actor.root.updateMatrixWorld(true);
+    head.parent.getWorldQuaternion(_lookParentQ);
+    _lookAnimWorldQ.copy(_lookParentQ).multiply(head.quaternion);
+    _lookYawQ.setFromAxisAngle(_lookUpAxis, npc.lookYaw);
+    _lookRightAxis.set(Math.cos(npc.yaw), 0, -Math.sin(npc.yaw));
+    _lookPitchQ.setFromAxisAngle(_lookRightAxis, npc.lookPitch);
+    _lookTargetWorldQ.copy(_lookYawQ).multiply(_lookPitchQ).multiply(_lookAnimWorldQ);
+    head.quaternion.copy(_lookParentQ).invert().multiply(_lookTargetWorldQ).normalize();
+  }
+}
+
 export function buildPubEnvironment(renderer) {
   const pmrem = new THREE.PMREMGenerator(renderer);
   pmrem.compileEquirectangularShader?.();

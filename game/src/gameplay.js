@@ -14,7 +14,12 @@ import {
   SLURRED_TOASTS,
   SOBER_TOASTS,
 } from './config.js';
-import { createBeerInstance, updateFallbackPose } from './assets.js';
+import {
+  applyNpcHeadLookAt,
+  createBeerInstance,
+  restoreNpcHeadLookAt,
+  updateFallbackPose,
+} from './assets.js';
 import { applyRagdollPose, resetRagdollPose } from './boulevard.js';
 import {
   ALPHABET_TOWER_POS,
@@ -4212,6 +4217,8 @@ export class GameSimulation {
   update(dt) {
     this.time += dt;
     this.hud.updateToasts(dt);
+    // Restore pure animated Head rotations before any AnimationMixer.update() call.
+    restoreNpcHeadLookAt(this.npcs);
 
     // Update speech bubbles
     for (let i = this.bubbles.length - 1; i >= 0; i--) {
@@ -4991,56 +4998,12 @@ export class GameSimulation {
   }
 
   _updateNpcHeadLookAt(dt) {
-    if (!this.npcs || !this.playerPos) return;
-    const damp = Math.min(1, dt * 5.2);
     const playerEyeY = getPlayerLookTargetY({
       isCrawling: this.isCrawling,
       seatedSeat: this.seatedSeat,
       dancingOnBar: this.dancingOnBar,
     });
-    const parentQ = new THREE.Quaternion();
-    const animWorldQ = new THREE.Quaternion();
-    const yawQ = new THREE.Quaternion();
-    const pitchQ = new THREE.Quaternion();
-    const targetWorldQ = new THREE.Quaternion();
-    const upAxis = new THREE.Vector3(0, 1, 0);
-    const rightAxis = new THREE.Vector3();
-
-    for (const npc of this.npcs) {
-      const head = npc.actor?.headBone;
-      if (!head || !head.parent) continue;
-      if (npc.lookYaw === undefined) {
-        npc.lookYaw = 0;
-        npc.lookPitch = 0;
-      }
-      let targetYaw = 0;
-      let targetPitch = 0;
-      const dx = this.playerPos.x - npc.pos.x;
-      const dz = this.playerPos.z - npc.pos.z;
-      const dist = Math.hypot(dx, dz);
-      const disabled = npc.recoilTimer > 0 || npc.partyPhase === 'dance';
-      if (!disabled && dist > 0.35 && dist < 4.6) {
-        const toPlayerYaw = Math.atan2(-dx, -dz);
-        const diff = Math.atan2(Math.sin(toPlayerYaw - npc.yaw), Math.cos(toPlayerYaw - npc.yaw));
-        if (Math.abs(diff) < 1.85) {
-          targetYaw = THREE.MathUtils.clamp(diff, -0.66, 0.66);
-          const dy = playerEyeY - (npc.id === 'npc_jukebox' ? 1.48 : 1.60);
-          targetPitch = THREE.MathUtils.clamp(Math.atan2(dy, dist), -0.28, 0.42);
-        }
-      }
-      npc.lookYaw += (targetYaw - npc.lookYaw) * damp;
-      npc.lookPitch += (targetPitch - npc.lookPitch) * damp;
-      if (Math.abs(npc.lookYaw) < 0.002 && Math.abs(npc.lookPitch) < 0.002) continue;
-
-      npc.actor.root.updateMatrixWorld(true);
-      head.parent.getWorldQuaternion(parentQ);
-      animWorldQ.copy(parentQ).multiply(head.quaternion);
-      yawQ.setFromAxisAngle(upAxis, npc.lookYaw);
-      rightAxis.set(Math.cos(npc.yaw), 0, -Math.sin(npc.yaw));
-      pitchQ.setFromAxisAngle(rightAxis, npc.lookPitch);
-      targetWorldQ.copy(yawQ).multiply(pitchQ).multiply(animWorldQ);
-      head.quaternion.copy(parentQ).invert().multiply(targetWorldQ);
-    }
+    applyNpcHeadLookAt(this.npcs, this.playerPos, playerEyeY, dt);
   }
 
   _syncTransforms() {
