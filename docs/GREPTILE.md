@@ -4,7 +4,7 @@ This repository stores its Greptile configuration in `.greptile/`, which takes p
 
 ## Committed Configuration
 
-- `.greptile/config.json` — Balanced strictness (`2`), `logic`/`syntax`/`style` comments, `autoReview` on `open` and `push`, drafts skipped, confidence score and status check enabled, and generated/binary paths ignored (`ignorePatterns` uses a newline-separated string per Greptile's schema).
+- `.greptile/config.json` — Balanced strictness (`2`), `logic`/`syntax`/`style` comments, `autoReview` on `open` and `push`, drafts skipped, confidence score and status check enabled, `shouldUpdateDescription: false` (posts summaries as PR comments instead of editing the PR description), and generated/binary paths ignored (`ignorePatterns` uses a newline-separated string per Greptile's schema).
 - `.greptile/rules.md` — Project-specific rules for layout sync, character/asset contracts, the 10 MB GLB budget, security hygiene, Blender `bpy` scripts, read-only test hooks, and verification isolation.
 - `.greptile/files.json` — Context files Greptile reads during reviews (`AGENTS.md`, `README.md`, `docs/DESIGN.md`, `docs/SECURITY.md`, plus `game/public/bar_layout.json` and `game/scripts/verify.mjs` scoped to `game/**` and `blender/**`).
 
@@ -19,7 +19,7 @@ This repository stores its Greptile configuration in `.greptile/`, which takes p
 ## Smoke-Test After Enabling
 
 1. Open a small non-draft PR targeting `master` (for example, a targeted docs or config tweak).
-2. Confirm Greptile automatically posts a review with a summary, findings (if any), confidence score, and status check.
+2. Confirm Greptile automatically posts a review comment (without editing the PR description) with a summary, findings (if any), confidence score, and status check.
 3. Push an additional commit to the same PR branch and confirm a follow-up review runs (`autoReview: ["open", "push"]`).
 4. Confirm draft PRs do not trigger an automatic review (`triggerOnDrafts: false`).
 5. Confirm ignored paths (`game/dist/**`, `game/node_modules/**`, `**/*.glb`, `**/*.blend`, `docs/screenshots/**`, `.playwright-cli/**`) are skipped and changes violating `.greptile/rules.md` are flagged.
