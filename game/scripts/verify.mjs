@@ -16,6 +16,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { normalizeLayout } from '../src/assets.js';
 import { BEER_MENU, DEFAULT_LAYOUT } from '../src/config.js';
+import {
+  ALEXEY_SEATED_TALK_RADIUS,
+  ALEXEY_TALK_RADIUS,
+  isAlexeyNearby,
+  shouldOfferHeroBoothPrompt,
+} from '../src/hero_booth.js';
 
 const GAME_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = path.join(GAME_DIR, 'public');
@@ -92,6 +98,48 @@ function checkStaticContracts() {
   }
   assert.ok(totalBytes <= MAX_GLB_BYTES, `GLB payload ${(totalBytes / 1e6).toFixed(2)} MB exceeds ${(MAX_GLB_BYTES / 1e6).toFixed(2)} MB budget`);
   console.log(`[ok] ${refs.size} GLBs valid, total ${(totalBytes / 1e6).toFixed(2)} MB (budget <= ${(MAX_GLB_BYTES / 1e6).toFixed(2)} MB)`);
+}
+
+function checkHeroBoothPrompt() {
+  const layout = normalizeLayout(JSON.parse(fs.readFileSync(LAYOUT_PATH, 'utf8')));
+  const aisleAtHeroSeat = { x: -4.71, z: 1.8 };
+  const spawn = { x: 0, z: 1.5 };
+  const photoSeat = { boothId: 'booth_1' };
+  const otherSeat = { boothId: 'booth_0' };
+  const alexeyHome = [{ id: 'npc_buddy', pos: { x: -4.4, z: 1.8 } }];
+  const seatedPhotoPos = { x: -6.58, z: 1.8 };
+
+  assert.equal(
+    shouldOfferHeroBoothPrompt({ playerPos: aisleAtHeroSeat, layout }),
+    true,
+    'standing at Booth #2 should open the flight/Alexey/seat table menu'
+  );
+  assert.equal(
+    shouldOfferHeroBoothPrompt({ playerPos: spawn, layout }),
+    false,
+    'spawn should not open the Booth #2 table menu'
+  );
+  assert.equal(
+    shouldOfferHeroBoothPrompt({ seatedSeat: photoSeat }),
+    true,
+    'sitting in Booth #2 should keep table interactions available'
+  );
+  assert.equal(
+    shouldOfferHeroBoothPrompt({ seatedSeat: otherSeat }),
+    false,
+    'sitting in Booth #1 should still be stand-up only'
+  );
+  assert.equal(
+    isAlexeyNearby(seatedPhotoPos, alexeyHome, ALEXEY_TALK_RADIUS),
+    false,
+    'photo-seat cushion is just outside the standing Alexey talk radius'
+  );
+  assert.equal(
+    isAlexeyNearby(seatedPhotoPos, alexeyHome, ALEXEY_SEATED_TALK_RADIUS),
+    true,
+    'seated Booth #2 should still reach Alexey across the table'
+  );
+  console.log('[ok] Booth #2 table prompt stays available over seat-only markers');
 }
 
 function pw(...pwArgs) {
@@ -220,6 +268,7 @@ async function runSmokeTest() {
 }
 
 checkStaticContracts();
+checkHeroBoothPrompt();
 if (!staticOnly) {
   await runSmokeTest();
 }

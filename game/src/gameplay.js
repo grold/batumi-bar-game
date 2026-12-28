@@ -11,6 +11,14 @@ import {
 } from './config.js';
 import { createBeerInstance, updateFallbackPose } from './assets.js';
 import { applyRagdollPose, resetRagdollPose } from './boulevard.js';
+import {
+  HERO_PHOTO_SEAT_ID,
+  HERO_SIDE_SEAT_ID,
+  alexeyTalkRadius,
+  heroBoothPromptLabel,
+  isAlexeyNearby,
+  shouldOfferHeroBoothPrompt,
+} from './hero_booth.js';
 
 function angleLerp(current, target, alpha) {
   let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -867,6 +875,17 @@ export class GameSimulation {
   // ---------- Interactions ----------
   _findClosestPrompt() {
     if (this.seatedSeat) {
+      if (shouldOfferHeroBoothPrompt({ seatedSeat: this.seatedSeat })) {
+        return {
+          id: 'hero_booth',
+          type: 'hero_booth',
+          label: heroBoothPromptLabel({
+            seatedSeat: this.seatedSeat,
+            alexeyNearby: isAlexeyNearby(this.playerPos, this.npcs, alexeyTalkRadius(this.seatedSeat)),
+          }),
+          dist: 0,
+        };
+      }
       return { id: 'seat_stand', type: 'seat_stand', label: 'Stand Up', seat: this.seatedSeat, dist: 0 };
     }
     let best = null;
@@ -976,6 +995,19 @@ export class GameSimulation {
       }
     }
 
+    // Booth #2 seat markers sit in the aisle, so they steal the tasting-flight
+    // and Alexey prompts. Offer one table menu whenever Valeko is at that booth.
+    if (shouldOfferHeroBoothPrompt({ playerPos: this.playerPos, layout: this.layout })) {
+      return {
+        id: 'hero_booth',
+        type: 'hero_booth',
+        label: heroBoothPromptLabel({
+          alexeyNearby: isAlexeyNearby(this.playerPos, this.npcs, alexeyTalkRadius(this.seatedSeat)),
+        }),
+        dist: 0,
+      };
+    }
+
     return best;
   }
 
@@ -1022,6 +1054,8 @@ export class GameSimulation {
       if (seat) this.sitInSeat(seat);
     } else if (p.type === 'seat_stand') {
       this.standUp();
+    } else if (p.type === 'hero_booth') {
+      this._openHeroBoothMenu();
     } else if (p.type === 'lena' && p.npc) {
       this._openLenaMenu(p.npc);
     } else if (p.type === 'npc' && p.npc) {
@@ -1387,6 +1421,85 @@ export class GameSimulation {
         cash: this.cash,
       });
     }
+  }
+
+  _nearbyAlexey() {
+    if (!isAlexeyNearby(this.playerPos, this.npcs, alexeyTalkRadius(this.seatedSeat))) return null;
+    return this.npcs.find((npc) => npc.id === 'npc_buddy') || null;
+  }
+
+  _openHeroBoothMenu() {
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    this.focusOverride = new THREE.Vector3(-5.45, 0.9, 1.8);
+    const options = [];
+    const alexey = this._nearbyAlexey();
+
+    if (this.seatedSeat) {
+      options.push({
+        title: 'Stand Up',
+        subtitle: 'Leave the booth and walk the bar again',
+        badge: 'E',
+        onSelect: () => {
+          this.closeMenu();
+          this.standUp();
+        },
+      });
+    } else if (this.boothSeating) {
+      const photoSeat = this.boothSeating.getSeat(HERO_PHOTO_SEAT_ID);
+      const sideSeat = this.boothSeating.getSeat(HERO_SIDE_SEAT_ID);
+      if (photoSeat) {
+        options.push({
+          title: photoSeat.label,
+          subtitle: 'Photo-angle camera behind the tasting flight',
+          badge: 'SIT',
+          onSelect: () => {
+            this.closeMenu();
+            this.sitInSeat(photoSeat);
+          },
+        });
+      }
+      if (sideSeat) {
+        options.push({
+          title: sideSeat.label,
+          subtitle: 'Sit across from the flight board',
+          badge: 'SIT',
+          onSelect: () => {
+            this.closeMenu();
+            this.sitInSeat(sideSeat);
+          },
+        });
+      }
+    }
+
+    options.push({
+      title: 'Inspect Tasting Flight',
+      subtitle: "Admire Alexey's board, sneak a sip, or order your own flight",
+      swatch: '#c8a66e',
+      badge: 'FLIGHT',
+      badgeClass: 'gold',
+      onSelect: () => this._openFlightMenu(),
+    });
+
+    if (alexey) {
+      options.push({
+        title: 'Talk to Alexey',
+        subtitle: 'Toast, share khachapuri, or arm-wrestle for 15₾',
+        swatch: '#6d2530',
+        badge: 'CHAT',
+        onSelect: () => this._openNpcMenu(alexey),
+      });
+    }
+
+    this.hud.openMenu({
+      kicker: 'BOOTH #2 • HERO TABLE',
+      title: 'Flight, Drinks & Seats',
+      quote: alexey
+        ? 'Alexey watches the ПИНТА ТЕМНОЕ flight. Sit down, taste the board, or talk it over.'
+        : 'Four tasting pours sit on pale pine. Sit down or inspect the flight board.',
+      options,
+      cash: this.cash,
+    });
   }
 
   _openFlightMenu() {
