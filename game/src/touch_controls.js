@@ -133,6 +133,14 @@ export class TouchControls {
     this._pauseBtn.appendChild(createEl('span', 'tc-pill-icon')).textContent = 'II';
     this._pauseBtn.appendChild(createEl('span')).textContent = 'PAUSE';
 
+    this._emoteBtn = createEl('button', 'tc-pill-btn tc-pill-emote', {
+      type: 'button',
+      'aria-label': 'Open quick emotes (B)',
+      title: 'Quick Emotes (B)',
+    });
+    this._emoteBtn.appendChild(createEl('span', 'tc-pill-icon')).textContent = '🥂';
+    this._emoteBtn.appendChild(createEl('span')).textContent = 'EMOTE';
+
     this._muteBtn = createEl('button', 'tc-pill-btn tc-pill-mute', {
       type: 'button',
       'aria-label': 'Toggle audio mute',
@@ -147,6 +155,7 @@ export class TouchControls {
     this._muteBtn.appendChild(this._muteText);
 
     this._topBar.appendChild(this._pauseBtn);
+    this._topBar.appendChild(this._emoteBtn);
     this._topBar.appendChild(this._muteBtn);
 
     // Bottom-left Virtual Analog Joystick
@@ -238,6 +247,7 @@ export class TouchControls {
 
     // Top-bar pills
     this._bindSimpleButton(this._pauseBtn, 'pause', () => this._handlers.onPause?.());
+    this._bindSimpleButton(this._emoteBtn, 'emote', () => this._handlers.onEmote?.());
     this._bindSimpleButton(this._muteBtn, 'mute', () => {
       const result = this._handlers.onMute?.();
       if (typeof result === 'boolean') {
@@ -556,7 +566,7 @@ export class TouchControls {
     this._vEnteredBlock = false;
     this._btnPointers.clear();
 
-    for (const btn of [this._btnE, this._btnF, this._btnG, this._btnV, this._pauseBtn, this._muteBtn]) {
+    for (const btn of [this._btnE, this._btnF, this._btnG, this._btnV, this._pauseBtn, this._emoteBtn, this._muteBtn]) {
       btn?.classList?.remove('is-pressed', 'is-dodging');
     }
     if (this._blocking) {

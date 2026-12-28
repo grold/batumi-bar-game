@@ -1,4 +1,12 @@
 import * as THREE from 'three';
+import {
+  getQuickEmote,
+  sanitizeDuelGame,
+  sanitizeDuelScore,
+  sanitizeEmote,
+  sanitizePartyEvent,
+  validateDuelBet,
+} from './mp_social.js';
 
 const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F-\u009F\u2028\u2029\u202A-\u202E\u2066-\u2069]/g;
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
@@ -12,6 +20,7 @@ const ALLOWED_ANIMS = new Set([
   'Crawl',
   'Drink',
   'Wave',
+  'Dance',
   'Punch',
   'Sit',
   'Block',
@@ -24,6 +33,8 @@ const ALLOWED_SEND_EVENTS = new Set([
   'jukebox',
   'wave',
   'booth_invite',
+  'round_party',
+  'emote',
 ]);
 
 const STATE_SEND_MIN_MS = 82; // ~12 Hz throttle
@@ -578,9 +589,6 @@ export class MultiplayerClient {
 
     if (msg.type === 'event' && ALLOWED_SEND_EVENTS.has(msg.kind)) {
       const remote = this.remotes.get(msg.id);
-      if (remote && msg.kind === 'punch') remote.punchPulse = 0.45;
-      if (remote && msg.kind === 'drink') remote.drinkPulse = 1.0;
-      if (remote && msg.kind === 'wave') remote.wavePulse = 1.3;
       const evt = {
         kind: msg.kind,
         id: msg.id,
@@ -589,14 +597,111 @@ export class MultiplayerClient {
         x: clampFinite(msg.x, -10, 10, remote?.curX ?? 0),
         z: clampFinite(msg.z, -6, 17, remote?.curZ ?? 0),
       };
-      if (typeof msg.text === 'string') {
-        const cleanText = sanitizeText(msg.text, 80);
-        if (cleanText) evt.text = cleanText;
+      if (msg.kind === 'emote') {
+        const emoteId = sanitizeEmote(msg.emote);
+        if (!emoteId) return;
+        const emoteDef = getQuickEmote(emoteId);
+        evt.emote = emoteId;
+        evt.text = emoteDef.bubble;
+        evt.anim = emoteDef.anim;
+        if (remote) {
+          if (emoteId === 'dance') remote.dancePulse = 3.2;
+          else if (emoteId === 'toast') remote.drinkPulse = 1.4;
+          else remote.wavePulse = 1.8;
+        }
+      } else if (msg.kind === 'round_party') {
+        const party = sanitizePartyEvent(msg);
+        if (!party) return;
+        evt.partyKind = party.partyKind;
+        if (party.text) evt.text = party.text;
+        if (remote) remote.wavePulse = 1.6;
+      } else {
+        if (remote && msg.kind === 'punch') remote.punchPulse = 0.45;
+        if (remote && msg.kind === 'drink') remote.drinkPulse = 1.0;
+        if (remote && msg.kind === 'wave') remote.wavePulse = 1.3;
+        if (typeof msg.text === 'string') {
+          const cleanText = sanitizeText(msg.text, 80);
+          if (cleanText) evt.text = cleanText;
+        }
       }
       if (msg.kind === 'jukebox' && Number.isInteger(msg.trackIndex) && msg.trackIndex >= 0 && msg.trackIndex <= 3) {
         evt.trackIndex = msg.trackIndex;
       }
       this._emitEvent(evt);
+      return;
+    }
+
+    if (msg.type === 'duel_invite' || msg.type === 'duel_start') {
+      const game = sanitizeDuelGame(msg.game);
+      const betCheck = validateDuelBet(msg.bet);
+      if (!game || !betCheck.ok || !Number.isInteger(msg.duelId)) return;
+      if (!Number.isInteger(msg.challengerId) || !Number.isInteger(msg.targetId)) return;
+      this._emitEvent({
+        kind: msg.type,
+        duelId: msg.duelId,
+        game,
+        bet: betCheck.bet,
+        challengerId: msg.challengerId,
+        challengerName: sanitizeText(msg.challengerName, 18) || `Patron #${msg.challengerId}`,
+        targetId: msg.targetId,
+        targetName: sanitizeText(msg.targetName, 18) || `Patron #${msg.targetId}`,
+        expiresAt: Number.isFinite(msg.expiresAt) ? msg.expiresAt : 0,
+      });
+      return;
+    }
+
+    if (msg.type === 'duel_progress' && Number.isInteger(msg.duelId)) {
+      this._emitEvent({
+        kind: 'duel_progress',
+        duelId: msg.duelId,
+        submittedById: msg.submittedById,
+        submittedByName: sanitizeText(msg.submittedByName, 18) || `Patron #${msg.submittedById}`,
+        waitingForId: msg.waitingForId,
+      });
+      return;
+    }
+
+    if (msg.type === 'duel_result' && Number.isInteger(msg.duelId)) {
+      const game = sanitizeDuelGame(msg.game);
+      const betCheck = validateDuelBet(msg.bet);
+      if (!game || !betCheck.ok) return;
+      const isDraw = msg.isDraw === true || msg.winnerId === null;
+      this._emitEvent({
+        kind: 'duel_result',
+        duelId: msg.duelId,
+        game,
+        bet: betCheck.bet,
+        challengerId: msg.challengerId,
+        challengerName: sanitizeText(msg.challengerName, 18) || `Patron #${msg.challengerId}`,
+        targetId: msg.targetId,
+        targetName: sanitizeText(msg.targetName, 18) || `Patron #${msg.targetId}`,
+        scores: msg.scores && typeof msg.scores === 'object' ? msg.scores : {},
+        winnerId: isDraw ? null : msg.winnerId,
+        winnerName: isDraw ? null : sanitizeText(msg.winnerName, 18) || `Patron #${msg.winnerId}`,
+        isDraw,
+      });
+      return;
+    }
+
+    if (msg.type === 'duel_declined' || msg.type === 'duel_cancelled') {
+      if (!Number.isInteger(msg.duelId)) return;
+      this._emitEvent({
+        kind: msg.type,
+        duelId: msg.duelId,
+        reason: sanitizeText(msg.reason, 24) || msg.type,
+        byId: msg.byId,
+        byName: sanitizeText(msg.byName, 18) || '',
+      });
+      return;
+    }
+
+    if (msg.type === 'duel_error') {
+      this._emitEvent({
+        kind: 'duel_error',
+        duelId: Number.isInteger(msg.duelId) ? msg.duelId : null,
+        code: sanitizeText(msg.code, 24) || 'error',
+        error: sanitizeText(msg.error, 80) || 'Duel request failed.',
+      });
     }
   }
 
@@ -680,6 +785,7 @@ export class MultiplayerClient {
         punchPulse: 0,
         drinkPulse: 0,
         wavePulse: 0,
+        dancePulse: 0,
         avatar,
         tag,
       };
@@ -817,6 +923,16 @@ export class MultiplayerClient {
         }
         msg.trackIndex = payload.trackIndex;
       }
+      if (kind === 'emote') {
+        const emoteId = sanitizeEmote(payload.emote);
+        if (!emoteId) return false;
+        msg.emote = emoteId;
+      }
+      if (kind === 'round_party') {
+        const party = sanitizePartyEvent(payload);
+        if (!party) return false;
+        msg.partyKind = party.partyKind;
+      }
       if (typeof payload.x === 'number' && Number.isFinite(payload.x)) {
         msg.x = clampFinite(payload.x, -10, 10, 0);
       }
@@ -826,6 +942,70 @@ export class MultiplayerClient {
     }
     if (kind === 'bubble' && !msg.text) return false;
     return this._sendJson(msg);
+  }
+
+  sendRoundParty(partyKind = 'round', payload = {}) {
+    const party = sanitizePartyEvent({ partyKind, text: payload?.text });
+    if (!party) return false;
+    return this.sendEvent('round_party', {
+      partyKind: party.partyKind,
+      text: party.text,
+      x: payload?.x,
+      z: payload?.z,
+    });
+  }
+
+  sendEmote(emoteId, payload = {}) {
+    const clean = sanitizeEmote(emoteId);
+    if (!clean) return false;
+    return this.sendEvent('emote', {
+      emote: clean,
+      x: payload?.x,
+      z: payload?.z,
+    });
+  }
+
+  sendDuelInvite(targetId, game, bet) {
+    if (!this.connected) return false;
+    const cleanGame = sanitizeDuelGame(game);
+    const betCheck = validateDuelBet(bet);
+    if (!cleanGame || !betCheck.ok || !Number.isInteger(targetId) || targetId === this.id) {
+      return false;
+    }
+    return this._sendJson({
+      type: 'duel_invite',
+      targetId,
+      game: cleanGame,
+      bet: betCheck.bet,
+    });
+  }
+
+  sendDuelRespond(duelId, accept) {
+    if (!this.connected || !Number.isInteger(duelId)) return false;
+    return this._sendJson({
+      type: 'duel_respond',
+      duelId,
+      accept: accept === true,
+    });
+  }
+
+  sendDuelScore(duelId, game, score) {
+    if (!this.connected || !Number.isInteger(duelId)) return false;
+    const cleanScore = sanitizeDuelScore(game, score);
+    if (cleanScore === null) return false;
+    return this._sendJson({
+      type: 'duel_score',
+      duelId,
+      score: cleanScore,
+    });
+  }
+
+  sendDuelCancel(duelId) {
+    if (!this.connected || !Number.isInteger(duelId)) return false;
+    return this._sendJson({
+      type: 'duel_cancel',
+      duelId,
+    });
   }
 
   getRemotePlayers() {
@@ -857,6 +1037,7 @@ export class MultiplayerClient {
       if (r.punchPulse > 0) r.punchPulse = Math.max(0, r.punchPulse - safeDt);
       if (r.drinkPulse > 0) r.drinkPulse = Math.max(0, r.drinkPulse - safeDt);
       if (r.wavePulse > 0) r.wavePulse = Math.max(0, r.wavePulse - safeDt);
+      if (r.dancePulse > 0) r.dancePulse = Math.max(0, r.dancePulse - safeDt);
 
       if (!r.avatar?.root) continue;
       r.avatar.root.position.set(r.curX, r.curY, r.curZ);
@@ -864,6 +1045,7 @@ export class MultiplayerClient {
 
       let activeAnim = r.anim;
       if (r.punchPulse > 0.02) activeAnim = 'Punch';
+      else if (r.dancePulse > 0.02) activeAnim = 'Dance';
       else if (r.wavePulse > 0.02) activeAnim = 'Wave';
       else if (r.drinkPulse > 0.02 && activeAnim !== 'Sit' && activeAnim !== 'Crawl') {
         activeAnim = 'Drink';
@@ -985,6 +1167,17 @@ export class MultiplayerClient {
       raX = 2.55;
       raZ = 0.28 + Math.sin(t * 10.5) * 0.34;
       headZ = -0.08;
+    } else if (anim === 'Dance') {
+      bodyY = Math.abs(Math.sin(t * 7.8)) * 0.085;
+      bodyRotZ = Math.sin(t * 3.9) * 0.14;
+      bodyRotY = Math.sin(t * 3.9 + 0.6) * 0.25;
+      laX = 2.25 + Math.sin(t * 7.8) * 0.32;
+      laZ = -0.35 + Math.cos(t * 7.8) * 0.25;
+      raX = 2.25 - Math.sin(t * 7.8) * 0.32;
+      raZ = 0.35 - Math.cos(t * 7.8) * 0.25;
+      ltX = Math.sin(t * 7.8) * 0.18;
+      rtX = -Math.sin(t * 7.8) * 0.18;
+      headZ = -bodyRotZ * 0.6;
     } else if (anim === 'Block') {
       bodyY = -0.06;
       bodyRotX = -0.12;

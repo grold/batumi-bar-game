@@ -11,6 +11,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -120,6 +121,22 @@ import {
   isRhythmSweetSpot,
   startSupra,
 } from '../src/supra.js';
+import {
+  DUEL_GAMES,
+  MAX_DUEL_BET,
+  MIN_DUEL_BET,
+  QUICK_EMOTES,
+  computeArmWrestleDuelScore,
+  computeDuelPayout,
+  createDuelRecord,
+  sanitizeDuelGame,
+  sanitizeDuelScore,
+  sanitizeEmote,
+  sanitizePartyEvent,
+  transitionDuelState,
+  validateDuelBet,
+} from '../src/mp_social.js';
+import { startMultiplayerServer } from '../multiplayer-server.mjs';
 
 const GAME_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = path.join(GAME_DIR, 'public');
@@ -834,6 +851,243 @@ function checkSupraMode() {
   console.log('[ok] Georgian Supra cost, toast streak, tiered rewards, cancel & props');
 }
 
+function checkMpSocial() {
+  assert.deepEqual(
+    QUICK_EMOTES.map((e) => e.id),
+    ['gaumarjos', 'dance', 'toast', 'cheers']
+  );
+  assert.equal(sanitizeEmote('Gaumarjos'), 'gaumarjos');
+  assert.equal(sanitizeEmote(' dance '), 'dance');
+  assert.equal(sanitizeEmote('invalid'), null);
+  assert.equal(sanitizeEmote('toast\u0000'), null);
+  assert.equal(sanitizeEmote(42), null);
+
+  assert.deepEqual(sanitizePartyEvent('chacha'), { partyKind: 'chacha', text: '' });
+  assert.deepEqual(sanitizePartyEvent({ partyKind: 'house', text: '  Cheers!\u0007 ' }), { partyKind: 'house', text: 'Cheers!' });
+  assert.equal(sanitizePartyEvent('bogus_kind'), null);
+  assert.equal(sanitizePartyEvent({ partyKind: 'hack' }), null);
+
+  assert.deepEqual(Object.keys(DUEL_GAMES).sort(), ['arm_wrestling', 'beer_pong', 'darts']);
+  assert.equal(sanitizeDuelGame('DARTS'), 'darts');
+  assert.equal(sanitizeDuelGame('nardi'), null);
+  assert.equal(MIN_DUEL_BET, 5);
+  assert.equal(MAX_DUEL_BET, 100);
+  assert.equal(validateDuelBet(5).ok, true);
+  assert.equal(validateDuelBet(100, 120).ok, true);
+  assert.equal(validateDuelBet(4).ok, false);
+  assert.equal(validateDuelBet(101).ok, false);
+  assert.equal(validateDuelBet(12.5).ok, false);
+  assert.equal(validateDuelBet(Number.NaN).ok, false);
+  assert.equal(validateDuelBet(50, 20).ok, false);
+
+  assert.equal(sanitizeDuelScore('darts', 180), 180);
+  assert.equal(sanitizeDuelScore('darts', 181), null);
+  assert.equal(sanitizeDuelScore('beer_pong', 6), 6);
+  assert.equal(sanitizeDuelScore('beer_pong', -1), null);
+  assert.equal(sanitizeDuelScore('arm_wrestling', 142), 142);
+  assert.equal(sanitizeDuelScore('arm_wrestling', 501), null);
+  assert.ok(
+    computeArmWrestleDuelScore({ won: true, mashCount: 10, tension: 100 }) >
+      computeArmWrestleDuelScore({ won: false, mashCount: 90, tension: 99 }),
+    'arm-wrestling win score must beat loss score'
+  );
+
+  // Win state machine + payout
+  let d = createDuelRecord({ id: 1, challengerId: 1, challengerName: 'Valeko', targetId: 2, targetName: 'Giorgi', game: 'darts', bet: 25, now: 1000 });
+  assert.equal(transitionDuelState(d, 'accept', 1, {}, 1100).ok, false, 'challenger cannot accept own invite');
+  assert.equal(transitionDuelState(d, 'score', 1, { score: 80 }, 1100).ok, false, 'cannot score before accept');
+  assert.equal(transitionDuelState(d, 'accept', 2, {}, 1200).ok, true);
+  assert.equal(transitionDuelState(d, 'score', 1, { score: 95 }, 1300).waitingForId, 2);
+  assert.equal(transitionDuelState(d, 'score', 1, { score: 100 }, 1350).ok, false, 'duplicate score rejected');
+  const fin = transitionDuelState(d, 'score', 2, { score: 70 }, 1400);
+  assert.equal(fin.result.winnerId, 1);
+  assert.equal(fin.result.isDraw, false);
+  assert.equal(computeDuelPayout({ bet: 25, winnerId: 1, playerId: 1 }).delta, 25);
+  assert.equal(computeDuelPayout({ bet: 25, winnerId: 1, playerId: 2 }).delta, -25);
+
+  // Draw state machine + payout
+  const dTie = createDuelRecord({ id: 2, challengerId: 1, challengerName: 'A', targetId: 2, targetName: 'B', game: 'beer_pong', bet: 15, now: 1000 });
+  transitionDuelState(dTie, 'accept', 2, {}, 1010);
+  transitionDuelState(dTie, 'score', 1, { score: 3 }, 1020);
+  const finTie = transitionDuelState(dTie, 'score', 2, { score: 3 }, 1030);
+  assert.equal(finTie.result.isDraw, true);
+  assert.equal(finTie.result.winnerId, null);
+  assert.equal(computeDuelPayout({ bet: 15, winnerId: null, playerId: 1 }).delta, 0);
+
+  // Decline / cancel / expire
+  const dCancel = createDuelRecord({ id: 3, challengerId: 1, challengerName: 'A', targetId: 2, targetName: 'B', game: 'arm_wrestling', bet: 10, now: 1000, ttlMs: 500 });
+  assert.equal(transitionDuelState(dCancel, 'expire', null, {}, 1200).ok, false);
+  assert.equal(transitionDuelState(dCancel, 'expire', null, {}, 1600).ok, true);
+  assert.equal(dCancel.status, 'expired');
+  assert.equal(computeDuelPayout({ bet: 10, winnerId: 1, playerId: 1, status: 'cancelled' }).delta, 0);
+
+  console.log('[ok] mp_social emotes, party sanitizer, and PvP duel state/payouts');
+}
+
+function createTestWsClient(url) {
+  const queue = [];
+  const waiters = [];
+  const ws = new WebSocket(url);
+
+  ws.addEventListener('message', (ev) => {
+    const msg = JSON.parse(String(ev.data));
+    const idx = waiters.findIndex((w) => w.pred(msg));
+    if (idx >= 0) {
+      const [w] = waiters.splice(idx, 1);
+      clearTimeout(w.timer);
+      w.resolve(msg);
+    } else {
+      queue.push(msg);
+    }
+  });
+
+  function waitFor(pred, label = 'message', timeoutMs = 3000) {
+    const qIdx = queue.findIndex(pred);
+    if (qIdx >= 0) return Promise.resolve(queue.splice(qIdx, 1)[0]);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const wIdx = waiters.indexOf(entry);
+        if (wIdx >= 0) waiters.splice(wIdx, 1);
+        reject(new Error(`Timed out waiting for ${label}`));
+      }, timeoutMs);
+      const entry = { pred, resolve, timer };
+      waiters.push(entry);
+    });
+  }
+
+  function send(obj) {
+    ws.send(JSON.stringify(obj));
+  }
+
+  async function expectNone(pred, waitMs = 150) {
+    const qIdx = queue.findIndex(pred);
+    assert.equal(qIdx, -1, 'unexpected message already queued');
+    const seen = [];
+    const timerPromise = new Promise((resolve) => setTimeout(() => resolve(false), waitMs));
+    const hitPromise = new Promise((resolve) => {
+      const entry = {
+        pred: (m) => {
+          if (pred(m)) return true;
+          return false;
+        },
+        resolve: (m) => {
+          seen.push(m);
+          resolve(true);
+        },
+        timer: null,
+      };
+      waiters.push(entry);
+      timerPromise.then(() => {
+        const idx = waiters.indexOf(entry);
+        if (idx >= 0) waiters.splice(idx, 1);
+      });
+    });
+    const got = await Promise.race([hitPromise, timerPromise]);
+    assert.equal(got, false, `unexpected message received: ${JSON.stringify(seen[0])}`);
+  }
+
+  async function open() {
+    if (ws.readyState === WebSocket.OPEN) return;
+    await new Promise((resolve, reject) => {
+      ws.addEventListener('open', resolve, { once: true });
+      ws.addEventListener('error', reject, { once: true });
+    });
+  }
+
+  function close() {
+    try { ws.close(); } catch {}
+  }
+
+  return { ws, open, send, waitFor, expectNone, close };
+}
+
+async function checkMultiplayerWsIntegration() {
+  const instance = startMultiplayerServer(0, {
+    partyCooldownMs: 500,
+    partyRoomCooldownMs: 500,
+    duelInviteCooldownMs: 0,
+  });
+  await once(instance.server, 'listening');
+  const { port } = instance.server.address();
+  const wsUrl = `ws://127.0.0.1:${port}/api/mp`;
+  const c1 = createTestWsClient(wsUrl);
+  const c2 = createTestWsClient(wsUrl);
+
+  try {
+    await Promise.all([c1.open(), c2.open()]);
+    const w1 = await c1.waitFor((m) => m.type === 'welcome', 'welcome c1');
+    const w2 = await c2.waitFor((m) => m.type === 'welcome', 'welcome c2');
+    c1.send({ type: 'hello', name: 'Valeko' });
+    c2.send({ type: 'hello', name: 'Giorgi' });
+    await c1.waitFor((m) => m.type === 'join' && m.player?.id === w2.id, 'c2 join');
+
+    // 1. Round party broadcast + cooldown drop
+    c1.send({ type: 'event', kind: 'round_party', partyKind: 'chacha' });
+    const partyEvt = await c2.waitFor((m) => m.type === 'event' && m.kind === 'round_party', 'round_party');
+    assert.equal(partyEvt.partyKind, 'chacha');
+    assert.equal(partyEvt.id, w1.id);
+    c1.send({ type: 'event', kind: 'round_party', partyKind: 'house' });
+    await c2.expectNone((m) => m.type === 'event' && m.kind === 'round_party', 180);
+
+    // 2. Emote broadcast + invalid emote rejection
+    c1.send({ type: 'event', kind: 'emote', emote: 'hack_emote' });
+    await c2.expectNone((m) => m.type === 'event' && m.kind === 'emote', 120);
+    c1.send({ type: 'event', kind: 'emote', emote: 'gaumarjos' });
+    const emoteEvt = await c2.waitFor((m) => m.type === 'event' && m.kind === 'emote', 'emote');
+    assert.equal(emoteEvt.emote, 'gaumarjos');
+    assert.equal(emoteEvt.text, 'Gaumarjos!!');
+
+    // 3. Out-of-range bet rejections
+    for (const badBet of [3, 150, 12.5]) {
+      c1.send({ type: 'duel_invite', targetId: w2.id, game: 'darts', bet: badBet });
+      const err = await c1.waitFor((m) => m.type === 'duel_error' && m.code === 'invalid_bet', `invalid_bet ${badBet}`);
+      assert.equal(err.code, 'invalid_bet');
+    }
+
+    // 4. Full PvP duel win/loss flow + invalid score rejection
+    c1.send({ type: 'duel_invite', targetId: w2.id, game: 'darts', bet: 25 });
+    const inv1 = await c1.waitFor((m) => m.type === 'duel_invite', 'duel_invite c1');
+    const inv2 = await c2.waitFor((m) => m.type === 'duel_invite', 'duel_invite c2');
+    assert.equal(inv1.duelId, inv2.duelId);
+    assert.equal(inv2.bet, 25);
+
+    c2.send({ type: 'duel_respond', duelId: inv2.duelId, accept: true });
+    await Promise.all([
+      c1.waitFor((m) => m.type === 'duel_start' && m.duelId === inv1.duelId, 'duel_start c1'),
+      c2.waitFor((m) => m.type === 'duel_start' && m.duelId === inv1.duelId, 'duel_start c2'),
+    ]);
+
+    c1.send({ type: 'duel_score', duelId: inv1.duelId, score: 999 });
+    const scoreErr = await c1.waitFor((m) => m.type === 'duel_error' && m.code === 'invalid_score', 'invalid_score');
+    assert.equal(scoreErr.code, 'invalid_score');
+
+    c1.send({ type: 'duel_score', duelId: inv1.duelId, score: 95 });
+    await c2.waitFor((m) => m.type === 'duel_progress' && m.duelId === inv1.duelId, 'duel_progress');
+    c2.send({ type: 'duel_score', duelId: inv1.duelId, score: 72 });
+    const [res1, res2] = await Promise.all([
+      c1.waitFor((m) => m.type === 'duel_result' && m.duelId === inv1.duelId, 'duel_result c1'),
+      c2.waitFor((m) => m.type === 'duel_result' && m.duelId === inv1.duelId, 'duel_result c2'),
+    ]);
+    assert.equal(res1.winnerId, w1.id);
+    assert.equal(res2.isDraw, false);
+    assert.equal(computeDuelPayout({ bet: res1.bet, winnerId: res1.winnerId, playerId: w1.id }).delta, 25);
+    assert.equal(computeDuelPayout({ bet: res1.bet, winnerId: res1.winnerId, playerId: w2.id }).delta, -25);
+
+    // 5. Disconnect cleanup cancels active duel
+    c1.send({ type: 'duel_invite', targetId: w2.id, game: 'arm_wrestling', bet: 10 });
+    const invDisc = await c2.waitFor((m) => m.type === 'duel_invite' && m.game === 'arm_wrestling', 'duel_invite disconnect');
+    c1.close();
+    const cancelled = await c2.waitFor((m) => m.type === 'duel_cancelled' && m.duelId === invDisc.duelId, 'duel_cancelled disconnect');
+    assert.equal(cancelled.reason, 'disconnect');
+
+    console.log('[ok] 2-client WebSocket integration (party sync, cooldown, emotes, PvP duel, bet/score guards, disconnect cleanup)');
+  } finally {
+    c1.close();
+    c2.close();
+    await instance.shutdown();
+  }
+}
+
 function pw(...pwArgs) {
   return execFileSync('playwright-cli', [`-s=${SESSION}`, ...pwArgs], {
     encoding: 'utf8',
@@ -1012,6 +1266,8 @@ checkAtmosphereAndMatchEvents();
 checkBoulevardStreet();
 checkKaraoke();
 checkSupraMode();
+checkMpSocial();
+await checkMultiplayerWsIntegration();
 if (!staticOnly) {
   await runSmokeTest();
 }

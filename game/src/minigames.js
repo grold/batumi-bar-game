@@ -1,4 +1,5 @@
 import './minigames.css';
+import { computeArmWrestleDuelScore } from './mp_social.js';
 import {
   applyNardiMove,
   chooseNardiAiMove,
@@ -614,17 +615,19 @@ export class MinigameManager {
   // ===========================================================================
   // 1. DARTS
   // ===========================================================================
-  openDarts({ cash = 120, bet = 20, buzz = 0 } = {}) {
-    const stake = Math.max(1, Math.round(Number(bet) || 20));
+  openDarts({ cash = 120, bet = 20, buzz = 0, duel = null } = {}) {
+    const stake = Math.max(1, Math.round(Number(duel?.bet ?? bet) || 20));
     const buzzNorm = normalizeBuzz(buzz);
     const target = stake <= 12 ? 60 : stake <= 25 ? 75 : 90;
+    const isDuel = Boolean(duel);
+    const oppName = isDuel ? String(duel.opponentName || 'Friend') : '';
 
     this._setHeader({
-      kicker: 'SOUTH WALL CABINET • ბათუმი',
+      kicker: isDuel ? `PVP DUEL • VS ${oppName.toUpperCase()}` : 'SOUTH WALL CABINET • ბათუმი',
       title: 'PINTA DARTS',
-      stakeText: `STAKE ${stake}₾`,
+      stakeText: isDuel ? `DUEL ${stake}₾` : `STAKE ${stake}₾`,
       buzzNorm,
-      hints: ['<kbd>Space</kbd> / Click Throw', '<kbd>Esc</kbd> Cancel'],
+      hints: ['<kbd>Space</kbd> / Click Throw', isDuel ? '<kbd>Esc</kbd> Forfeit Duel' : '<kbd>Esc</kbd> Cancel'],
     });
     this.canvas.classList.remove('grab-mode');
 
@@ -833,8 +836,8 @@ export class MinigameManager {
     const syncStats = () => {
       this._setStats([
         { label: 'Darts Left', value: `${state.dartsLeft} / 3`, tone: state.dartsLeft > 0 ? 'teal' : 'amber' },
-        { label: 'Score', value: `${state.total}`, tone: state.total >= target ? 'green' : 'amber' },
-        { label: 'Target', value: `${target}+`, tone: '' },
+        { label: 'Score', value: `${state.total}`, tone: !isDuel && state.total >= target ? 'green' : 'amber' },
+        { label: isDuel ? 'Opponent' : 'Target', value: isDuel ? oppName : `${target}+`, tone: isDuel ? 'teal' : '' },
         { label: 'Wallet', value: `${Math.round(cash)}₾`, tone: 'amber' },
       ]);
     };
@@ -863,6 +866,32 @@ export class MinigameManager {
 
     const finishGame = (s) => {
       state.done = true;
+      if (isDuel) {
+        this.sound?.playUiTick?.();
+        const duelScore = state.total;
+        this._showResult(
+          s,
+          {
+            won: true,
+            payout: 0,
+            respectDelta: 0,
+            duelScore,
+            score: duelScore,
+            summary: `Scored ${duelScore} pts. Waiting for ${oppName} to finish!`,
+            cancelled: false,
+          },
+          {
+            kicker: 'PVP DARTS SUBMITTED',
+            headline: `${duelScore} PTS`,
+            pills: [
+              { text: `Duel ${stake}₾`, tone: 'gold' },
+              { text: `vs ${oppName}`, tone: 'teal' },
+            ],
+            autoMs: 1400,
+          }
+        );
+        return;
+      }
       const won = state.total >= target;
       const payout = won ? stake : -stake;
       const respectDelta = won
@@ -1019,15 +1048,15 @@ export class MinigameManager {
         ctx.textAlign = 'center';
         ctx.fillStyle = PAL.muted;
         ctx.font = `800 10px 'Inter', sans-serif`;
-        ctx.fillText('TOTAL / TARGET', 480, 220);
+        ctx.fillText(isDuel ? 'PVP SCORE' : 'TOTAL / TARGET', 480, 220);
 
         ctx.font = `900 30px 'Impact', 'Arial Narrow', sans-serif`;
-        ctx.fillStyle = state.total >= target ? PAL.green : PAL.cream;
+        ctx.fillStyle = !isDuel && state.total >= target ? PAL.green : PAL.cream;
         ctx.fillText(`${state.total}`, 480, 250);
 
         ctx.font = `700 13px 'JetBrains Mono', monospace`;
         ctx.fillStyle = PAL.brass;
-        ctx.fillText(`NEED ${target}+`, 480, 274);
+        ctx.fillText(isDuel ? `STAKE ${stake}₾` : `NEED ${target}+`, 480, 274);
 
         ctx.fillStyle = 'rgba(203, 181, 149, 0.72)';
         ctx.font = `600 10px 'JetBrains Mono', monospace`;
@@ -1094,16 +1123,18 @@ export class MinigameManager {
   // ===========================================================================
   // 2. BEER PONG
   // ===========================================================================
-  openBeerPong({ cash = 120, bet = 20, buzz = 0 } = {}) {
-    const stake = Math.max(1, Math.round(Number(bet) || 20));
+  openBeerPong({ cash = 120, bet = 20, buzz = 0, duel = null } = {}) {
+    const stake = Math.max(1, Math.round(Number(duel?.bet ?? bet) || 20));
     const buzzNorm = normalizeBuzz(buzz);
+    const isDuel = Boolean(duel);
+    const oppName = isDuel ? String(duel.opponentName || 'Friend') : '';
 
     this._setHeader({
-      kicker: 'SE CORNER TABLE • ბათუმი',
+      kicker: isDuel ? `PVP DUEL • VS ${oppName.toUpperCase()}` : 'SE CORNER TABLE • ბათუმი',
       title: 'BEER PONG',
-      stakeText: `STAKE ${stake}₾`,
+      stakeText: isDuel ? `DUEL ${stake}₾` : `STAKE ${stake}₾`,
       buzzNorm,
-      hints: ['<kbd>Space</kbd> / Click Lock Aim → Toss', '3+ Cups = 1.5× Bonus'],
+      hints: ['<kbd>Space</kbd> / Click Lock Aim → Toss', isDuel ? 'Most cups sunk wins!' : '3+ Cups = 1.5× Bonus'],
     });
     this.canvas.classList.remove('grab-mode');
 
@@ -1137,7 +1168,7 @@ export class MinigameManager {
       this._setStats([
         { label: 'Balls Left', value: `${state.ballsLeft} / 4`, tone: state.ballsLeft > 0 ? 'teal' : 'amber' },
         { label: 'Cups Sunk', value: `${state.sunk} / 6`, tone: state.sunk >= 3 ? 'green' : state.sunk >= 2 ? 'amber' : '' },
-        { label: 'Goal', value: '2+ Win • 3+ 1.5×', tone: 'teal' },
+        { label: isDuel ? 'Opponent' : 'Goal', value: isDuel ? oppName : '2+ Win • 3+ 1.5×', tone: 'teal' },
         { label: 'Wallet', value: `${Math.round(cash)}₾`, tone: 'amber' },
       ]);
     };
@@ -1147,6 +1178,32 @@ export class MinigameManager {
     const finishGame = (s) => {
       state.done = true;
       state.phase = 'done';
+      if (isDuel) {
+        this.sound?.playUiTick?.();
+        const duelScore = state.sunk;
+        this._showResult(
+          s,
+          {
+            won: true,
+            payout: 0,
+            respectDelta: 0,
+            duelScore,
+            score: duelScore,
+            summary: `Sunk ${duelScore}/4 cups. Waiting for ${oppName} to finish!`,
+            cancelled: false,
+          },
+          {
+            kicker: 'PVP BEER PONG SUBMITTED',
+            headline: `${duelScore} CUPS`,
+            pills: [
+              { text: `Duel ${stake}₾`, tone: 'gold' },
+              { text: `vs ${oppName}`, tone: 'teal' },
+            ],
+            autoMs: 1400,
+          }
+        );
+        return;
+      }
       const won = state.sunk >= 2;
       const payout = state.sunk >= 3 ? Math.round(stake * 1.5) : state.sunk >= 2 ? stake : -stake;
       const respectDelta = state.sunk >= 3 ? 18 : state.sunk >= 2 ? 10 : -2;
@@ -1582,18 +1639,20 @@ export class MinigameManager {
   // ===========================================================================
   // 3. ARM-WRESTLING
   // ===========================================================================
-  openArmWrestle({ opponentName = 'Igor', difficulty = 'medium', bet = 25, buzz = 0 } = {}) {
-    const diffKey = ARM_DIFFICULTY[difficulty] ? difficulty : 'medium';
+  openArmWrestle({ opponentName = 'Igor', difficulty = 'medium', bet = 25, buzz = 0, duel = null } = {}) {
+    const isDuel = Boolean(duel);
+    const displayOpp = isDuel ? String(duel.opponentName || opponentName || 'Friend') : opponentName;
+    const diffKey = isDuel ? 'medium' : ARM_DIFFICULTY[difficulty] ? difficulty : 'medium';
     const cfg = ARM_DIFFICULTY[diffKey];
-    const stake = Math.max(1, Math.round(Number(bet) || 25));
+    const stake = Math.max(1, Math.round(Number(duel?.bet ?? bet) || 25));
     const buzzNorm = normalizeBuzz(buzz);
 
     this._setHeader({
-      kicker: `${cfg.tag} SHOWDOWN • ბათუმი`,
-      title: `VALEKO VS ${String(opponentName).toUpperCase()}`,
-      stakeText: `STAKE ${stake}₾`,
+      kicker: isDuel ? `PVP DUEL • VS ${displayOpp.toUpperCase()}` : `${cfg.tag} SHOWDOWN • ბათუმი`,
+      title: isDuel ? `RACE VS ${displayOpp.toUpperCase()}` : `VALEKO VS ${String(opponentName).toUpperCase()}`,
+      stakeText: isDuel ? `DUEL ${stake}₾` : `STAKE ${stake}₾`,
       buzzNorm,
-      hints: ['MASH <kbd>Space</kbd> / Click Rapidly!', '<kbd>Esc</kbd> Forfeit'],
+      hints: ['MASH <kbd>Space</kbd> / Click Rapidly!', isDuel ? '<kbd>Esc</kbd> Forfeit Duel' : '<kbd>Esc</kbd> Forfeit'],
     });
     this.canvas.classList.add('grab-mode');
 
@@ -1665,8 +1724,40 @@ export class MinigameManager {
       if (state.done) return;
       state.done = true;
       state.phase = 'done';
+      const finalTension = state.tension;
       state.tension = won ? 100 : -100;
       s.shake = 12;
+
+      if (isDuel) {
+        const duelScore = computeArmWrestleDuelScore({
+          won,
+          mashCount: state.mashCount,
+          tension: finalTension,
+        });
+        this.sound?.playPunchHit?.();
+        this._showResult(
+          s,
+          {
+            won: true,
+            payout: 0,
+            respectDelta: 0,
+            duelScore,
+            score: duelScore,
+            summary: `${won ? 'Pinned!' : 'Held out!'} Submitted ${duelScore} pts (${state.mashCount} taps). Waiting for ${displayOpp}!`,
+            cancelled: false,
+          },
+          {
+            kicker: 'PVP ARM-WRESTLE SUBMITTED',
+            headline: `${duelScore} PTS`,
+            pills: [
+              { text: `Duel ${stake}₾`, tone: 'gold' },
+              { text: `${state.mashCount} Taps`, tone: 'teal' },
+            ],
+            autoMs: 1400,
+          }
+        );
+        return;
+      }
 
       const payout = won ? stake : -stake;
       const respectDelta = won ? cfg.respectWin : cfg.respectLose;

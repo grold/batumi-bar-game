@@ -11,6 +11,20 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
+import {
+  DUEL_TTL_MS,
+  PARTY_COOLDOWN_MS,
+  PARTY_ROOM_COOLDOWN_MS,
+  createDuelRecord,
+  getQuickEmote,
+  isDuelActive,
+  sanitizeDuelGame,
+  sanitizeDuelScore,
+  sanitizeEmote,
+  sanitizePartyEvent,
+  transitionDuelState,
+  validateDuelBet,
+} from './src/mp_social.js';
 
 const HOST = '127.0.0.1';
 const rawPort = Number(process.env.MP_PORT || 5175);
@@ -36,6 +50,7 @@ const ALLOWED_ANIMS = new Set([
   'Crawl',
   'Drink',
   'Wave',
+  'Dance',
   'Punch',
   'Sit',
   'Block',
@@ -48,7 +63,12 @@ const ALLOWED_EVENT_KINDS = new Set([
   'jukebox',
   'wave',
   'booth_invite',
+  'round_party',
+  'emote',
 ]);
+
+const MAX_ACTIVE_DUELS = 24;
+const DUEL_INVITE_COOLDOWN_MS = 1200;
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F-\u009F\u2028\u2029\u202A-\u202E\u2066-\u2069]/g;
@@ -153,19 +173,42 @@ function publicPlayer(c) {
   };
 }
 
-export function startMultiplayerServer(portOverride) {
+export function startMultiplayerServer(portOverride, options = {}) {
   const listenPort =
     Number.isInteger(portOverride) && portOverride > 0 && portOverride <= 65535
       ? portOverride
-      : PORT;
+      : portOverride === 0
+        ? 0
+        : PORT;
+
+  const partyCooldownMs =
+    typeof options.partyCooldownMs === 'number' && options.partyCooldownMs >= 0
+      ? options.partyCooldownMs
+      : PARTY_COOLDOWN_MS;
+  const partyRoomCooldownMs =
+    typeof options.partyRoomCooldownMs === 'number' && options.partyRoomCooldownMs >= 0
+      ? options.partyRoomCooldownMs
+      : PARTY_ROOM_COOLDOWN_MS;
+  const duelTtlMs =
+    typeof options.duelTtlMs === 'number' && options.duelTtlMs > 0
+      ? options.duelTtlMs
+      : DUEL_TTL_MS;
+  const duelInviteCooldownMs =
+    typeof options.duelInviteCooldownMs === 'number' && options.duelInviteCooldownMs >= 0
+      ? options.duelInviteCooldownMs
+      : DUEL_INVITE_COOLDOWN_MS;
 
   let nextId = 1;
+  let nextDuelId = 1;
   let snapshotDirty = false;
   let lastSnapshotAt = 0;
+  let lastRoomPartyAt = 0;
   let broadcastTimer = null;
   let heartbeatTimer = null;
+  let duelSweepTimer = null;
   let shuttingDown = false;
   const clients = new Map(); // id -> client
+  const duels = new Map(); // duelId -> duelRecord
 
   function sendRaw(client, frameBuf) {
     const sock = client.socket;
@@ -194,6 +237,10 @@ export function startMultiplayerServer(portOverride) {
   }
 
   function stopTimersIfEmpty() {
+    if (duels.size === 0 && duelSweepTimer) {
+      clearInterval(duelSweepTimer);
+      duelSweepTimer = null;
+    }
     if (clients.size > 0) return;
     if (broadcastTimer) {
       clearInterval(broadcastTimer);
@@ -202,6 +249,62 @@ export function startMultiplayerServer(portOverride) {
     if (heartbeatTimer) {
       clearInterval(heartbeatTimer);
       heartbeatTimer = null;
+    }
+  }
+
+  function sendToPlayers(playerIds, obj) {
+    const frame = encodeFrame(0x1, Buffer.from(JSON.stringify(obj), 'utf8'));
+    for (const pid of playerIds) {
+      const c = clients.get(pid);
+      if (c) sendRaw(c, frame);
+    }
+  }
+
+  function findActiveDuelForPlayer(playerId) {
+    for (const duel of duels.values()) {
+      if (!isDuelActive(duel)) continue;
+      if (duel.challengerId === playerId || duel.targetId === playerId) return duel;
+    }
+    return null;
+  }
+
+  function sweepExpiredDuels(now = Date.now()) {
+    for (const duel of Array.from(duels.values())) {
+      if (now < duel.expiresAt) continue;
+      const res = transitionDuelState(duel, 'expire', null, {}, now, duelTtlMs);
+      duels.delete(duel.id);
+      if (res.ok && !shuttingDown) {
+        sendToPlayers([duel.challengerId, duel.targetId], {
+          type: 'duel_cancelled',
+          duelId: duel.id,
+          reason: 'expired',
+        });
+      }
+    }
+    stopTimersIfEmpty();
+  }
+
+  function startDuelSweepIfNeeded() {
+    if (duelSweepTimer || duels.size === 0) return;
+    duelSweepTimer = setInterval(() => sweepExpiredDuels(Date.now()), Math.min(5000, Math.max(250, Math.floor(duelTtlMs / 2))));
+  }
+
+  function cancelDuelsForDisconnect(client) {
+    for (const duel of Array.from(duels.values())) {
+      if (duel.challengerId !== client.id && duel.targetId !== client.id) continue;
+      const otherId = duel.challengerId === client.id ? duel.targetId : duel.challengerId;
+      transitionDuelState(duel, 'disconnect', client.id, {}, Date.now(), duelTtlMs);
+      duels.delete(duel.id);
+      const other = clients.get(otherId);
+      if (other && !shuttingDown) {
+        sendJson(other, {
+          type: 'duel_cancelled',
+          duelId: duel.id,
+          reason: 'disconnect',
+          byId: client.id,
+          byName: client.name,
+        });
+      }
     }
   }
 
@@ -248,6 +351,7 @@ export function startMultiplayerServer(portOverride) {
     if (client.closed) return;
     client.closed = true;
     clients.delete(client.id);
+    cancelDuelsForDisconnect(client);
     if (!client.socket.destroyed && client.socket.writable) {
       try {
         client.socket.end(encodeCloseFrame(code, reason));
@@ -316,6 +420,7 @@ export function startMultiplayerServer(portOverride) {
 
     if (msg.type === 'event') {
       if (typeof msg.kind !== 'string' || !ALLOWED_EVENT_KINDS.has(msg.kind)) return;
+      const now = Date.now();
       const evt = {
         type: 'event',
         id: client.id,
@@ -324,9 +429,26 @@ export function startMultiplayerServer(portOverride) {
         kind: msg.kind,
         x: clampFinite(msg.x, -10, 10, client.x),
         z: clampFinite(msg.z, -6, 17, client.z),
-        ts: Date.now(),
+        ts: now,
       };
-      if (msg.kind === 'bubble') {
+      if (msg.kind === 'emote') {
+        const emoteId = sanitizeEmote(msg.emote);
+        if (!emoteId) return;
+        const emoteDef = getQuickEmote(emoteId);
+        evt.emote = emoteId;
+        evt.text = emoteDef.bubble;
+        evt.anim = emoteDef.anim;
+      } else if (msg.kind === 'round_party') {
+        const party = sanitizePartyEvent(msg);
+        if (!party) return;
+        if (now - client.lastPartyAt < partyCooldownMs || now - lastRoomPartyAt < partyRoomCooldownMs) {
+          return;
+        }
+        client.lastPartyAt = now;
+        lastRoomPartyAt = now;
+        evt.partyKind = party.partyKind;
+        if (party.text) evt.text = party.text;
+      } else if (msg.kind === 'bubble') {
         const cleanText = sanitizeText(msg.text, 80);
         if (!cleanText) return;
         evt.text = cleanText;
@@ -346,6 +468,163 @@ export function startMultiplayerServer(portOverride) {
         evt.trackIndex = msg.trackIndex;
       }
       broadcastJson(evt, client.id);
+      return;
+    }
+
+    if (msg.type === 'duel_invite') {
+      const now = Date.now();
+      sweepExpiredDuels(now);
+      if (now - client.lastDuelInviteAt < duelInviteCooldownMs) {
+        sendJson(client, { type: 'duel_error', code: 'rate_limit', error: 'Wait a moment before challenging again.' });
+        return;
+      }
+      const game = sanitizeDuelGame(msg.game);
+      if (!game) {
+        sendJson(client, { type: 'duel_error', code: 'invalid_game', error: 'Unsupported duel game.' });
+        return;
+      }
+      const betCheck = validateDuelBet(msg.bet);
+      if (!betCheck.ok) {
+        sendJson(client, { type: 'duel_error', code: 'invalid_bet', error: betCheck.error });
+        return;
+      }
+      const targetId = msg.targetId;
+      if (!Number.isInteger(targetId) || targetId === client.id || !clients.has(targetId)) {
+        sendJson(client, { type: 'duel_error', code: 'invalid_target', error: 'Player is not online.' });
+        return;
+      }
+      if (duels.size >= MAX_ACTIVE_DUELS) {
+        sendJson(client, { type: 'duel_error', code: 'busy', error: 'Too many active duels right now.' });
+        return;
+      }
+      if (findActiveDuelForPlayer(client.id) || findActiveDuelForPlayer(targetId)) {
+        sendJson(client, { type: 'duel_error', code: 'busy', error: 'One of you is already in a duel.' });
+        return;
+      }
+      const target = clients.get(targetId);
+      const duel = createDuelRecord({
+        id: nextDuelId++,
+        challengerId: client.id,
+        challengerName: client.name,
+        targetId: target.id,
+        targetName: target.name,
+        game,
+        bet: betCheck.bet,
+        now,
+        ttlMs: duelTtlMs,
+      });
+      client.lastDuelInviteAt = now;
+      duels.set(duel.id, duel);
+      startDuelSweepIfNeeded();
+      sendToPlayers([duel.challengerId, duel.targetId], {
+        type: 'duel_invite',
+        duelId: duel.id,
+        game: duel.game,
+        bet: duel.bet,
+        challengerId: duel.challengerId,
+        challengerName: duel.challengerName,
+        targetId: duel.targetId,
+        targetName: duel.targetName,
+        expiresAt: duel.expiresAt,
+      });
+      return;
+    }
+
+    if (msg.type === 'duel_respond') {
+      const now = Date.now();
+      sweepExpiredDuels(now);
+      const duel = Number.isInteger(msg.duelId) ? duels.get(msg.duelId) : null;
+      if (!duel) {
+        sendJson(client, { type: 'duel_error', duelId: msg.duelId, code: 'not_found', error: 'Duel invite expired.' });
+        return;
+      }
+      const accept = msg.accept === true;
+      const res = transitionDuelState(duel, accept ? 'accept' : 'decline', client.id, {}, now, duelTtlMs);
+      if (!res.ok) {
+        sendJson(client, { type: 'duel_error', duelId: duel.id, code: 'invalid_state', error: res.error });
+        return;
+      }
+      if (accept) {
+        sendToPlayers([duel.challengerId, duel.targetId], {
+          type: 'duel_start',
+          duelId: duel.id,
+          game: duel.game,
+          bet: duel.bet,
+          challengerId: duel.challengerId,
+          challengerName: duel.challengerName,
+          targetId: duel.targetId,
+          targetName: duel.targetName,
+          expiresAt: duel.expiresAt,
+        });
+      } else {
+        duels.delete(duel.id);
+        stopTimersIfEmpty();
+        sendToPlayers([duel.challengerId, duel.targetId], {
+          type: 'duel_declined',
+          duelId: duel.id,
+          byId: client.id,
+          byName: client.name,
+        });
+      }
+      return;
+    }
+
+    if (msg.type === 'duel_score') {
+      const now = Date.now();
+      sweepExpiredDuels(now);
+      const duel = Number.isInteger(msg.duelId) ? duels.get(msg.duelId) : null;
+      if (!duel) {
+        sendJson(client, { type: 'duel_error', duelId: msg.duelId, code: 'not_found', error: 'Duel is no longer active.' });
+        return;
+      }
+      const cleanScore = sanitizeDuelScore(duel.game, msg.score);
+      if (cleanScore === null) {
+        sendJson(client, { type: 'duel_error', duelId: duel.id, code: 'invalid_score', error: 'Score out of bounds.' });
+        return;
+      }
+      const res = transitionDuelState(duel, 'score', client.id, { score: cleanScore }, now, duelTtlMs);
+      if (!res.ok) {
+        sendJson(client, { type: 'duel_error', duelId: duel.id, code: 'invalid_state', error: res.error });
+        return;
+      }
+      if (res.result) {
+        duels.delete(duel.id);
+        stopTimersIfEmpty();
+        broadcastJson({
+          type: 'duel_result',
+          ...res.result,
+        });
+      } else {
+        sendToPlayers([duel.challengerId, duel.targetId], {
+          type: 'duel_progress',
+          duelId: duel.id,
+          submittedById: client.id,
+          submittedByName: client.name,
+          waitingForId: res.waitingForId,
+        });
+      }
+      return;
+    }
+
+    if (msg.type === 'duel_cancel') {
+      const now = Date.now();
+      sweepExpiredDuels(now);
+      const duel = Number.isInteger(msg.duelId) ? duels.get(msg.duelId) : null;
+      if (!duel) return;
+      const res = transitionDuelState(duel, 'cancel', client.id, {}, now, duelTtlMs);
+      if (!res.ok) {
+        sendJson(client, { type: 'duel_error', duelId: duel.id, code: 'invalid_state', error: res.error });
+        return;
+      }
+      duels.delete(duel.id);
+      stopTimersIfEmpty();
+      sendToPlayers([duel.challengerId, duel.targetId], {
+        type: 'duel_cancelled',
+        duelId: duel.id,
+        reason: 'cancelled',
+        byId: client.id,
+        byName: client.name,
+      });
     }
   }
 
@@ -598,6 +877,8 @@ export function startMultiplayerServer(portOverride) {
       fragLen: 0,
       msgTimes: [],
       lastSeen: Date.now(),
+      lastPartyAt: 0,
+      lastDuelInviteAt: 0,
       closed: false,
     };
 
@@ -649,6 +930,11 @@ export function startMultiplayerServer(portOverride) {
       clearInterval(heartbeatTimer);
       heartbeatTimer = null;
     }
+    if (duelSweepTimer) {
+      clearInterval(duelSweepTimer);
+      duelSweepTimer = null;
+    }
+    duels.clear();
     for (const c of Array.from(clients.values())) {
       closeClient(c, 1001, 'Server shutting down');
     }

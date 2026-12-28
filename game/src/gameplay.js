@@ -49,6 +49,15 @@ import {
   resolveJukeboxPos,
 } from './spatial_audio.js';
 import {
+  DUEL_BET_PRESETS,
+  DUEL_GAME_LIST,
+  QUICK_EMOTES,
+  computeDuelPayout,
+  getDuelGame,
+  getQuickEmote,
+  validateDuelBet,
+} from './mp_social.js';
+import {
   BOOTH1_ID,
   BOOTH3_ID,
   BOOTH3_STAND,
@@ -177,6 +186,9 @@ export class GameSimulation {
     this.heldDrink = null; // { id, name, sipsLeft, maxSips, buzzPerSip, respectPerSip, liquidColor, starsDelta, isWater, instance }
     this.drinkTimer = 0; // >0 during sip animation
     this.waveTimer = 0;
+    this.emoteDanceTimer = 0;
+    this.activeDuel = null;
+    this.pendingInvite = null;
     this.punchTimer = 0;
     this.punchCooldown = 0;
     this.punchHitPending = false;
@@ -346,6 +358,14 @@ export class GameSimulation {
     this.legendReached = false;
     this.drinkTimer = 0;
     this.waveTimer = 0;
+    this.emoteDanceTimer = 0;
+    if (this.activeDuel?.duelId) {
+      this.multiplayer?.sendDuelCancel(this.activeDuel.duelId);
+    }
+    this.activeDuel = null;
+    this.pendingInvite = null;
+    this.hud.hideDuelBanner?.();
+    this.hud.closeEmoteWheel?.();
     this.punchTimer = 0;
     this.punchCooldown = 0;
     this.punchHitPending = false;
@@ -541,6 +561,220 @@ export class GameSimulation {
     this.brawl.setBlocking(ok);
   }
 
+  triggerQuickEmote(emoteId) {
+    if (this.phase !== 'playing') return;
+    const emote = getQuickEmote(emoteId);
+    if (!emote) return;
+    this.sound.unlock();
+    if (emote.id === 'dance') {
+      this.emoteDanceTimer = 2.8;
+      this.waveTimer = 1.6;
+      this.sound.playUiTick();
+    } else if (emote.id === 'toast') {
+      this.drinkTimer = 0.85;
+      this.sound.playGlassClink();
+    } else {
+      this.waveTimer = 1.5;
+      this.sound.playCheers();
+    }
+    this.spawnPlayerBubble(emote.bubble, 2.6, { broadcast: false });
+    this.multiplayer?.sendEmote(emote.id, { x: this.playerPos.x, z: this.playerPos.z });
+  }
+
+  openDuelChallengeMenu(targetId = null) {
+    if (this.phase !== 'playing' && this.phase !== 'menu') return;
+    if (this.activeDuel) {
+      this.hud.pushToast('FINISH OR CANCEL YOUR ACTIVE DUEL FIRST', 'warning', 2.2);
+      return;
+    }
+    const friends = this.multiplayer?.getRemotePlayers?.() || [];
+    if (!friends.length) {
+      this.hud.pushToast('NO FRIENDS ONLINE TO DUEL', 'default', 2.2);
+      return;
+    }
+    if (targetId === null && friends.length > 1) {
+      this.phase = 'menu';
+      this.hud.setPhase('menu');
+      this.hud.openMenu({
+        kicker: 'PVP DUEL • PICK OPPONENT',
+        title: 'Challenge a Friend',
+        quote: 'Winner takes the lari stake. Ties refund cleanly.',
+        options: friends.map((f) => ({
+          title: f.name,
+          subtitle: 'Darts • Beer Pong • Arm-Wrestling',
+          swatch: f.color,
+          badge: 'PICK',
+          onSelect: () => this.openDuelChallengeMenu(f.id),
+        })),
+        cash: this.cash,
+      });
+      return;
+    }
+    const friend = targetId !== null ? friends.find((f) => f.id === targetId) : friends[0];
+    if (!friend) {
+      this.hud.pushToast('PLAYER LEFT THE BAR', 'warning', 2.0);
+      this.closeMenu();
+      return;
+    }
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    this.hud.openMenu({
+      kicker: `PVP DUEL • VS ${friend.name.toUpperCase()}`,
+      title: 'Choose a Mini-Game',
+      quote: 'Both players play simultaneously. Highest score wins the pot.',
+      options: DUEL_GAME_LIST.map((g) => ({
+        title: g.label,
+        subtitle: g.desc,
+        swatch: g.id === 'darts' ? '#e05344' : g.id === 'beer_pong' ? '#ff6f5e' : '#f2be60',
+        badge: 'NEXT',
+        onSelect: () => this._openDuelBetMenu(friend, g.id),
+      })),
+      cash: this.cash,
+    });
+  }
+
+  _openDuelBetMenu(friend, gameId) {
+    const spec = getDuelGame(gameId);
+    if (!spec) return;
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    this.hud.openMenu({
+      kicker: `${spec.label.toUpperCase()} • VS ${friend.name.toUpperCase()}`,
+      title: 'Pick Your Stake',
+      quote: `${spec.desc}. Ties refund 0₾.`,
+      options: DUEL_BET_PRESETS.map((bet) => {
+        const check = validateDuelBet(bet, this.cash);
+        return {
+          title: `Bet ${bet}₾`,
+          subtitle: check.ok ? `Win +${bet}₾ • Draw 0₾` : check.error,
+          swatch: '#69e07c',
+          badge: `${bet}₾`,
+          badgeClass: 'gold',
+          disabled: !check.ok,
+          onSelect: () => {
+            const sent = this.multiplayer?.sendDuelInvite(friend.id, spec.id, bet);
+            if (sent) {
+              this.hud.pushToast(`CHALLENGED ${friend.name.toUpperCase()} (${spec.label} • ${bet}₾)`, 'default', 2.4);
+            } else {
+              this.hud.pushToast('COULD NOT SEND DUEL INVITE', 'danger', 2.2);
+            }
+            this.closeMenu();
+          },
+        };
+      }),
+      cash: this.cash,
+    });
+  }
+
+  acceptPendingDuel() {
+    const inv = this.pendingInvite;
+    if (!inv) return;
+    const check = validateDuelBet(inv.bet, this.cash);
+    if (!check.ok) {
+      this.hud.pushToast(check.error, 'danger', 2.6);
+      this.multiplayer?.sendDuelRespond(inv.duelId, false);
+      this.pendingInvite = null;
+      this.hud.hideDuelBanner?.();
+      return;
+    }
+    this.pendingInvite = null;
+    this.hud.hideDuelBanner?.();
+    this.multiplayer?.sendDuelRespond(inv.duelId, true);
+  }
+
+  declineOrCancelDuel() {
+    if (this.pendingInvite) {
+      this.multiplayer?.sendDuelRespond(this.pendingInvite.duelId, false);
+      this.pendingInvite = null;
+      this.hud.hideDuelBanner?.();
+      return;
+    }
+    if (this.activeDuel?.duelId) {
+      this.multiplayer?.sendDuelCancel(this.activeDuel.duelId);
+      this.activeDuel = null;
+      this.hud.hideDuelBanner?.();
+      this.hud.pushToast('DUEL CANCELLED', 'default', 1.8);
+    }
+  }
+
+  _launchDuelMinigame(ev) {
+    if (!this.minigames) {
+      this.multiplayer?.sendDuelCancel(ev.duelId);
+      return;
+    }
+    const myId = this.multiplayer?.id;
+    const opponentId = ev.challengerId === myId ? ev.targetId : ev.challengerId;
+    const opponentName = ev.challengerId === myId ? ev.targetName : ev.challengerName;
+    const check = validateDuelBet(ev.bet, this.cash);
+    if (!check.ok) {
+      this.hud.pushToast(check.error, 'danger', 2.6);
+      this.multiplayer?.sendDuelCancel(ev.duelId);
+      return;
+    }
+    if (this.phase === 'menu') this.closeMenu();
+    this.hud.closeEmoteWheel?.();
+    this.activeDuel = {
+      duelId: ev.duelId,
+      game: ev.game,
+      bet: ev.bet,
+      opponentId,
+      opponentName,
+      phase: 'playing',
+    };
+    const spec = getDuelGame(ev.game);
+    this.hud.hideDuelBanner?.();
+    this.hud.pushToast(`DUEL ON! ${spec.label.toUpperCase()} VS ${opponentName.toUpperCase()}`, 'legend', 2.4);
+
+    const duelOpt = { opponentName, bet: ev.bet, game: ev.game };
+    let promise;
+    if (ev.game === 'darts') {
+      promise = this.minigames.openDarts({ cash: this.cash, bet: ev.bet, buzz: this.buzz, duel: duelOpt });
+    } else if (ev.game === 'beer_pong') {
+      promise = this.minigames.openBeerPong({ cash: this.cash, bet: ev.bet, buzz: this.buzz, duel: duelOpt });
+    } else {
+      promise = this.minigames.openArmWrestle({ opponentName, difficulty: 'medium', bet: ev.bet, buzz: this.buzz, duel: duelOpt });
+    }
+
+    promise.then((res) => {
+      if (!this.activeDuel || this.activeDuel.duelId !== ev.duelId) return;
+      if (!res || res.cancelled) {
+        this.multiplayer?.sendDuelCancel(ev.duelId);
+        this.activeDuel = null;
+        this.hud.hideDuelBanner?.();
+        return;
+      }
+      this.activeDuel.phase = 'waiting';
+      this.hud.showDuelBanner({
+        kicker: `PVP ${spec.label.toUpperCase()}`,
+        text: `Score ${res.duelScore} sent! Waiting for ${opponentName}...`,
+        showAccept: false,
+        declineLabel: 'Cancel',
+      });
+      this.multiplayer?.sendDuelScore(ev.duelId, ev.game, res.duelScore);
+    });
+  }
+
+  _spawnRemoteBubble(ev, text, duration = 3.0) {
+    const rp = this.multiplayer?.getRemotePlayers().find((p) => p.id === ev.id);
+    const x = rp ? rp.x : ev.x;
+    const z = rp ? rp.z : ev.z;
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return;
+    const bid = `mp-${ev.id}`;
+    const existing = this.bubbles.find((b) => b.id === bid);
+    const entry = {
+      id: bid,
+      speaker: rp?.name || ev.name || 'Friend',
+      text: String(text).slice(0, 80),
+      kind: 'npc',
+      x,
+      y: 2.05,
+      z,
+      ttl: duration,
+    };
+    if (existing) Object.assign(existing, entry);
+    else this.bubbles.push(entry);
+  }
+
   handleRemoteEvent(ev) {
     if (!ev || !ev.kind) return;
     if (ev.kind === 'jukebox' && Number.isInteger(ev.trackIndex)) {
@@ -548,23 +782,116 @@ export class GameSimulation {
       const label = this.sound.getTrackLabel(JUKEBOX_TRACKS);
       this.hud.pushToast(`FRIEND PLAYED: ${label.toUpperCase()}`, 'default', 2.4);
     } else if (ev.kind === 'bubble' && ev.text) {
-      const rp = this.multiplayer?.getRemotePlayers().find((p) => p.id === ev.id);
-      if (rp) {
-        const bid = `mp-${ev.id}`;
-        const existing = this.bubbles.find((b) => b.id === bid);
-        const entry = {
-          id: bid,
-          speaker: rp.name || 'Friend',
-          text: String(ev.text).slice(0, 80),
-          kind: 'npc',
-          x: rp.x,
-          y: 2.05,
-          z: rp.z,
-          ttl: 3.0,
-        };
-        if (existing) Object.assign(existing, entry);
-        else this.bubbles.push(entry);
+      this._spawnRemoteBubble(ev, ev.text, 3.0);
+    } else if (ev.kind === 'emote' && ev.emote) {
+      const emote = getQuickEmote(ev.emote);
+      if (!emote) return;
+      this._spawnRemoteBubble(ev, emote.bubble, 2.8);
+      if (Number.isFinite(ev.x) && Number.isFinite(ev.z) && Math.hypot(this.playerPos.x - ev.x, this.playerPos.z - ev.z) < 7.5) {
+        if (emote.id === 'toast') this.sound.playGlassClink();
+        else if (emote.id !== 'dance') this.sound.playCheers();
       }
+    } else if (ev.kind === 'round_party') {
+      const who = String(ev.name || 'Friend').slice(0, 18);
+      this.sound.playCheers();
+      this.hud.pushToast(`${who.toUpperCase()} BOUGHT A ROUND! PARTY!`, 'legend', 3.4);
+      this._spawnRemoteBubble(ev, ev.partyKind === 'chacha' ? 'Chacha round! Gaumarjos!' : 'Round on me! Gaumarjos!', 3.2);
+      this.triggerBarRoundParty(null, {}, { remote: true, partyKind: ev.partyKind || 'round' });
+    } else if (ev.kind === 'duel_invite') {
+      const myId = this.multiplayer?.id;
+      const spec = getDuelGame(ev.game);
+      if (!spec) return;
+      if (ev.challengerId === myId) {
+        this.activeDuel = {
+          duelId: ev.duelId,
+          game: ev.game,
+          bet: ev.bet,
+          opponentId: ev.targetId,
+          opponentName: ev.targetName,
+          phase: 'pending_out',
+        };
+        this.hud.showDuelBanner({
+          kicker: `WAITING • ${spec.label.toUpperCase()}`,
+          text: `Invited ${ev.targetName} for ${ev.bet}₾`,
+          showAccept: false,
+          declineLabel: 'Cancel',
+        });
+      } else if (ev.targetId === myId) {
+        this.pendingInvite = ev;
+        this.sound.playUiTick();
+        this.hud.showDuelBanner({
+          kicker: 'PVP DUEL INVITE',
+          text: `${ev.challengerName} challenges you to ${spec.label} (${ev.bet}₾)`,
+          showAccept: true,
+          declineLabel: 'Decline',
+        });
+      }
+    } else if (ev.kind === 'duel_start') {
+      this._launchDuelMinigame(ev);
+    } else if (ev.kind === 'duel_progress') {
+      if (ev.submittedById !== this.multiplayer?.id) {
+        this.hud.pushToast(`${String(ev.submittedByName || 'OPPONENT').toUpperCase()} FINISHED!`, 'default', 2.2);
+      }
+    } else if (ev.kind === 'duel_result') {
+      const myId = this.multiplayer?.id;
+      const spec = getDuelGame(ev.game);
+      const isParticipant = ev.challengerId === myId || ev.targetId === myId;
+      if (this.activeDuel?.duelId === ev.duelId) {
+        this.activeDuel = null;
+        this.hud.hideDuelBanner?.();
+      }
+      if (this.pendingInvite?.duelId === ev.duelId) {
+        this.pendingInvite = null;
+        this.hud.hideDuelBanner?.();
+      }
+      if (isParticipant) {
+        const pay = computeDuelPayout({ bet: ev.bet, winnerId: ev.winnerId, playerId: myId });
+        this.cash = Math.max(0, this.cash + pay.delta);
+        if (pay.respectDelta) this.addRespect(pay.respectDelta);
+        const oppId = ev.challengerId === myId ? ev.targetId : ev.challengerId;
+        const myScore = ev.scores?.[myId] ?? '?';
+        const oppScore = ev.scores?.[oppId] ?? '?';
+        if (pay.outcome === 'win') {
+          this.sound.playCashDing();
+          this.sound.playCheers();
+          this.hud.pushToast(`DUEL WIN! +${ev.bet}₾ (${myScore} vs ${oppScore})`, 'legend', 3.6);
+        } else if (pay.outcome === 'draw') {
+          this.sound.playCheers();
+          this.hud.pushToast(`DUEL DRAW! 0₾ (${myScore} vs ${oppScore})`, 'success', 3.2);
+        } else {
+          this.sound.playNpcOof(0.95);
+          this.hud.pushToast(`DUEL LOSS! -${ev.bet}₾ (${myScore} vs ${oppScore})`, 'danger', 3.4);
+        }
+      } else if (spec) {
+        const msg = ev.isDraw
+          ? `${ev.challengerName} & ${ev.targetName} TIED AT ${spec.label.toUpperCase()}!`
+          : `${ev.winnerName} WON ${ev.bet}₾ IN ${spec.label.toUpperCase()}!`;
+        this.hud.pushToast(msg, 'default', 3.2);
+      }
+    } else if (ev.kind === 'duel_declined' || ev.kind === 'duel_cancelled') {
+      if (this.activeDuel?.duelId === ev.duelId) {
+        this.activeDuel = null;
+        this.hud.hideDuelBanner?.();
+      }
+      if (this.pendingInvite?.duelId === ev.duelId) {
+        this.pendingInvite = null;
+        this.hud.hideDuelBanner?.();
+      }
+      const msg =
+        ev.kind === 'duel_declined'
+          ? `${(ev.byName || 'OPPONENT').toUpperCase()} DECLINED DUEL`
+          : ev.reason === 'disconnect'
+            ? 'DUEL CANCELLED (PLAYER LEFT)'
+            : ev.reason === 'expired'
+              ? 'DUEL EXPIRED'
+              : 'DUEL CANCELLED';
+      this.hud.pushToast(msg, 'warning', 2.4);
+    } else if (ev.kind === 'duel_error') {
+      if (this.activeDuel && (ev.duelId === null || this.activeDuel.duelId === ev.duelId) && this.activeDuel.phase === 'pending_out') {
+        this.activeDuel = null;
+        this.hud.hideDuelBanner?.();
+      }
+      this.hud.pushToast(ev.error || 'DUEL FAILED', 'danger', 2.4);
     } else if (ev.kind === 'punch' && Number.isFinite(ev.x) && Number.isFinite(ev.z)) {
       const dist = Math.hypot(this.playerPos.x - ev.x, this.playerPos.z - ev.z);
       if (dist < 4.5) {
@@ -635,11 +962,21 @@ export class GameSimulation {
     }
 
     if (code === 'Escape') {
-      if (this.phase === 'menu') this.closeMenu();
+      if (this.hud.isEmoteWheelOpen?.()) this.hud.closeEmoteWheel();
+      else if (this.phase === 'menu') this.closeMenu();
       else if (this.phase === 'playing' && this.partyFx?.isPhotoMode?.()) this.setPhotoMode(false);
       else if (this.phase === 'playing') this.pauseGame();
       else if (this.phase === 'paused') this.resumeGame();
       return;
+    }
+
+    if (this.phase === 'playing' && this.hud.isEmoteWheelOpen?.() && code.startsWith('Digit')) {
+      const idx = Number(code.slice(5)) - 1;
+      if (idx >= 0 && idx < QUICK_EMOTES.length) {
+        this.hud.closeEmoteWheel();
+        this.triggerQuickEmote(QUICK_EMOTES[idx].id);
+        return;
+      }
     }
 
     if (this.phase === 'menu') {
@@ -664,6 +1001,8 @@ export class GameSimulation {
       this.togglePhotoMode();
     } else if ((code === 'KeyF' || code === 'Space') && !e.repeat) {
       this.drinkSip();
+    } else if (code === 'KeyB' && !e.repeat) {
+      this.hud.toggleEmoteWheel?.();
     } else if (code === 'KeyH' && !e.repeat) {
       this.waveTimer = 1.4;
       this.multiplayer?.sendEvent('wave', { x: this.playerPos.x, z: this.playerPos.z });
@@ -3326,7 +3665,7 @@ export class GameSimulation {
             npc_regular: 'OHHH, Kakheti fire! Careful, this bites!',
             npc_buddy: 'Legend! Drinks with the khachapuri!',
             npc_bouncer: 'Alright, Valeko... Gaumarjos.',
-          });
+          }, { partyKind: 'chacha' });
           this.closeMenu();
           if (this.buzz >= GAME_TUNING.wastedBuzz) this.triggerWastedSequence();
         },
@@ -3595,7 +3934,7 @@ export class GameSimulation {
           npc_regular: 'Valeko, legend! Cheers!',
           npc_buddy: 'That is how we do it in Batumi!',
           npc_bouncer: 'Heh... alright, one drink.',
-        });
+        }, { partyKind: 'house' });
         this.closeMenu();
       },
     });
@@ -3610,9 +3949,15 @@ export class GameSimulation {
   }
 
   // ---------- Whole-Bar Round Party (Gather, Drink & Dance) ----------
-  triggerBarRoundParty(sourceNpc = null, cheersLines = {}) {
+  triggerBarRoundParty(sourceNpc = null, cheersLines = {}, options = {}) {
     const PARTY_DURATION = 11.0;
     this.partyTimer = PARTY_DURATION;
+    if (!options.remote) {
+      this.multiplayer?.sendRoundParty(options.partyKind || 'round', {
+        x: this.playerPos.x,
+        z: this.playerPos.z,
+      });
+    }
     const movers = this.npcs.filter((n) => n.id !== 'npc_bartender');
     const count = Math.max(1, movers.length);
     const radius = 1.65;
@@ -3687,7 +4032,7 @@ export class GameSimulation {
     else this.bubbles.push(entry);
   }
 
-  spawnPlayerBubble(text, duration = 2.8) {
+  spawnPlayerBubble(text, duration = 2.8, { broadcast = true } = {}) {
     const id = 'player';
     const existing = this.bubbles.find((b) => b.id === id);
     const entry = {
@@ -3703,7 +4048,7 @@ export class GameSimulation {
     };
     if (existing) Object.assign(existing, entry);
     else this.bubbles.push(entry);
-    this.multiplayer?.sendEvent('bubble', { text });
+    if (broadcast) this.multiplayer?.sendEvent('bubble', { text });
   }
 
   // ---------- Main Update Loop ----------
@@ -4094,9 +4439,10 @@ export class GameSimulation {
       }
     }
 
-    // Drink, wave & punch timers
+    // Drink, wave, emote dance & punch timers
     if (this.drinkTimer > 0) this.drinkTimer = Math.max(0, this.drinkTimer - dt);
     if (this.waveTimer > 0) this.waveTimer = Math.max(0, this.waveTimer - dt);
+    if (this.emoteDanceTimer > 0) this.emoteDanceTimer = Math.max(0, this.emoteDanceTimer - dt);
     if (this.punchCooldown > 0) this.punchCooldown = Math.max(0, this.punchCooldown - dt);
     if (this.punchTimer > 0) {
       this.punchTimer = Math.max(0, this.punchTimer - dt);
@@ -4139,7 +4485,9 @@ export class GameSimulation {
       ? 'Sit'
       : bsNow?.blocking
         ? 'Block'
-        : animName;
+        : this.emoteDanceTimer > 0 && !this.isCrawling && this.punchTimer <= 0.04
+          ? 'Dance'
+          : animName;
     this.player.anim.play(animName, { fade: 0.18, timeScale: animSpeed });
     this.player.anim.update(dt);
     const drinkAlpha = this.drinkTimer > 0 ? Math.sin((this.drinkTimer / 1.05) * Math.PI) : 0;
@@ -4468,11 +4816,20 @@ export class GameSimulation {
   }
 
   _syncTransforms() {
-    const danceBob = this.dancingOnBar ? Math.abs(Math.sin(this.time * 7.8)) * 0.07 : 0;
-    const rootY = this.dancingOnBar ? BAR_TOP_Y + danceBob : 0;
+    const emoteDancing = this.emoteDanceTimer > 0 && !this.seatedSeat && !this.isCrawling && !this.dancingOnBar;
+    const danceBob = this.dancingOnBar
+      ? Math.abs(Math.sin(this.time * 7.8)) * 0.07
+      : emoteDancing
+        ? Math.abs(Math.sin(this.time * 7.8)) * 0.05
+        : 0;
+    const rootY = this.dancingOnBar ? BAR_TOP_Y + danceBob : danceBob;
     this.player.root.position.set(this.playerPos.x, rootY, this.playerPos.z);
     this.player.root.rotation.y = this.playerYaw + (this.player.modelOffset ?? 0);
-    if (!this.dancingOnBar) this.player.root.rotation.z = 0;
+    if (emoteDancing) {
+      this.player.root.rotation.z = Math.sin(this.time * 7.8) * 0.1;
+    } else if (!this.dancingOnBar) {
+      this.player.root.rotation.z = 0;
+    }
 
     for (const npc of this.npcs) {
       let partyY = 0;
