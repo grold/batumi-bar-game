@@ -25,6 +25,11 @@ import {
   transitionDuelState,
   validateDuelBet,
 } from './src/mp_social.js';
+import {
+  MAX_LEADERBOARD_ENTRIES,
+  mergeLeaderboardEntries,
+  sanitizeLeaderboardEntry,
+} from './src/progression.js';
 
 const HOST = '127.0.0.1';
 const rawPort = Number(process.env.MP_PORT || 5175);
@@ -41,6 +46,9 @@ const BROADCAST_INTERVAL_MS = 85; // ~12 Hz coalesced snapshots
 const HEARTBEAT_INTERVAL_MS = 25000;
 const CLIENT_IDLE_TIMEOUT_MS = 75000;
 const MAX_WRITABLE_QUEUE = 65536;
+const MAX_LEADERBOARD_BODY_BYTES = 2048;
+const LEADERBOARD_RATE_WINDOW_MS = 60_000;
+const LEADERBOARD_RATE_MAX_POSTS = 12;
 
 const ALLOWED_ANIMS = new Set([
   'Idle',
@@ -175,7 +183,7 @@ function publicPlayer(c) {
 
 export function startMultiplayerServer(portOverride, options = {}) {
   const listenPort =
-    Number.isInteger(portOverride) && portOverride > 0 && portOverride <= 65535
+    Number.isInteger(portOverride) && portOverride >= 0 && portOverride <= 65535
       ? portOverride
       : portOverride === 0
         ? 0
@@ -209,6 +217,89 @@ export function startMultiplayerServer(portOverride, options = {}) {
   let shuttingDown = false;
   const clients = new Map(); // id -> client
   const duels = new Map(); // duelId -> duelRecord
+  let leaderboard = [];
+  const leaderboardPostTimes = new Map(); // ip -> timestamps[]
+
+  function sendJsonHttp(res, statusCode, obj, extraHeaders = {}) {
+    res.writeHead(statusCode, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      ...extraHeaders,
+    });
+    res.end(JSON.stringify(obj));
+  }
+
+  function checkLeaderboardRateLimit(ip) {
+    const now = Date.now();
+    const cutoff = now - LEADERBOARD_RATE_WINDOW_MS;
+    if (leaderboardPostTimes.size > 500) {
+      for (const [k, times] of leaderboardPostTimes.entries()) {
+        const kept = times.filter((t) => t >= cutoff);
+        if (kept.length === 0) leaderboardPostTimes.delete(k);
+        else leaderboardPostTimes.set(k, kept);
+      }
+    }
+    const key = ip || 'unknown';
+    const times = leaderboardPostTimes.get(key) || [];
+    const kept = times.filter((t) => t >= cutoff);
+    if (kept.length >= LEADERBOARD_RATE_MAX_POSTS) {
+      leaderboardPostTimes.set(key, kept);
+      return false;
+    }
+    kept.push(now);
+    leaderboardPostTimes.set(key, kept);
+    return true;
+  }
+
+  function readJsonBody(req, maxBytes) {
+    const contentLength = Number(req.headers['content-length']);
+    if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+      const err = new Error('Payload too large');
+      err.statusCode = 413;
+      err.closeConnection = true;
+      return Promise.reject(err);
+    }
+    return new Promise((resolve, reject) => {
+      let total = 0;
+      const chunks = [];
+      let done = false;
+      req.on('data', (chunk) => {
+        if (done) return;
+        total += chunk.length;
+        if (total > maxBytes) {
+          done = true;
+          req.resume();
+          const err = new Error('Payload too large');
+          err.statusCode = 413;
+          err.closeConnection = true;
+          reject(err);
+          return;
+        }
+        chunks.push(chunk);
+      });
+      req.on('end', () => {
+        if (done) return;
+        done = true;
+        try {
+          const text = Buffer.concat(chunks, total).toString('utf8');
+          const parsed = JSON.parse(text);
+          resolve(parsed);
+        } catch {
+          const err = new Error('Invalid JSON');
+          err.statusCode = 400;
+          reject(err);
+        }
+      });
+      req.on('error', () => {
+        if (done) return;
+        done = true;
+        const err = new Error('Request error');
+        err.statusCode = 400;
+        reject(err);
+      });
+    });
+  }
 
   function sendRaw(client, frameBuf) {
     const sock = client.socket;
@@ -796,21 +887,48 @@ export function startMultiplayerServer(portOverride, options = {}) {
     }
 
     if (req.method === 'GET' && (pathname === '/api/mp/health' || pathname === '/api/mp/health/')) {
-      res.writeHead(200, {
-        'Content-Type': 'application/json; charset=utf-8',
-        'Cache-Control': 'no-store',
-        'X-Content-Type-Options': 'nosniff',
-      });
-      res.end(JSON.stringify({ ok: true, players: clients.size }));
+      sendJsonHttp(res, 200, { ok: true, players: clients.size });
       return;
     }
 
-    res.writeHead(404, {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-    });
-    res.end(JSON.stringify({ ok: false, error: 'Not found' }));
+    if (pathname === '/api/mp/leaderboard' || pathname === '/api/mp/leaderboard/') {
+      if (req.method === 'GET') {
+        const cleanEntries = leaderboard.map(({ isLocal: _ignored, ...rest }) => rest);
+        sendJsonHttp(res, 200, { ok: true, entries: cleanEntries });
+        return;
+      }
+      if (req.method === 'POST') {
+        const ip = req.socket?.remoteAddress || 'unknown';
+        if (!checkLeaderboardRateLimit(ip)) {
+          sendJsonHttp(res, 429, { ok: false, error: 'Too many submissions' }, { 'Retry-After': '60' });
+          return;
+        }
+        readJsonBody(req, MAX_LEADERBOARD_BODY_BYTES)
+          .then((body) => {
+            const entry = sanitizeLeaderboardEntry(body);
+            if (!entry) {
+              sendJsonHttp(res, 400, { ok: false, error: 'Invalid leaderboard entry' });
+              return;
+            }
+            entry.updatedAt = Date.now();
+            leaderboard = mergeLeaderboardEntries(entry, leaderboard, MAX_LEADERBOARD_ENTRIES).map(
+              ({ isLocal: _ignored, ...rest }) => rest
+            );
+            sendJsonHttp(res, 200, { ok: true, entry, entries: leaderboard });
+          })
+          .catch((err) => {
+            if (!res.writableEnded) {
+              const headers = err.closeConnection ? { Connection: 'close' } : {};
+              sendJsonHttp(res, err.statusCode || 400, { ok: false, error: err.message || 'Bad request' }, headers);
+            }
+          });
+        return;
+      }
+      sendJsonHttp(res, 405, { ok: false, error: 'Method not allowed' }, { Allow: 'GET, POST' });
+      return;
+    }
+
+    sendJsonHttp(res, 404, { ok: false, error: 'Not found' });
   });
 
   server.on('upgrade', (req, socket, head) => {

@@ -136,6 +136,21 @@ import {
   transitionDuelState,
   validateDuelBet,
 } from '../src/mp_social.js';
+import {
+  MAX_BEER_PONG_SCORE,
+  MAX_DARTS_SCORE,
+  STORAGE_KEY,
+  buildLocalLeaderboardEntry,
+  createDefaultProgression,
+  loadProgression,
+  mergeLeaderboardEntries,
+  purchaseCosmetic,
+  recordMiniGameScore,
+  sanitizePlayerName,
+  saveProgression,
+  syncCosmeticUnlocks,
+  toggleCosmetic,
+} from '../src/progression.js';
 import { startMultiplayerServer } from '../multiplayer-server.mjs';
 
 const GAME_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -1088,6 +1103,164 @@ async function checkMultiplayerWsIntegration() {
   }
 }
 
+function makeMemoryStorage(initial = {}) {
+  const map = new Map(Object.entries(initial));
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: (k) => map.delete(k),
+  };
+}
+
+function checkProgressionUnit() {
+  // Missing / throwing storage falls back cleanly
+  assert.deepEqual(loadProgression(null), createDefaultProgression());
+  const throwingStorage = {
+    getItem() {
+      throw new Error('blocked');
+    },
+    setItem() {
+      throw new Error('quota');
+    },
+  };
+  assert.deepEqual(loadProgression(throwingStorage), createDefaultProgression());
+  assert.equal(saveProgression(createDefaultProgression(), throwingStorage), false);
+
+  // Corrupted JSON & hostile/NaN/negative values clamp safely
+  const badStore = makeMemoryStorage({ [STORAGE_KEY]: '{not valid json' });
+  assert.deepEqual(loadProgression(badStore), createDefaultProgression());
+
+  const hostileStore = makeMemoryStorage({
+    [STORAGE_KEY]: JSON.stringify({
+      name: '  <script>alert(1)</script> \u0000 Batumi   Legend With A Very Long Name ',
+      cash: -50,
+      respect: Number.POSITIVE_INFINITY,
+      highScores: { darts: 9999, beerPong: 12, armWrestling: -5 },
+      unlockedCosmetics: ['sunglasses', 'fakeItem', 'sunglasses'],
+      equippedCosmetics: ['papakha', 'sunglasses', 'fakeItem'],
+    }),
+  });
+  const loaded = loadProgression(hostileStore);
+  assert.equal(loaded.cash, 0);
+  assert.equal(loaded.respect, 0);
+  assert.ok(!loaded.name.includes('<') && !loaded.name.includes('>'));
+  assert.ok(loaded.name.length <= 20);
+  assert.equal(loaded.highScores.darts, MAX_DARTS_SCORE);
+  assert.equal(loaded.highScores.beerPong, MAX_BEER_PONG_SCORE);
+  assert.equal(loaded.highScores.armWrestling, 0);
+  assert.deepEqual(loaded.unlockedCosmetics, ['sunglasses']);
+  // Locked item 'papakha' must be stripped from equipped
+  assert.deepEqual(loaded.equippedCosmetics, ['sunglasses']);
+
+  // Name sanitizer strips HTML tags, control chars, collapses whitespace, falls back
+  assert.equal(sanitizePlayerName('<b></b>\u0007   '), 'Valeko');
+  assert.equal(sanitizePlayerName('  <img src=x>Niko\t\tK  '), 'Niko K');
+  assert.equal(sanitizePlayerName(12345), 'Valeko');
+
+  // Cosmetic unlock, purchase, and toggle
+  let st = createDefaultProgression({ cash: 100, respect: 0 });
+  assert.equal(toggleCosmetic(st, 'sunglasses').ok, false);
+  const bought = purchaseCosmetic(st, 'sunglasses');
+  assert.equal(bought.ok, true);
+  assert.equal(bought.state.cash, 65);
+  assert.ok(bought.state.unlockedCosmetics.includes('sunglasses'));
+  assert.ok(bought.state.equippedCosmetics.includes('sunglasses'));
+  const toggledOff = toggleCosmetic(bought.state, 'sunglasses');
+  assert.equal(toggledOff.ok, true);
+  assert.equal(toggledOff.equipped, false);
+  assert.equal(toggledOff.state.equippedCosmetics.includes('sunglasses'), false);
+  const unlockedByRep = syncCosmeticUnlocks({ ...toggledOff.state, respect: 145 });
+  assert.deepEqual(unlockedByRep.newlyUnlocked.sort(), ['goldenMug', 'papakha']);
+
+  // Mini-game high scores only increase and clamp
+  let scored = recordMiniGameScore(st, 'darts', 120);
+  assert.equal(scored.updated, true);
+  assert.equal(scored.value, 120);
+  const lower = recordMiniGameScore(scored.state, 'darts', 45);
+  assert.equal(lower.updated, false);
+  assert.equal(lower.value, 120);
+
+  // Storage round-trip
+  const mem = makeMemoryStorage();
+  assert.equal(saveProgression(scored.state, mem), true);
+  assert.equal(loadProgression(mem).highScores.darts, 120);
+
+  // Leaderboard sanitization, dedupe, sort, and bounds
+  const local = buildLocalLeaderboardEntry({ name: 'Valeko', respect: 80, cash: 55, highScores: { darts: 90, beerPong: 2, armWrestling: 30 } });
+  const remotes = [
+    { name: '<b>Nino</b>', respect: 120, cash: 200, highScores: { darts: 180, beerPong: 4, armWrestling: 40 } },
+    { name: 'valeko', respect: 60, cash: 10, highScores: { darts: 40, beerPong: 1, armWrestling: 10 } },
+    { name: 'bad', respect: 'nope' },
+    ...Array.from({ length: 15 }, (_, i) => ({ name: `Reg${i}`, respect: i * 5, cash: 50, highScores: {} })),
+  ];
+  const merged = mergeLeaderboardEntries(local, remotes, 10);
+  assert.equal(merged.length, 10);
+  assert.equal(merged[0].name, 'Nino');
+  assert.equal(merged[0].isLocal, false);
+  assert.equal(merged[1].name, 'Valeko');
+  assert.equal(merged[1].isLocal, true);
+  assert.equal(merged.filter((e) => e.name.toLowerCase() === 'valeko').length, 1);
+  console.log('[ok] progression persistence, sanitization, cosmetics & leaderboard unit tests');
+}
+
+async function checkMultiplayerLeaderboardEndpoint() {
+  const mp = startMultiplayerServer(0);
+  try {
+    await new Promise((resolve, reject) => {
+      mp.server.once('listening', resolve);
+      mp.server.once('error', reject);
+    });
+    const { port } = mp.server.address();
+    assert.notEqual(port, 5175, 'ephemeral test server must not bind live port 5175');
+    const base = `http://127.0.0.1:${port}/api/mp/leaderboard`;
+
+    const emptyRes = await fetch(base);
+    assert.equal(emptyRes.status, 200);
+    const emptyJson = await emptyRes.json();
+    assert.equal(emptyJson.ok, true);
+    assert.deepEqual(emptyJson.entries, []);
+
+    const badRes = await fetch(base, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Ghost' }),
+    });
+    assert.equal(badRes.status, 400);
+
+    const postRes = await fetch(base, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: '<script>x</script>Levan',
+        respect: 150,
+        cash: 320,
+        highScores: { darts: 999, beerPong: 9, armWrestling: 42 },
+      }),
+    });
+    assert.equal(postRes.status, 200);
+    const postJson = await postRes.json();
+    assert.equal(postJson.ok, true);
+    assert.equal(postJson.entry.name, 'xLevan');
+    assert.equal(postJson.entry.highScores.darts, MAX_DARTS_SCORE);
+    assert.equal(postJson.entry.highScores.beerPong, MAX_BEER_PONG_SCORE);
+    assert.equal(postJson.entries.length, 1);
+
+    const bigRes = await fetch(base, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Big', respect: 1, pad: 'a'.repeat(3000) }),
+    });
+    assert.equal(bigRes.status, 413);
+
+    const methodRes = await fetch(base, { method: 'DELETE' });
+    assert.equal(methodRes.status, 405);
+
+    console.log('[ok] multiplayer-server leaderboard GET/POST validation, bounds & size limit');
+  } finally {
+    await mp.shutdown();
+  }
+}
+
 function pw(...pwArgs) {
   return execFileSync('playwright-cli', [`-s=${SESSION}`, ...pwArgs], {
     encoding: 'utf8',
@@ -1159,6 +1332,7 @@ async function runSmokeTest() {
     assert.equal(info.barIsFallback, false, 'bar_interior.glb fell back to procedural box');
     assert.equal(info.playerIsFallback, false, 'player.glb fell back to procedural rig');
     assert.equal(info.playerHasSocket, true, 'player missing hand/drink socket');
+    assert.equal(info.cosmeticsBone, 'Head', `expected cosmetics attached to Head bone, got '${info.cosmeticsBone}'`);
     for (const clip of REQUIRED_PLAYER_CLIPS) {
       assert.ok(info.playerClips.includes(clip), `player missing animation clip: ${clip}`);
     }
@@ -1241,6 +1415,42 @@ async function runSmokeTest() {
     assert.equal(afterExit.hasClass, false, 'photo-mode class should be removed on Esc');
     assert.notEqual(afterExit.hudDisplay, 'none', '#hud should be restored on exiting Photo Mode');
     console.log('[ok] Photo Mode toggled via P, hid HUD, exited cleanly on Esc');
+    // VIP Regulars & Wardrobe panel: buy sunglasses & papakha, check persistence across reload
+    pwEval("document.querySelector('#vip-pill').click()");
+    await new Promise((r) => setTimeout(r, 250));
+    const vipVisible = pwEval("!document.querySelector('#vip-backdrop').classList.contains('hidden')");
+    assert.equal(vipVisible, true, 'VIP panel failed to open');
+    pwScreenshot(path.join(shotsDir, '03_vip_panel.png'));
+
+    pwEval("document.querySelector('[data-cosmetic-id=\"sunglasses\"]').click()");
+    pwEval("document.querySelector('[data-cosmetic-id=\"papakha\"]').click()");
+    await new Promise((r) => setTimeout(r, 200));
+    const afterEquip = pwEval('window.__pintaState()');
+    assert.equal(afterEquip.cash, 10, `expected 10₾ after buying shades (35) + papakha (75), got ${afterEquip.cash}`);
+    assert.equal(afterEquip.cosmetics?.sunglassesVisible, true, 'sunglasses should be visible after purchase');
+    assert.equal(afterEquip.cosmetics?.papakhaVisible, true, 'papakha should be visible after purchase');
+
+    pw('press', 'Escape');
+    await new Promise((r) => setTimeout(r, 200));
+    const vipClosed = pwEval("document.querySelector('#vip-backdrop').classList.contains('hidden')");
+    assert.equal(vipClosed, true, 'Escape should close VIP panel');
+
+    // Orbit camera to front-3/4 view to inspect Sunglasses & Papakha alignment on Valeko
+    pw('keydown', 'KeyQ');
+    await new Promise((r) => setTimeout(r, 1450));
+    pw('keyup', 'KeyQ');
+    await new Promise((r) => setTimeout(r, 200));
+    pwScreenshot(path.join(shotsDir, '04_cosmetics_front.png'));
+
+    // Verify localStorage persistence across full page reload
+    pw('goto', url);
+    await waitForApp();
+    await new Promise((r) => setTimeout(r, 400));
+    const afterReload = pwEval('window.__pintaState()');
+    assert.equal(afterReload.cash, 10, `cash did not persist across reload (got ${afterReload.cash})`);
+    assert.ok(afterReload.equippedCosmetics.includes('sunglasses'), 'sunglasses did not persist across reload');
+    assert.ok(afterReload.equippedCosmetics.includes('papakha'), 'papakha did not persist across reload');
+    pwScreenshot(path.join(shotsDir, '05_title_cosmetics.png'));
 
     const consoleOut = pw('console', 'error');
     const errorsMatch = consoleOut.match(/Errors:\s*(\d+)/);
@@ -1268,6 +1478,8 @@ checkKaraoke();
 checkSupraMode();
 checkMpSocial();
 await checkMultiplayerWsIntegration();
+checkProgressionUnit();
+await checkMultiplayerLeaderboardEndpoint();
 if (!staticOnly) {
   await runSmokeTest();
 }

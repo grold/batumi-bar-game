@@ -82,6 +82,16 @@ import {
   isSupraBooth,
   startSupra,
 } from './supra.js';
+import {
+  getCosmeticDef,
+  loadProgression,
+  purchaseCosmetic,
+  recordMiniGameScore,
+  sanitizePlayerName,
+  saveProgression,
+  syncCosmeticUnlocks,
+  toggleCosmetic as toggleCosmeticState,
+} from './progression.js';
 
 function angleLerp(current, target, alpha) {
   let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -114,6 +124,8 @@ export class GameSimulation {
     multiplayer = null,
     touch = null,
     partyFx = null,
+    progression = null,
+    cosmetics = null,
   }) {
     this.layout = layout;
     this.player = player; // { root, handSocket, height, anim, isFallback, modelOffset }
@@ -138,6 +150,9 @@ export class GameSimulation {
     this.partyFx = partyFx;
     this.atmosphereScheduler = createAtmosphereScheduler();
     this.atmosphereState = this.atmosphereScheduler.getState();
+    this.progression = progression || loadProgression();
+    this.cosmetics = cosmetics;
+    this.cosmetics?.applyEquipped(this.progression.equippedCosmetics);
     this.seatedSeat = null;
     this.dancingOnBar = false;
     this.barDanceHeatToast = false;
@@ -170,17 +185,19 @@ export class GameSimulation {
     this.cameraPitch = 0.13; // cozy indoor over-shoulder angle beneath pendant lamps
     this.titleOrbitAngle = 0.35;
 
-    this.cash = GAME_TUNING.startCash;
+    this.cash = this.progression.cash;
     this.bankBalance = ATM_START_BALANCE;
-    this.respect = 0;
+    this.respect = this.progression.respect;
     this.buzz = 0; // 0..100
     this.hangover = 0; // 0..100 (after waking up on Batumi Boulevard!)
     this.wastingTimer = 0;
     this.heat = 0; // 0..5.0 (Wanted/Trouble stars)
     this.peakStars = 0;
     this.pintsOrdered = 0;
-    this.legendReached = false;
+    this.legendReached = this.respect >= GAME_TUNING.legendRespect;
     this.lastCoolTime = 0;
+    this._lastSavedCash = Math.round(this.cash);
+    this._lastSavedRespect = Math.round(this.respect);
 
     // Held beer state
     this.heldDrink = null; // { id, name, sipsLeft, maxSips, buzzPerSip, respectPerSip, liquidColor, starsDelta, isWater, instance }
@@ -235,6 +252,11 @@ export class GameSimulation {
       cash: this.cash,
       bankBalance: this.bankBalance,
       respect: Math.round(this.respect),
+      highScores: { ...this.progression.highScores },
+      unlockedCosmetics: [...this.progression.unlockedCosmetics],
+      equippedCosmetics: [...this.progression.equippedCosmetics],
+      cosmetics: this.cosmetics ? this.cosmetics.getStatus() : null,
+      playerName: this.progression.name,
       buzz: Number(this.buzz.toFixed(1)),
       hangover: Number(this.hangover.toFixed(1)),
       hp: Math.round(bs ? bs.health : 100),
@@ -335,9 +357,9 @@ export class GameSimulation {
     this.playerYaw = this.layout.spawn.yaw || 0;
     this.cameraYaw = this.layout.spawn.yaw || 0;
     this.cameraPitch = 0.13;
-    this.cash = GAME_TUNING.startCash;
+    this.cash = this.progression.cash;
     this.bankBalance = ATM_START_BALANCE;
-    this.respect = 0;
+    this.respect = this.progression.respect;
     this.buzz = 0;
     this.hangover = 0;
     this.wastingTimer = 0;
@@ -355,7 +377,9 @@ export class GameSimulation {
     resetRagdollPose(this.player);
     this.peakStars = 0;
     this.pintsOrdered = 0;
-    this.legendReached = false;
+    this.legendReached = this.respect >= GAME_TUNING.legendRespect;
+    this.cosmetics?.applyEquipped(this.progression.equippedCosmetics);
+    this._syncProgression(true);
     this.drinkTimer = 0;
     this.waveTimer = 0;
     this.emoteDanceTimer = 0;
@@ -941,6 +965,13 @@ export class GameSimulation {
     }
     this.sound.unlock();
 
+    if (this.hud.isVipOpen?.()) {
+      if (code === 'Escape') {
+        e.preventDefault();
+        this.hud.closeVipPanel();
+      }
+      return;
+    }
     if (this.minigames?.isOpen() || this.karaoke?.isOpen() || this.supraOverlay?.isOpen()) return;
     if (this.phase === 'wasting') return;
 
@@ -1125,7 +1156,7 @@ export class GameSimulation {
   }
 
   handleMouseMove(dx, dy) {
-    if (this.phase !== 'playing' || this.minigames?.isOpen() || this.karaoke?.isOpen()) return;
+    if (this.phase !== 'playing' || this.minigames?.isOpen() || this.karaoke?.isOpen() || this.hud.isVipOpen?.()) return;
     const sens = 0.0046;
     this.cameraYaw -= dx * sens;
     this.cameraPitch = THREE.MathUtils.clamp(this.cameraPitch + dy * sens * 0.65, 0.04, 0.42);
@@ -1238,6 +1269,7 @@ export class GameSimulation {
         parent.add(inst.mesh);
       }
       inst.setFillRatio(drinkState.sipsLeft / drinkState.maxSips);
+      this.cosmetics?.syncHeldDrink(inst.mesh, beer.id === 'flight');
       drinkState.instance = inst;
       drinkState.needsAlign = false;
     });
@@ -1828,7 +1860,7 @@ export class GameSimulation {
     });
   }
 
-  _runMinigamePromise(promise, { label = 'GAME', npc = null, bonusClearStars = 0 } = {}) {
+  _runMinigamePromise(promise, { label = 'GAME', npc = null, bonusClearStars = 0, scoreGame = null } = {}) {
     if (document.pointerLockElement) document.exitPointerLock?.();
     this.keys.clear();
     this.phase = 'playing';
@@ -1837,6 +1869,15 @@ export class GameSimulation {
       if (!res || res.cancelled) return;
       this.cash = Math.max(0, this.cash + (res.payout || 0));
       if (res.respectDelta) this.addRespect(res.respectDelta);
+      if (scoreGame && Number.isFinite(res.score)) {
+        const rec = recordMiniGameScore(this.progression, scoreGame, res.score);
+        if (rec.updated) {
+          this.progression = rec.state;
+          this._syncProgression(true);
+          this.hud.pushToast(`NEW ${label} RECORD: ${rec.value}!`, 'legend', 3.0);
+        }
+      }
+      this._syncProgression();
       if (res.won) {
         this.sound.playCashDing();
         this.sound.playCheers();
@@ -2012,6 +2053,7 @@ export class GameSimulation {
           this._runMinigamePromise(p, {
             label: isDarts ? 'DARTS' : 'BEER PONG',
             npc: buddy,
+            scoreGame: isDarts ? 'darts' : 'beerPong',
           });
         },
       })),
@@ -3772,6 +3814,7 @@ export class GameSimulation {
                     label: 'VS BORIS',
                     npc,
                     bonusClearStars: 1.5,
+                    scoreGame: 'armWrestling',
                   });
                 },
               },
@@ -3863,7 +3906,7 @@ export class GameSimulation {
                 bet: 15,
                 buzz: this.buzz,
               });
-              this._runMinigamePromise(p, { label: 'VS ALEXEY', npc });
+              this._runMinigamePromise(p, { label: 'VS ALEXEY', npc, scoreGame: 'armWrestling' });
             },
           });
         }
@@ -3895,7 +3938,7 @@ export class GameSimulation {
               bet: 25,
               buzz: this.buzz,
             });
-            this._runMinigamePromise(p, { label: 'VS IGOR', npc });
+            this._runMinigamePromise(p, { label: 'VS IGOR', npc, scoreGame: 'armWrestling' });
           },
         });
       }
@@ -4125,7 +4168,7 @@ export class GameSimulation {
       return;
     }
 
-    if (this.phase === 'playing' && !this.minigames?.isOpen() && !this.karaoke?.isOpen()) {
+    if (this.phase === 'playing' && !this.minigames?.isOpen() && !this.karaoke?.isOpen() && !this.hud.isVipOpen?.()) {
       if (this.supraOverlay?.isOpen()) {
         if (this.bouncerChasing || this.brawl?.getState()?.activeFighters?.length > 0) {
           this._cancelSupra('brawl');
@@ -4155,6 +4198,7 @@ export class GameSimulation {
         npc.actor.anim.update(dt * (this.phase === 'wasted' || this.phase === 'busted' ? 0.2 : 0.6));
       }
     }
+    this._syncProgression();
 
     if (this.phase === 'playing' || this.phase === 'menu') {
       const allowPopups = shouldEmitEventPopup({
@@ -4986,6 +5030,84 @@ export class GameSimulation {
       tvPos: DEFAULT_TV_POS,
       dt,
     });
+  }
+
+  _syncProgression(force = false) {
+    const cashInt = Math.max(0, Math.round(this.cash));
+    const respectInt = Math.max(0, Math.round(this.respect));
+    if (!force && cashInt === this._lastSavedCash && respectInt === this._lastSavedRespect) {
+      return;
+    }
+    this._lastSavedCash = cashInt;
+    this._lastSavedRespect = respectInt;
+    const { state, newlyUnlocked } = syncCosmeticUnlocks({
+      ...this.progression,
+      cash: cashInt,
+      respect: respectInt,
+    });
+    this.progression = state;
+    if (newlyUnlocked.length > 0) {
+      this.sound.playCheers();
+      for (const id of newlyUnlocked) {
+        const def = getCosmeticDef(id);
+        if (def) {
+          this.hud.pushToast(`UNLOCKED: ${def.name.toUpperCase()}!`, 'legend', 3.4);
+        }
+      }
+    }
+    saveProgression(this.progression);
+    this.hud.refreshVipIfOpen?.();
+  }
+
+  getProgression() {
+    return {
+      ...this.progression,
+      cash: Math.max(0, Math.round(this.cash)),
+      respect: Math.max(0, Math.round(this.respect)),
+      highScores: { ...this.progression.highScores },
+      unlockedCosmetics: [...this.progression.unlockedCosmetics],
+      equippedCosmetics: [...this.progression.equippedCosmetics],
+    };
+  }
+
+  setPlayerName(rawName) {
+    const name = sanitizePlayerName(rawName, this.progression.name);
+    this.progression = { ...this.progression, name };
+    this.multiplayer?.setLocalName(name);
+    this._syncProgression(true);
+    return name;
+  }
+
+  buyCosmetic(id) {
+    this._syncProgression(true);
+    const res = purchaseCosmetic(this.progression, id);
+    if (!res.ok) return res;
+    this.progression = res.state;
+    this.cash = res.state.cash;
+    this._lastSavedCash = Math.round(this.cash);
+    this.cosmetics?.applyEquipped(this.progression.equippedCosmetics);
+    if (this.heldDrink?.instance?.mesh) {
+      this.cosmetics?.syncHeldDrink(this.heldDrink.instance.mesh, this.heldDrink.id === 'flight');
+    }
+    saveProgression(this.progression);
+    this.sound.playCashDing();
+    this.sound.playCheers();
+    const def = getCosmeticDef(id);
+    if (def) this.hud.pushToast(`EQUIPPED ${def.name.toUpperCase()}!`, 'success', 2.6);
+    return res;
+  }
+
+  toggleCosmetic(id) {
+    const res = toggleCosmeticState(this.progression, id);
+    if (!res.ok) return res;
+    this.progression = res.state;
+    this.cosmetics?.applyEquipped(this.progression.equippedCosmetics);
+    if (this.heldDrink?.instance?.mesh) {
+      this.cosmetics?.syncHeldDrink(this.heldDrink.instance.mesh, this.heldDrink.id === 'flight');
+    }
+    saveProgression(this.progression);
+    this.sound.playUiTick();
+    return res;
   }
 
   _getZoneLabel() {

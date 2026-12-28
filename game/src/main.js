@@ -16,6 +16,7 @@ import { buildSupraProps, createSupraOverlay } from './supra.js';
 import { buildBatumiBoulevard } from './boulevard.js';
 import { BrawlSystem } from './brawl.js';
 import { BEER_MENU, DEFAULT_LAYOUT } from './config.js';
+import { createCosmeticsController } from './cosmetics.js';
 import { GameSimulation } from './gameplay.js';
 import { HudController } from './hud.js';
 import { DEFAULT_LOAD_WEIGHTS, createLoadingTracker } from './loading.js';
@@ -26,6 +27,7 @@ import { MinigameManager } from './minigames.js';
 import { MultiplayerClient } from './multiplayer.js';
 import { attachNpcProps } from './npc_props.js';
 import { createPartyFx } from './party_fx.js';
+import { loadProgression } from './progression.js';
 import { TouchControls } from './touch_controls.js';
 
 const NPC_FALLBACKS = {
@@ -163,9 +165,56 @@ async function boot() {
   const sound = new SoundEngine();
   const minigames = new MinigameManager(document.getElementById('game-root'), sound);
   const karaoke = new KaraokeOverlay(document.getElementById('game-root'), sound);
+  const progression = loadProgression();
 
   let sim = null;
   let multiplayer = null;
+
+  async function syncRemoteLeaderboard(hudRef) {
+    if (!multiplayer?.connected || !sim) {
+      hudRef.setVipLeaderboard([], false);
+      return;
+    }
+    const prog = sim.getProgression();
+    const payload = {
+      name: prog.name,
+      respect: prog.respect,
+      cash: prog.cash,
+      highScores: prog.highScores,
+      updatedAt: prog.updatedAt,
+    };
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 2000) : null;
+    try {
+      const postRes = await fetch('./api/mp/leaderboard', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: ctrl?.signal,
+      });
+      if (postRes.ok) {
+        const data = await postRes.json();
+        if (data?.ok && Array.isArray(data.entries)) {
+          hudRef.setVipLeaderboard(data.entries, true);
+          return;
+        }
+      }
+      const getRes = await fetch('./api/mp/leaderboard', { signal: ctrl?.signal });
+      if (getRes.ok) {
+        const data = await getRes.json();
+        if (data?.ok && Array.isArray(data.entries)) {
+          hudRef.setVipLeaderboard(data.entries, true);
+          return;
+        }
+      }
+    } catch {
+      // Offline or proxy unreachable: degrade cleanly to local-only leaderboard
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    hudRef.setVipLeaderboard([], false);
+  }
+
   const hud = new HudController({
     onPlay: () => {
       if (!bootReady) return;
@@ -188,13 +237,40 @@ async function boot() {
     onDuelDecline: () => sim?.declineOrCancelDuel(),
     onEditName: () => {
       sim?.keys.clear();
-      const cur = multiplayer?.getLocalName() || 'Valeko';
-      const next = window.prompt('Nickname (max 18 chars):', cur);
-      if (next !== null && multiplayer) {
-        multiplayer.setLocalName(next);
-        hud.setMultiplayerStatus(multiplayer.getStatus());
+      const cur = sim?.getProgression()?.name || multiplayer?.getLocalName() || 'Valeko';
+      const next = window.prompt('Nickname (max 20 chars):', cur);
+      if (next !== null && sim) {
+        sim.setPlayerName(next);
+        if (multiplayer) hud.setMultiplayerStatus(multiplayer.getStatus());
       }
     },
+    onOpenVip: () => {
+      if (!sim) return;
+      if (document.pointerLockElement) document.exitPointerLock?.();
+      sim.keys.clear();
+      sim.setBlocking(false);
+      hud.openVipPanel(sim.getProgression(), {
+        remoteEntries: [],
+        remoteOnline: Boolean(multiplayer?.connected),
+      });
+      syncRemoteLeaderboard(hud);
+    },
+    onCloseVip: () => {
+      sim?.keys.clear();
+    },
+    onVipSaveName: (rawName) => {
+      if (!sim) return '';
+      const saved = sim.setPlayerName(rawName);
+      if (multiplayer) hud.setMultiplayerStatus(multiplayer.getStatus());
+      syncRemoteLeaderboard(hud);
+      return saved;
+    },
+    onVipBuyCosmetic: (id) => {
+      const res = sim?.buyCosmetic(id);
+      if (res?.ok) syncRemoteLeaderboard(hud);
+    },
+    onVipToggleCosmetic: (id) => sim?.toggleCosmetic(id),
+    getVipSnapshot: () => sim?.getProgression() || null,
   });
 
   // Load layout & models in parallel
@@ -298,12 +374,14 @@ async function boot() {
   const boulevard = buildBatumiBoulevard(scene);
 
   multiplayer = new MultiplayerClient(scene, {
-    name: 'Valeko',
+    name: progression.name,
     onEvent: (ev) => sim?.handleRemoteEvent(ev),
     onStatusChange: (st) => hud.setMultiplayerStatus(st),
   });
   hud.setMultiplayerStatus(multiplayer.getStatus());
   multiplayer.connect();
+
+  const cosmetics = createCosmeticsController(playerActor);
 
   const touch = new TouchControls(document.getElementById('game-root'), {
     onInteract: () => sim?.triggerInteract(),
@@ -342,6 +420,8 @@ async function boot() {
     multiplayer,
     touch,
     partyFx,
+    progression,
+    cosmetics,
   });
 
   // Debug/verify metadata builder (exposed once initial frames finish rendering)
@@ -353,6 +433,7 @@ async function boot() {
       playerHasSocket: playerActor.hasDrinkSocket,
       playerHeight: Number((playerActor.height || 0).toFixed(3)),
       playerClips: Object.keys(playerActor.anim.actions || {}),
+      cosmeticsBone: cosmetics.getStatus().bone,
       tvFound: mediaScreens.tvFound,
       getRenderStats: () => ({
         calls: renderer.info.render.calls,
@@ -385,7 +466,7 @@ async function boot() {
 
   // Mouse drag OR click-to-toggle Pointer Lock on canvas
   canvas.addEventListener('mousedown', (e) => {
-    if (sim.phase !== 'playing' || minigames.isOpen() || karaoke.isOpen() || supraOverlay.isOpen()) return;
+    if (sim.phase !== 'playing' || minigames.isOpen() || karaoke.isOpen() || supraOverlay.isOpen() || hud.isVipOpen()) return;
     sound.unlock();
     sim.isDragging = true;
     sim.lastPointerX = e.clientX;
@@ -400,7 +481,7 @@ async function boot() {
   });
 
   window.addEventListener('mousemove', (e) => {
-    if (minigames.isOpen() || karaoke.isOpen() || supraOverlay.isOpen()) return;
+    if (minigames.isOpen() || karaoke.isOpen() || supraOverlay.isOpen() || hud.isVipOpen()) return;
     if (document.pointerLockElement === canvas) {
       sim.handleMouseMove(e.movementX || 0, e.movementY || 0);
       return;
@@ -414,7 +495,7 @@ async function boot() {
   });
 
   canvas.addEventListener('dblclick', () => {
-    if (sim.phase !== 'playing' || minigames.isOpen() || karaoke.isOpen() || supraOverlay.isOpen()) return;
+    if (sim.phase !== 'playing' || minigames.isOpen() || karaoke.isOpen() || supraOverlay.isOpen() || hud.isVipOpen()) return;
     if (document.pointerLockElement === canvas) {
       document.exitPointerLock?.();
     } else {
@@ -479,7 +560,7 @@ async function boot() {
     );
     npcProps.update(tSec, npcs);
     multiplayer.update(dt, tSec);
-    touch.setGameplayActive(sim.phase === 'playing' && !minigames.isOpen() && !karaoke.isOpen() || supraOverlay.isOpen());
+    touch.setGameplayActive(sim.phase === 'playing' && !minigames.isOpen() && !karaoke.isOpen() && !supraOverlay.isOpen() && !hud.isVipOpen());
     touch.setInteractHint(sim.activePrompt?.label || '');
     // Soften indoor fog automatically when stepping onto the Batumi Boulevard terrace
     const outside = boulevard.isOutside(sim.playerPos);

@@ -34,7 +34,7 @@
             <span id="phase-badge">SUNSET</span>
             <span id="track-badge">♪ WARM BAR JAZZ</span>
           </div>
-          <div id="mp-pill-row">
+          <div id="mp-pill-row" class="top-left-pills">
             <button id="mp-pill" type="button" title="Click to set your nickname">
               <span class="mp-dot"></span>
               <span id="mp-text">SOLO • Valeko</span>
@@ -45,6 +45,10 @@
             </button>
             <button id="mp-duel-btn" class="mp-action-pill duel hidden" type="button" title="Challenge a friend to a PvP duel">
               <span>⚔ DUEL</span>
+            </button>
+            <button id="vip-pill" type="button" title="VIP Regulars & Wardrobe">
+              <span aria-hidden="true">★</span>
+              <span>VIP / WARDROBE</span>
             </button>
           </div>
         </div>
@@ -262,7 +266,78 @@
           <div class="pause-actions">
             <button id="resume-btn" type="button" class="btn-primary">RESUME</button>
             <button id="pause-photo-btn" type="button" class="btn-secondary">PHOTO MODE (P)</button>
+            <button id="pause-vip-btn" type="button" class="btn-secondary">VIP &amp; WARDROBE</button>
             <button id="pause-restart-btn" type="button" class="btn-secondary">RESTART</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- VIP Bar Regulars & Wardrobe Overlay -->
+      <div id="vip-backdrop" class="hidden" role="dialog" aria-modal="true" aria-labelledby="vip-title">
+        <div id="vip-panel">
+          <div class="menu-header">
+            <div>
+              <div class="menu-kicker">PERSISTENT BAR TAB • ბათუმი</div>
+              <h2 id="vip-title">VIP Regulars &amp; Wardrobe</h2>
+            </div>
+            <button id="vip-close" type="button" aria-label="Close VIP panel (Esc)">✕</button>
+          </div>
+
+          <div class="vip-profile-row">
+            <label class="vip-name-label" for="vip-name-input">NAME</label>
+            <input id="vip-name-input" type="text" maxlength="20" autocomplete="off" spellcheck="false" />
+            <button id="vip-name-save" type="button" class="vip-mini-btn">SAVE</button>
+            <div class="vip-wallet">
+              <span id="vip-cash">120₾</span>
+              <span id="vip-respect">0 REP</span>
+            </div>
+          </div>
+
+          <div class="vip-section-label">PERSONAL BESTS</div>
+          <div class="vip-scores-grid">
+            <div class="vip-score-chip">
+              <span>Darts</span>
+              <strong id="vip-score-darts">0</strong>
+              <small>pts</small>
+            </div>
+            <div class="vip-score-chip">
+              <span>Beer Pong</span>
+              <strong id="vip-score-pong">0/4</strong>
+              <small>cups</small>
+            </div>
+            <div class="vip-score-chip">
+              <span>Arm-Wrestle</span>
+              <strong id="vip-score-arm">0</strong>
+              <small>taps</small>
+            </div>
+          </div>
+
+          <div class="vip-section-label">VALEKO WARDROBE</div>
+          <div id="vip-cosmetics" class="vip-cosmetics-list"></div>
+
+          <div class="vip-lb-header">
+            <span class="vip-section-label">VIP BAR REGULARS</span>
+            <span id="vip-lb-status" class="vip-lb-status">LOCAL ONLY</span>
+          </div>
+          <div class="vip-lb-wrap">
+            <table class="vip-lb-table" aria-label="VIP Bar Regulars leaderboard">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Regular</th>
+                  <th>Rep</th>
+                  <th>Darts</th>
+                  <th>Pong</th>
+                  <th>Arm</th>
+                  <th>₾</th>
+                </tr>
+              </thead>
+              <tbody id="vip-lb-body"></tbody>
+            </table>
+          </div>
+          <div class="menu-footer">
+            <span>Auto-saved locally</span>
+            <span><kbd>Esc</kbd> Close</span>
           </div>
         </div>
       </div>
