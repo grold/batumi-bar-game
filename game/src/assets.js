@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { DEFAULT_LAYOUT } from './config.js';
 
 const loader = new GLTFLoader();
+loader.setMeshoptDecoder(MeshoptDecoder);
 
 // Per-model forward yaw correction once verified against exported GLBs.
 // If Blender front (-Y) exports to Three.js +Z while our movement yaw=0 faces -Z,
@@ -535,7 +537,7 @@ export async function loadCharacterAsset(url, id, fallbackOpts, onProgress) {
       hasDrinkSocket: !!handSocket,
     };
   } catch (err) {
-    console.info(`[assets] Using stylized fallback for ${id} (${url} unavailable)`);
+    console.warn(`[assets] Failed loading ${id} (${url}), using fallback:`, err);
     const fb = makeFallbackCharacter(fallbackOpts);
     fb.modelOffset = 0; // fallback faces -Z natively
     fb.hasDrinkSocket = true;
@@ -752,8 +754,8 @@ export async function loadBarInterior(layout, onProgress) {
     enableShadows(root, true, true);
     console.info('[assets] Loaded bar_interior.glb');
     return { root, isFallback: false };
-  } catch {
-    console.info('[assets] Using cozy fallback bar interior (bar_interior.glb pending)');
+  } catch (err) {
+    console.warn('[assets] Failed loading bar_interior.glb, using fallback:', err);
     return { root: buildFallbackBarInterior(layout), isFallback: true };
   }
 }

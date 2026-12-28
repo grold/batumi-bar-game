@@ -1500,7 +1500,105 @@ function checkCliampControlGuard() {
   console.log('[ok] cliamp control CSRF origin, optional token auth & bounded peer rate limit');
 }
 
+function parseImageMaxDim(buf, mimeType) {
+  if (mimeType === 'image/png' && buf.length >= 24 && buf.readUInt32BE(0) === 0x89504e47) {
+    return Math.max(buf.readUInt32BE(16), buf.readUInt32BE(20));
+  }
+  if (mimeType === 'image/webp' && buf.length >= 30 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') {
+    const chunk = buf.toString('ascii', 12, 16);
+    if (chunk === 'VP8X') {
+      const w = 1 + (buf[24] | (buf[25] << 8) | (buf[26] << 16));
+      const h = 1 + (buf[27] | (buf[28] << 8) | (buf[29] << 16));
+      return Math.max(w, h);
+    }
+    if (chunk === 'VP8L' && buf.length >= 25) {
+      const bits = buf.readUInt32LE(21);
+      const w = 1 + (bits & 0x3fff);
+      const h = 1 + ((bits >> 14) & 0x3fff);
+      return Math.max(w, h);
+    }
+    if (chunk === 'VP8 ' && buf.length >= 30) {
+      const w = buf.readUInt16LE(26) & 0x3fff;
+      const h = buf.readUInt16LE(28) & 0x3fff;
+      return Math.max(w, h);
+    }
+  }
+  if (mimeType === 'image/jpeg' && buf.length >= 4 && buf[0] === 0xff && buf[1] === 0xd8) {
+    let off = 2;
+    while (off + 4 < buf.length) {
+      if (buf[off] !== 0xff) {
+        off += 1;
+        continue;
+      }
+      while (off < buf.length && buf[off] === 0xff) off += 1;
+      if (off >= buf.length) break;
+      const marker = buf[off++];
+      if (marker === 0xd9 || marker === 0xda) break; // EOI / SOS
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+      if (off + 2 > buf.length) break;
+      const segLen = buf.readUInt16BE(off);
+      if (segLen < 2 || off + segLen > buf.length) break;
+      const isSof = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+      if (isSof && off + 7 <= buf.length) {
+        const h = buf.readUInt16BE(off + 3);
+        const w = buf.readUInt16BE(off + 5);
+        return Math.max(w, h);
+      }
+      off += segLen;
+    }
+  }
+  return 0;
+}
+
+function checkNpcPipelineRegressions() {
+  const repoRoot = path.resolve(PUBLIC_DIR, '..', '..');
+  const optimizeSrc = fs.readFileSync(path.join(repoRoot, 'blender', 'optimize_glbs.py'), 'utf8');
+  assert.ok(optimizeSrc.includes('is_npc=path.name.startswith("npc_")'), 'optimize_glbs.py must pass explicit is_npc flag');
+  assert.ok(optimizeSrc.includes('EXT_texture_webp'), 'optimize_glbs.py must handle EXT_texture_webp sources');
+
+  const rebuildSrc = fs.readFileSync(path.join(repoRoot, 'blender', 'scripts', '30_rebuild_npcs_anatomical.py'), 'utf8');
+  assert.ok(/if hasattr\(m,\s*"surface_render_method"\):\s*\n\s*m\.surface_render_method\s*=\s*"BLENDED"/.test(rebuildSrc), 'surface_render_method must be guarded');
+  assert.ok(/if hasattr\(m,\s*"blend_method"\):\s*\n\s*m\.blend_method\s*=\s*"BLEND"/.test(rebuildSrc), 'blend_method must be guarded');
+  assert.ok(!/m\.blend_method\s*=\s*"BLEND"\s*if\s*hasattr/.test(rebuildSrc), 'blend_method must not use unguarded ternary assignment');
+  assert.ok(rebuildSrc.includes('if not arm.get("_v2_grold_polished"):') && rebuildSrc.includes('arm["_v2_grold_polished"] = True'), 'polish_grold must be idempotent');
+  const clipsSection = rebuildSrc.slice(rebuildSrc.indexOf('def author_personality_clips'));
+  assert.ok(!/t\s*\*\s*0\.5/.test(clipsSection.slice(0, clipsSection.indexOf('def export_npc_glb'))), 'NPC Idle/Talk/Walk clips must use full-cycle frequencies');
+
+  // Self-test JPEG SOF0 parsing and unreadable-header rejection
+  const fakeJpg = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x04, 0x00, 0x08, 0x00, 0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01]);
+  assert.equal(parseImageMaxDim(fakeJpg, 'image/jpeg'), 2048, 'JPEG SOF0 parser failed');
+  assert.equal(parseImageMaxDim(Buffer.from([0x00, 0x01]), 'image/jpeg'), 0, 'unreadable JPEG must return 0');
+
+  // Verify every exported NPC GLB keeps embedded images <= 1024px, carries COLOR_0 AO, and declares Meshopt + WebP
+  for (const name of ['npc_bartender.glb', 'npc_bouncer.glb', 'npc_buddy.glb', 'npc_jukebox.glb', 'npc_regular.glb']) {
+    const raw = fs.readFileSync(path.join(PUBLIC_DIR, 'models', name));
+    const jlen = raw.readUInt32LE(12);
+    const gltf = JSON.parse(raw.subarray(20, 20 + jlen).toString('utf8'));
+    const used = gltf.extensionsUsed || [];
+    assert.ok(used.includes('EXT_meshopt_compression'), `${name} missing EXT_meshopt_compression`);
+    assert.ok(used.includes('EXT_texture_webp'), `${name} missing EXT_texture_webp`);
+    for (const m of gltf.meshes || []) {
+      for (const pr of m.primitives || []) {
+        assert.ok(pr.attributes && 'COLOR_0' in pr.attributes, `${name}/${m.name} missing COLOR_0 AO`);
+      }
+    }
+    const boff = 20 + jlen;
+    const blen = raw.readUInt32LE(boff);
+    const bin = raw.subarray(boff + 8, boff + 8 + blen);
+    for (const im of gltf.images || []) {
+      const bv = gltf.bufferViews[im.bufferView];
+      if (!bv || bv.extensions) continue;
+      const off = bv.byteOffset || 0;
+      const dim = parseImageMaxDim(bin.subarray(off, off + bv.byteLength), im.mimeType);
+      assert.ok(dim > 0, `${name}/${im.name} has unreadable ${im.mimeType} dimensions`);
+      assert.ok(dim <= 1024, `${name}/${im.name} exceeds 1024px cap (${dim}px)`);
+    }
+  }
+  console.log('[ok] NPC pipeline regressions (is_npc 1024px cap, Blender guards, Grold idempotency, Idle loops, COLOR_0 AO)');
+}
+
 checkStaticContracts();
+checkNpcPipelineRegressions();
 checkCliampControlGuard();
 checkTbcAtm();
 checkHeroBoothPrompt();
