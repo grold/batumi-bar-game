@@ -70,6 +70,18 @@ gh pr list --state all --search "<keywords>"
 - When in doubt, also scan recent issues/PRs without `--search` (`gh issue list --state all --limit 50`, `gh pr list --state all --limit 50`) in case related work uses different wording.
 - Check `git worktree list` and `git branch -a` when starting feature work so you do not duplicate an in-progress branch that does not have a PR yet.
 - If a matching issue or PR already exists, comment on, update, or cross-reference it instead of posting a duplicate.
+- Keep each feature or fix in its own PR rather than bundling unrelated changes together.
+- **Green Tests & CI**: Before considering a PR ready, ensure local verification (`npm run build` and `npm run verify`) and all GitHub Actions checks (`Build & static verify`, `Build & smoke-test container`) are green.
+- **PR Reviews & Bot Feedback**: When automated review bots (e.g. Greptile) or maintainers comment on PRs:
+  - Address review points with proper regression tests and rationale.
+  - Amend or add commits, push to update the PR (`git push origin <branch>` or `git push --force-with-lease origin <branch>`), and reply directly to the review comment thread explaining the resolution.
+  - **Greptile Reviews & Target Confidence Score**:
+    - The target for PRs reviewed by `greptile-apps[bot]` is **Confidence Score: 5/5** (`<!-- greptile_confidence_score:5 -->`).
+    - Retrieve the Greptile v5 summary/score marker (embedded in the PR `body`), top-level comments, review bodies, and inline review threads via `gh pr view <pr-number> --json body,comments,reviews` and `gh api --paginate repos/{owner}/{repo}/pulls/<pr-number>/comments`.
+    - Fix all reported findings, adding regression tests to prevent recurrence.
+    - Push updates and monitor for Greptile's re-review (typically ~5 minutes; check GitHub check runs or PR comments using scheduling/reactive timers, never polling with shell `sleep`).
+    - Repeat the fix-and-push cycle until the review reaches **Confidence Score: 5/5** with 0 outstanding findings.
+    - See `docs/GREPTILE.md` and `.greptile/` for Greptile's repository configuration.
 
 ## Parallel Agent Isolation
 
