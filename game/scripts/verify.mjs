@@ -1613,6 +1613,15 @@ async function runSmokeTest() {
   }
 }
 
+function assertDistVersionMeta(distDir, skipLocalDist = false) {
+  if (skipLocalDist) return false;
+  const indexPath = path.join(distDir, 'index.html');
+  if (!fs.existsSync(indexPath)) return false;
+  const distHtml = fs.readFileSync(indexPath, 'utf8');
+  assert.match(distHtml, /<meta\s+name="app-version"\s+content="[^"]+"/i, 'dist/index.html missing non-empty app-version meta tag');
+  return true;
+}
+
 function checkCliampControlGuard() {
   const hits = new Map();
   const baseReq = (headers = {}) => ({ headers: { host: '127.0.0.1:5173', ...headers }, socket: { remoteAddress: '127.0.0.1' } });
@@ -1675,10 +1684,18 @@ function checkCliampControlGuard() {
   assert.equal(resolveAppVersion({ env: {}, runGit: () => { throw new Error('no git'); } }), 'dev');
   assert.equal(resolveAppVersion({ env: {}, runGit: () => '   ' }), 'dev');
   assert.ok(resolveAppVersion().length > 0, 'resolveAppVersion() must return a non-empty string');
-  if (fs.existsSync(path.join(DIST_DIR, 'index.html'))) {
-    const distHtml = fs.readFileSync(path.join(DIST_DIR, 'index.html'), 'utf8');
-    assert.match(distHtml, /<meta\s+name="app-version"\s+content="[^"]+"/i, 'dist/index.html missing non-empty app-version meta tag');
+
+  const tmpDist = fs.mkdtempSync(path.join(os.tmpdir(), 'pinta-dist-meta-'));
+  try {
+    fs.writeFileSync(path.join(tmpDist, 'index.html'), '<html><head></head></html>');
+    assert.throws(() => assertDistVersionMeta(tmpDist, false), /missing non-empty app-version meta tag/);
+    assert.equal(assertDistVersionMeta(tmpDist, true), false, '--url must skip stale local dist/index.html');
+    fs.writeFileSync(path.join(tmpDist, 'index.html'), '<html><head><meta name="app-version" content="v1.0.0"></head></html>');
+    assert.equal(assertDistVersionMeta(tmpDist, false), true);
+  } finally {
+    fs.rmSync(tmpDist, { recursive: true, force: true });
   }
+  assertDistVersionMeta(DIST_DIR, Boolean(providedUrl));
 
   console.log('[ok] cliamp control CSRF origin, optional token auth, bridge host/URL validation & bounded peer rate limit');
 }
