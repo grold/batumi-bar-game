@@ -1036,6 +1036,8 @@ function checkRainWeather() {
   assert.equal(rainDropHitsGround(0, 1.5), false, 'rain must not fall inside the bar');
   assert.equal(rainDropHitsGround(0, 4.2), false, 'rain must not fall through the bar roof');
   assert.equal(rainDropHitsGround(0.2, 10.4), true, 'rain should fall on the boulevard');
+  assert.equal(rainDropHitsGround(JOHNSON_SHELTER_POS.x, JOHNSON_SHELTER_POS.z), false, 'rain must not fall on the entrance awning');
+  assert.equal(rainDropHitsGround(DOG_SHELTER_POS.x, DOG_SHELTER_POS.z), false, 'rain must not fall under the food-stand awning');
   assert.equal(johnsonBlocksDoor(JOHNSON_SHELTER_POS.x, JOHNSON_SHELTER_POS.z), false, 'sheltering Johnson must not block the door');
 
   const johnson = createJohnsonState();
@@ -2055,19 +2057,40 @@ async function lookTowardDoor() {
   throw new Error(`camera did not turn toward the boulevard door (yaw=${pwEval('window.__pintaState().cameraYaw')})`);
 }
 
+const INDOOR_DOOR_TARGET = { x: -0.2, z: 5.25 };
+
 async function walkTowardDoor() {
   await lookTowardDoor();
   const deadline = Date.now() + 90_000;
   pw('keydown', 'KeyW');
   try {
     let state = pwEval('window.__pintaState()');
-    while (Date.now() < deadline && !(state.activePrompt?.type === 'door' || state.playerPos.z > 4.6)) {
+    while (Date.now() < deadline && state.activePrompt !== 'door') {
+      const dx = INDOOR_DOOR_TARGET.x - state.playerPos.x;
+      const dz = INDOOR_DOOR_TARGET.z - state.playerPos.z;
+      if (Math.hypot(dx, dz) < 0.35) break;
+      const yaw = state.cameraYaw;
+      const rightX = Math.cos(yaw);
+      const rightZ = -Math.sin(yaw);
+      const lateral = dx * rightX + dz * rightZ;
+      if (lateral > 0.22) {
+        pw('keydown', 'KeyD');
+        pw('keyup', 'KeyA');
+      } else if (lateral < -0.22) {
+        pw('keydown', 'KeyA');
+        pw('keyup', 'KeyD');
+      } else {
+        pw('keyup', 'KeyA');
+        pw('keyup', 'KeyD');
+      }
       await new Promise((r) => setTimeout(r, 250));
       state = pwEval('window.__pintaState()');
     }
     return state;
   } finally {
     pw('keyup', 'KeyW');
+    pw('keyup', 'KeyA');
+    pw('keyup', 'KeyD');
   }
 }
 
@@ -2099,7 +2122,9 @@ async function smokeRainNight(shotsDir) {
   const sheltered = await waitForState((s) => {
     const j = s.johnsonPos;
     const d = s.dogPos;
-    return j && d && Math.hypot(j.x - 1.38, j.z - 6.52) < 1.1 && Math.hypot(d.x + 11.35, d.z - 8.58) < 1.4;
+    return j && d
+      && Math.hypot(j.x - JOHNSON_SHELTER_POS.x, j.z - JOHNSON_SHELTER_POS.z) < 1.1
+      && Math.hypot(d.x - DOG_SHELTER_POS.x, d.z - DOG_SHELTER_POS.z) < 1.4;
   }, 'Johnson and the dog to shelter in the rain', 90_000);
   assert.ok(Math.hypot(sheltered.johnsonPos.x + 0.2, sheltered.johnsonPos.z - 7.25) > 1.15, 'sheltering Johnson must not block the door');
 

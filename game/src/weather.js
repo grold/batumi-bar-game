@@ -14,8 +14,24 @@ export const RAIN_GULL_INTERVAL_MUL = 2.15;
 export const INDOOR_RAIN_PATTER_MAX = 0.055;
 export const OUTDOOR_RAIN_GAIN_MAX = 0.22;
 
-export const JOHNSON_SHELTER_POS = { x: 1.38, z: 6.52 };
-export const DOG_SHELTER_POS = { x: -11.35, z: 8.58 };
+// Ground footprint of facade portico awning (boulevard DOOR_X / FACADE_Z).
+export const ENTRANCE_AWNING = {
+  minX: -1.54,
+  maxX: 1.14,
+  minZ: 5.72,
+  maxZ: 6.62,
+};
+
+// Food-stand striped awning after pitch (FOOD_STAND_POS + awning box).
+export const FOOD_STAND_AWNING = {
+  minX: -13.33,
+  maxX: -9.48,
+  minZ: 6.95,
+  maxZ: 8.51,
+};
+
+export const JOHNSON_SHELTER_POS = { x: 1.05, z: 6.48 };
+export const DOG_SHELTER_POS = { x: -11.35, z: 8.48 };
 export const DOOR_CLEAR_POS = { x: -0.2, z: 7.25 };
 export const DOOR_CLEAR_RADIUS = 1.15;
 
@@ -231,9 +247,25 @@ export function isInsideBarRoof(x, z) {
   );
 }
 
+function isInsideFootprint(box, x, z) {
+  return (
+    Number(x) >= box.minX &&
+    Number(x) <= box.maxX &&
+    Number(z) >= box.minZ &&
+    Number(z) <= box.maxZ
+  );
+}
+
+export function isUnderRainShelter(x, z) {
+  if (isInsideBarRoof(x, z)) return true;
+  if (isInsideFootprint(ENTRANCE_AWNING, x, z)) return true;
+  if (isInsideFootprint(FOOD_STAND_AWNING, x, z)) return true;
+  return false;
+}
+
 export function rainDropHitsGround(x, z) {
   if (!Number.isFinite(x) || !Number.isFinite(z)) return false;
-  if (isInsideBarRoof(x, z)) return false;
+  if (isUnderRainShelter(x, z)) return false;
   return (
     x >= RAIN_VOLUME.minX &&
     x <= RAIN_VOLUME.maxX &&
