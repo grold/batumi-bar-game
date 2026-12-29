@@ -5,7 +5,8 @@ Documenting what is intentionally exposed vs strictly local stops agents from ei
 ## Asset & Process Boundaries
 
 ### 1. `game/cliamp-stream.mjs` + Vite `/api/cliamp` proxy
-- **Network reach:** `cliamp-stream.mjs` itself listens strictly on `127.0.0.1:5174`, **but** `start.sh` runs `vite preview --host 0.0.0.0 --port 5173` (optional external hosts configured via `VITE_ALLOWED_HOSTS` in `game/vite.config.js` and `PUBLIC_URL` in `start.sh`), and Vite proxies `/api/cliamp/*` straight to `127.0.0.1:5174`.
+- **Network reach:** `cliamp-stream.mjs` defaults to `127.0.0.1:5174`, **but** `start.sh` runs `vite preview --host 0.0.0.0 --port 5173` (optional external hosts configured via `VITE_ALLOWED_HOSTS` in `game/vite.config.js` and `PUBLIC_URL` in `start.sh`), and Vite proxies `/api/cliamp/*` to `CLIAMP_BRIDGE_URL` (default `http://127.0.0.1:${CLIAMP_BRIDGE_PORT}`).
+- **Container bridge mode (optional):** Set `CLIAMP_BRIDGE_HOST` (e.g., an isolated Docker bridge gateway IP such as `172.29.0.1`, firewall-scoped strictly to that bridge) on the host `cliamp-stream.mjs` process and `CLIAMP_BRIDGE_URL` (e.g., `http://172.29.0.1:5184`) on the container. `parseBridgeHost` accepts only `localhost` or non-wildcard IP literals (rejecting `0.0.0.0`, `::`, and IPv4-mapped unspecified forms). `parseBridgeUrl` accepts only origin-only `http:`/`https:` URLs without embedded credentials, paths, queries, or hashes.
 - **Safe today:**
   - Captures strictly the PipeWire target `alsa_playback.cliamp` (no mic, browser, or desktop audio).
   - `/api/cliamp/queue` strips local file paths and provider tokens, exposing only display metadata.

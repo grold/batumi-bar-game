@@ -167,7 +167,8 @@ import {
   toggleCosmetic,
 } from '../src/progression.js';
 import { startMultiplayerServer } from '../multiplayer-server.mjs';
-import { checkControlRequest } from '../cliamp-stream.mjs';
+import { checkControlRequest, parseBridgeHost } from '../cliamp-stream.mjs';
+import { parseBridgeUrl } from '../vite.config.js';
 
 const GAME_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = path.join(GAME_DIR, 'public');
@@ -1620,7 +1621,33 @@ function checkCliampControlGuard() {
   assert.ok(capHits.size <= 256, `expected controlHits bounded <= 256, got ${capHits.size}`);
   checkControlRequest(baseReq(), { token: '', now: 65_000, hits: capHits });
   assert.equal(capHits.size, 1, 'expired peer keys must be pruned after window elapses');
-  console.log('[ok] cliamp control CSRF origin, optional token auth & bounded peer rate limit');
+  // External matching Origin+Host proxied from a container bridge peer IP stays allowed; mismatch fails.
+  const bridgeReq = (headers = {}) => ({ headers: { host: 'bar.example', ...headers }, socket: { remoteAddress: '172.29.0.2' } });
+  const bridgeHits = new Map();
+  assert.equal(checkControlRequest(bridgeReq({ origin: 'https://bar.example' }), { token: '', now: 70_000, hits: bridgeHits }).status, 200);
+  assert.equal(checkControlRequest(bridgeReq({ origin: 'https://other.example' }), { token: '', now: 70_001, hits: bridgeHits }).status, 403);
+
+  // CLIAMP_BRIDGE_HOST validates localhost/IP literals and blocks wildcard binds.
+  assert.equal(parseBridgeHost(undefined), '127.0.0.1');
+  assert.equal(parseBridgeHost('  '), '127.0.0.1');
+  assert.equal(parseBridgeHost('localhost'), 'localhost');
+  assert.equal(parseBridgeHost('127.0.0.1'), '127.0.0.1');
+  assert.equal(parseBridgeHost('::1'), '::1');
+  assert.equal(parseBridgeHost('172.29.0.1'), '172.29.0.1');
+  for (const badHost of ['0.0.0.0', '::', '0:0:0:0:0:0:0:0', '::ffff:0.0.0.0', '0:0:0:0:0:ffff:0.0.0.0', 'example.com', 'http://127.0.0.1']) {
+    assert.throws(() => parseBridgeHost(badHost), `expected parseBridgeHost(${badHost}) to throw`);
+  }
+
+  // CLIAMP_BRIDGE_URL accepts origin-only http/https URLs and falls back to loopback port.
+  assert.equal(parseBridgeUrl(undefined, 5174), 'http://127.0.0.1:5174');
+  assert.equal(parseBridgeUrl('', 5184), 'http://127.0.0.1:5184');
+  assert.equal(parseBridgeUrl('http://172.29.0.1:5184/', 5174), 'http://172.29.0.1:5184');
+  assert.equal(parseBridgeUrl('https://bridge.internal:8443', 5174), 'https://bridge.internal:8443');
+  for (const badUrl of ['file:///etc/passwd', 'ws://172.29.0.1:5184', 'http://user:pass@172.29.0.1:5184', 'http://172.29.0.1:5184/api', 'http://172.29.0.1:5184?x=1', 'not-a-url']) {
+    assert.throws(() => parseBridgeUrl(badUrl, 5174), `expected parseBridgeUrl(${badUrl}) to throw`);
+  }
+
+  console.log('[ok] cliamp control CSRF origin, optional token auth, bridge host/URL validation & bounded peer rate limit');
 }
 
 function parseImageMaxDim(buf, mimeType) {
