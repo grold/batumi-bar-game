@@ -1665,7 +1665,15 @@ export class GameSimulation {
 
     const bettingOpen = isMatchBettingOpen(match);
     const openBet = mw.bet && !mw.bet.settled && mw.bet.fixtureKey === fixtureKey;
-    if (!openBet && bettingOpen) {
+    if (openBet) {
+      options.push({
+        title: `Bet placed: ${mw.bet.stake}₾ on ${mw.bet.side === 'home' ? 'DINAMO' : match.awayShort || 'AWAY'}`,
+        subtitle: 'Settles at full time',
+        badge: 'LOCKED',
+        disabled: true,
+        onSelect: () => {},
+      });
+    } else if (bettingOpen) {
       const needSide = mw.rootedSide ? mw.rootedSide : null;
       for (const stake of MATCH_BET_STAKES) {
         options.push({
@@ -1682,10 +1690,14 @@ export class GameSimulation {
               this.hud.pushToast('FULL TIME — NO MORE BETS', 'warning', 2.2);
               return;
             }
+            if (liveMatch?.fixtureKey && liveMatch.fixtureKey !== fixtureKey) {
+              this.hud.pushToast('MATCH CHANGED — CLOSE & REOPEN TV MENU', 'warning', 2.6);
+              return;
+            }
             const res = this.matchWatch.placeBet({
               side: needSide,
               stake,
-              fixtureKey: liveMatch?.fixtureKey || fixtureKey,
+              fixtureKey,
               cash: this.cash,
               match: liveMatch,
             });
@@ -1708,14 +1720,6 @@ export class GameSimulation {
           },
         });
       }
-    } else {
-      options.push({
-        title: `Bet placed: ${mw.bet.stake}₾ on ${mw.bet.side === 'home' ? 'DINAMO' : match.awayShort || 'AWAY'}`,
-        subtitle: 'Settles at full time',
-        badge: 'LOCKED',
-        disabled: true,
-        onSelect: () => {},
-      });
     }
 
     options.push({

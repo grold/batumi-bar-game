@@ -716,6 +716,16 @@ function checkMatchWatchBetting() {
   assert.equal(closedBet.ok, false);
   assert.equal(closedBet.reason, 'betting_closed');
 
+  const mismatch = closedBetCtrl.placeBet({
+    side: 'home',
+    stake: 5,
+    fixtureKey: '0:0',
+    cash: 60,
+    match: { live: true, status: 'live', lastBeatKind: 'goal', fixtureKey: '1:0' },
+  });
+  assert.equal(mismatch.ok, false);
+  assert.equal(mismatch.reason, 'fixture_mismatch');
+
   const sched = createAtmosphereScheduler();
   sched.reset(MATCH_START_OFFSET_SEC + 74.5);
   const suppressed = sched.tick(2, { active: true, allowPopups: false });

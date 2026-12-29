@@ -166,6 +166,9 @@ export function createMatchWatchController() {
       if (!isMatchBettingOpen(match)) return { ok: false, cash: bal, reason: 'betting_closed' };
       const key = String(fixtureKey || '');
       if (!key) return { ok: false, cash: bal, reason: 'no_fixture' };
+      if (match?.fixtureKey && String(match.fixtureKey) !== key) {
+        return { ok: false, cash: bal, reason: 'fixture_mismatch' };
+      }
       if (state.bet && state.bet.fixtureKey === key && !state.bet.settled) {
         return { ok: false, cash: bal, reason: 'duplicate_bet' };
       }
