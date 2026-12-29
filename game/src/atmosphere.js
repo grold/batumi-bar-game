@@ -7,6 +7,7 @@ export const MATCH_PROMO_DISCOUNT = 0.15;
 export const MATCH_CYCLE_SEC = 210;
 export const MATCH_DURATION_SEC = 80;
 export const MATCH_START_OFFSET_SEC = 35;
+export const MATCH_PRE_KICKOFF_SEC = 18;
 
 export const CYCLE_PHASES = [
   {
@@ -246,12 +247,19 @@ export function sampleMatchState(elapsedSec) {
   const fixtureIndex = cycleIndex % MATCH_FIXTURES.length;
   const fixture = MATCH_FIXTURES[fixtureIndex];
 
+  const fixtureKey = `${cycleIndex}:${fixtureIndex}`;
+  const watchWindow =
+    inCycle >= MATCH_START_OFFSET_SEC - MATCH_PRE_KICKOFF_SEC &&
+    inCycle < MATCH_START_OFFSET_SEC + MATCH_DURATION_SEC;
+
   if (inCycle < MATCH_START_OFFSET_SEC || inCycle >= MATCH_START_OFFSET_SEC + MATCH_DURATION_SEC) {
     const lastBeat = fixture.beats[fixture.beats.length - 1];
     const hasPlayed = cycleIndex > 0 || inCycle >= MATCH_START_OFFSET_SEC + MATCH_DURATION_SEC;
     return {
       live: false,
       fixtureIndex,
+      fixtureKey,
+      watchWindow,
       home: fixture.home,
       homeShort: fixture.homeShort,
       away: fixture.away,
@@ -292,6 +300,8 @@ export function sampleMatchState(elapsedSec) {
   return {
     live: true,
     fixtureIndex,
+    fixtureKey,
+    watchWindow: true,
     home: fixture.home,
     homeShort: fixture.homeShort,
     away: fixture.away,

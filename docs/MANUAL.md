@@ -104,6 +104,14 @@ A full `9`-minute loop (`5 × 108s` phases) smoothly shifts sky, fog, window tin
 1. **Sunset** → 2. **Happy Hour (`-25%` drinks)** → 3. **Peak Night** → 4. **Afterparty** → 5. **Batumi Sunrise**.
 - **Dinamo Batumi Match** (`80s` every `210s` after `35s` offset): live match scoreboard events and **`-15%` drink promo** (popups stay suppressed while menus or mini-games are open; discounted positive prices never drop below `1₾`).
 
+### Watch the Match on the Bar TV
+During a live fixture or the short pre-kickoff window, walk to the **brick-wall TV** (east side of the pub, near x≈`3.4`) and press **`E`** — **Watch the Dinamo Match**.
+- **Just Watch** — keep the score on the HUD badge; match drink promo still applies while the game is live.
+- **Root** for **Dinamo Batumi** or the visiting side (optional). Your pick shows on the top HUD pill until full time.
+- **Bet** **`5₾` / `10₾` / `20₾`** once per fixture on the side you rooted for (cash is deducted immediately; **win pays double** at the whistle, loss keeps the stake).
+- Igor, Alexey, and other regulars drift toward the TV on kickoff and goals; Mikhail, Lena, and Boris glance from their stations.
+- Finishing the broadcast while watching grants a small **Respect** tick. **Restart / WASTED / KO / BUSTED** refunds an open bet and clears the crowd.
+
 ---
 
 ## 5. Bar Stations, Seating & Batumi Boulevard

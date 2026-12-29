@@ -1,9 +1,24 @@
 import * as THREE from 'three';
 import {
+  MATCH_START_OFFSET_SEC,
   createAtmosphereScheduler,
   getEffectiveDrinkPrice,
   shouldEmitEventPopup,
 } from './atmosphere.js';
+import {
+  MATCH_BET_STAKES,
+  MATCH_TV_CROWD_PULSE_SEC,
+  MATCH_TV_GLANCE_SEC,
+  MATCH_TV_INTERACT_RADIUS,
+  TV_CROWD_NPC_IDS,
+  TV_GLANCE_NPC_IDS,
+  classifyGoalReaction,
+  createMatchWatchController,
+  distanceToTv,
+  facingYawTowardTv,
+  isNearTv,
+  pickTvCrowdSlots,
+} from './match_watch.js';
 import {
   BEER_MENU,
   GAME_TUNING,
@@ -160,6 +175,7 @@ export class GameSimulation {
     this.partyFx = partyFx;
     this.atmosphereScheduler = createAtmosphereScheduler();
     this.atmosphereState = this.atmosphereScheduler.getState();
+    this.matchWatch = createMatchWatchController();
     this.progression = progression || loadProgression();
     this.cosmetics = cosmetics;
     this.cosmetics?.applyEquipped(this.progression.equippedCosmetics);
@@ -301,6 +317,20 @@ export class GameSimulation {
               : null,
           }
         : null,
+      matchWatch: (() => {
+        const mw = this.matchWatch?.getState?.() || {};
+        const crowd = this.npcs.filter((n) => (n.tvCrowdTimer || 0) > 0).length;
+        return {
+          watching: Boolean(mw.watching),
+          rootedSide: mw.rootedSide || null,
+          betStake: mw.bet && !mw.bet.settled ? mw.bet.stake : 0,
+          betSide: mw.bet && !mw.bet.settled ? mw.bet.side : null,
+          betSettled: Boolean(mw.bet?.settled),
+          crowd,
+          nearTv: isNearTv(this.playerPos),
+          windowOpen: Boolean(this.atmosphereState?.match?.watchWindow),
+        };
+      })(),
       dogPos: this.boulevard
         ? (() => {
             const d = this.boulevard.getDogState();
@@ -437,6 +467,7 @@ export class GameSimulation {
     this.bouncerChasing = false;
     this.focusOverride = null;
     this.atmosphereState = this.atmosphereScheduler.reset();
+    this._refundAndClearMatchWatch();
     this.bubbles = [];
     this.bumpCooldown.clear();
     this.hud.clearToasts();
@@ -1402,6 +1433,7 @@ export class GameSimulation {
     if (document.pointerLockElement) document.exitPointerLock?.();
     this.karaoke?.close();
     this._cancelSupra('ko', true);
+    this._refundAndClearMatchWatch();
     this.standUp(true);
     this.setBlocking(false);
     this.clearHeldDrink();
@@ -1459,6 +1491,7 @@ export class GameSimulation {
     this.cameraPitch = 0.06;
     this.focusOverride = null;
     this.bubbles = [];
+    this._refundAndClearMatchWatch();
     this.phase = 'playing';
     this.hud.setPhase('playing');
     this.hud.pushToast(
@@ -1476,6 +1509,7 @@ export class GameSimulation {
     if (document.pointerLockElement) document.exitPointerLock?.();
     this.karaoke?.close();
     this._cancelSupra(kind, true);
+    this._refundAndClearMatchWatch();
     this.standUp(true);
     this.setBlocking(false);
     this.partyTimer = 0;
@@ -1496,6 +1530,205 @@ export class GameSimulation {
       cash: this.cash,
       koBy: kind === 'wasted' && this.wastingKind === 'ko' ? this.koBy : '',
     });
+  }
+
+  // ---------- Dinamo match watch ----------
+  _refundAndClearMatchWatch() {
+    const refund = this.matchWatch?.clearForNightReset?.() || 0;
+    if (refund > 0) this.cash += refund;
+    this._clearNpcTvCrowd();
+  }
+
+  _clearNpcTvCrowd() {
+    for (const npc of this.npcs) {
+      npc.tvCrowdTimer = 0;
+      npc.tvCrowdSlot = null;
+      npc.tvGlanceTimer = 0;
+    }
+  }
+
+  _isMatchWatchWindow() {
+    return Boolean(this.atmosphereState?.match?.watchWindow);
+  }
+
+  /** QA / visual capture helper (?qa=1) — not used in normal play. */
+  primeTvMatchDemo() {
+    this.atmosphereScheduler.reset(MATCH_START_OFFSET_SEC + 24);
+    this.atmosphereState = this.atmosphereScheduler.getState();
+    this.playerPos.set(4.15, 0, 0.05);
+    this.playerYaw = Math.PI * 0.52;
+    this.cameraYaw = this.playerYaw;
+    this.matchWatch.beginWatch(this.atmosphereState.match.fixtureKey);
+    this.matchWatch.setRoot('home', this.atmosphereState.match.fixtureKey);
+    this._pulseTvCrowd('qa-demo:1:goal', 'goal');
+  }
+
+  _pulseTvCrowd(beatKey, beatKind) {
+    if (!this.matchWatch.noteCrowdPulse(beatKey)) return;
+    const assignments = pickTvCrowdSlots(this.npcs, DEFAULT_TV_POS);
+    const slotById = new Map(assignments.map((a) => [a.npcId, a.slot]));
+    for (const npc of this.npcs) {
+      if (TV_CROWD_NPC_IDS.includes(npc.id) && slotById.has(npc.id)) {
+        npc.tvCrowdSlot = slotById.get(npc.id);
+        npc.tvCrowdTimer = MATCH_TV_CROWD_PULSE_SEC;
+        npc.supraSlot = null;
+        npc.partyTimer = 0;
+        npc.partyPhase = null;
+      } else if (TV_GLANCE_NPC_IDS.includes(npc.id)) {
+        npc.tvGlanceTimer = MATCH_TV_GLANCE_SEC;
+      }
+    }
+    void beatKind;
+  }
+
+  _playerMatchReaction(beatKind) {
+    const mw = this.matchWatch.getState();
+    if (!mw.watching && !mw.rootedSide) return;
+    const reaction = classifyGoalReaction(mw.rootedSide, beatKind);
+    if (reaction === 'cheer') {
+      this.waveTimer = 0.9;
+      this.hud.pushToast('YOU CHEER YOUR SIDE!', 'success', 2.0);
+    } else if (reaction === 'groan') {
+      this.hud.pushToast('YOU GROAN AT THE TV...', 'warning', 2.0);
+    }
+  }
+
+  _onMatchBeat(ev) {
+    if (!ev?.match) return;
+    const kind = ev.kind?.replace?.('match_', '') || ev.match.lastBeatKind;
+    if (['kickoff', 'goal', 'opponent_goal', 'save'].includes(kind)) {
+      this._pulseTvCrowd(ev.match.lastBeatKey, kind);
+    }
+    if (kind === 'goal' || kind === 'opponent_goal' || kind === 'save') {
+      this._playerMatchReaction(kind);
+    }
+    if (kind === 'fulltime') {
+      const result = this.matchWatch.settleFullTime({ match: ev.match, cash: this.cash });
+      this.cash = result.cash;
+      if (result.respectDelta > 0) this.addRespect(result.respectDelta);
+      for (const msg of result.messages) {
+        this.hud.pushToast(msg, msg.includes('WON') ? 'legend' : msg.includes('RESPECT') ? 'success' : 'warning', 3.0);
+      }
+      this._clearNpcTvCrowd();
+    }
+  }
+
+  _openTvMatchMenu() {
+    const match = this.atmosphereState?.match;
+    if (!match?.watchWindow) return;
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    const mw = this.matchWatch.getState();
+    const fixtureKey = match.fixtureKey || '';
+    const score =
+      match.live || match.status === 'fulltime'
+        ? `${match.homeScore}–${match.awayScore} ${match.minuteLabel || ''}`.trim()
+        : 'Kickoff soon';
+    const rootLabel = mw.rootedSide === 'home'
+      ? 'Dinamo Batumi'
+      : mw.rootedSide === 'away'
+        ? match.awayShort || match.away
+        : 'Not picked';
+
+    const options = [
+      {
+        title: `Root for ${match.homeShort || 'DINAMO BATUMI'}`,
+        subtitle: 'Cheer every Batumi goal on the wall TV',
+        badge: mw.rootedSide === 'home' ? 'ROOTING' : '',
+        badgeClass: mw.rootedSide === 'home' ? 'gold' : '',
+        onSelect: () => {
+          this.matchWatch.setRoot('home', fixtureKey);
+          this.hud.pushToast('ROOTING FOR DINAMO BATUMI!', 'legend', 2.4);
+          this.closeMenu();
+        },
+      },
+      {
+        title: `Root for ${match.awayShort || match.away}`,
+        subtitle: 'Back the visitors tonight',
+        badge: mw.rootedSide === 'away' ? 'ROOTING' : '',
+        badgeClass: mw.rootedSide === 'away' ? 'gold' : '',
+        onSelect: () => {
+          this.matchWatch.setRoot('away', fixtureKey);
+          this.hud.pushToast(`ROOTING FOR ${match.awayShort || match.away}!`, 'success', 2.4);
+          this.closeMenu();
+        },
+      },
+      {
+        title: 'Just Watch',
+        subtitle: 'No side — enjoy the broadcast & −15% match drinks',
+        badge: mw.watching ? 'WATCHING' : '',
+        onSelect: () => {
+          this.matchWatch.beginWatch(fixtureKey);
+          this.hud.pushToast('EYES ON THE TV • MATCH PROMO ACTIVE', 'default', 2.4);
+          this.closeMenu();
+        },
+      },
+    ];
+
+    const openBet = mw.bet && !mw.bet.settled && mw.bet.fixtureKey === fixtureKey;
+    if (!openBet) {
+      const needSide = mw.rootedSide ? mw.rootedSide : null;
+      for (const stake of MATCH_BET_STAKES) {
+        options.push({
+          title: `Bet ${stake}₾ on ${needSide === 'away' ? match.awayShort || 'AWAY' : needSide === 'home' ? 'DINAMO' : 'your side'}`,
+          subtitle: needSide
+            ? 'Win pays double stake at full time'
+            : 'Pick a side first, then bet once per match',
+          badge: `${stake}₾`,
+          disabled: !needSide || this.cash < stake,
+          onSelect: () => {
+            if (!needSide) return;
+            const res = this.matchWatch.placeBet({
+              side: needSide,
+              stake,
+              fixtureKey,
+              cash: this.cash,
+            });
+            if (!res.ok) {
+              const reason =
+                res.reason === 'insufficient_cash'
+                  ? 'NOT ENOUGH CASH'
+                  : res.reason === 'duplicate_bet'
+                    ? 'ALREADY BET THIS MATCH'
+                    : 'BET REFUSED';
+              this.hud.pushToast(reason, 'warning', 2.2);
+              return;
+            }
+            this.cash = res.cash;
+            this.sound.playCashDing();
+            this.hud.pushToast(`MATCH BET ${stake}₾ LOCKED IN`, 'success', 2.6);
+            this.closeMenu();
+          },
+        });
+      }
+    } else {
+      options.push({
+        title: `Bet placed: ${mw.bet.stake}₾ on ${mw.bet.side === 'home' ? 'DINAMO' : match.awayShort || 'AWAY'}`,
+        subtitle: 'Settles at full time',
+        badge: 'LOCKED',
+        disabled: true,
+        onSelect: () => {},
+      });
+    }
+
+    options.push({
+      title: mw.watching ? 'Step Back from TV' : 'Close',
+      subtitle: mw.watching ? 'Stop watching (bet stays until FT)' : '',
+      badge: '',
+      onSelect: () => {
+        if (mw.watching) this.matchWatch.stopWatch();
+        this.closeMenu();
+      },
+    });
+
+    this.hud.openMenu({
+      kicker: match.live ? 'LIVE ON ბათუმი TV' : 'DINAMO MATCH SOON',
+      title: `${match.homeShort || 'DIN'} vs ${match.awayShort || 'AWY'} • ${score}`,
+      quote: `You are ${mw.watching ? 'watching' : 'at'} the bar TV • Rooting: ${rootLabel}${openBet ? ` • Bet ${mw.bet.stake}₾` : ''}`,
+      options,
+      cash: this.cash,
+    });
+    this.focusOverride = new THREE.Vector3(DEFAULT_TV_POS.x, 1.65, DEFAULT_TV_POS.z);
   }
 
   // ---------- Interactions ----------
@@ -1709,8 +1942,34 @@ export class GameSimulation {
       };
     }
 
+    if (this._isMatchWatchWindow() && isNearTv(this.playerPos, DEFAULT_TV_POS, MATCH_TV_INTERACT_RADIUS)) {
+      const dTv = distanceToTv(this.playerPos, DEFAULT_TV_POS);
+      if (dTv < bestDist) {
+        const mw = this.matchWatch.getState();
+        const live = Boolean(this.atmosphereState?.match?.live);
+        best = {
+          id: 'tv_match',
+          type: 'tv_match',
+          label: mw.watching
+            ? live
+              ? 'Bar TV • Match & Bet'
+              : 'Bar TV • Pre-Kickoff'
+            : live
+              ? 'Watch the Dinamo Match'
+              : 'Watch the Match (Starting Soon)',
+          dist: dTv,
+        };
+        bestDist = dTv;
+      }
+    }
+
+    const nearTvMatch =
+      this._isMatchWatchWindow() &&
+      isNearTv(this.playerPos, DEFAULT_TV_POS, MATCH_TV_INTERACT_RADIUS) &&
+      best?.type === 'tv_match';
+
     const nearStool = nearestBarStool(this.playerPos, this.barStools?.seats);
-    if (isInBarZone(this.playerPos) || (nearStool && nearStool.dist <= 1.15)) {
+    if (!nearTvMatch && (isInBarZone(this.playerPos) || (nearStool && nearStool.dist <= 1.15))) {
       return {
         id: 'bar_counter_menu',
         type: 'bar_counter_menu',
@@ -1805,6 +2064,8 @@ export class GameSimulation {
       this._openLenaMenu(p.npc);
     } else if (p.type === 'npc' && p.npc) {
       this._openNpcMenu(p.npc);
+    } else if (p.type === 'tv_match') {
+      this._openTvMatchMenu();
     }
   }
 
@@ -2160,6 +2421,11 @@ export class GameSimulation {
       } else if (ev.kind === 'match_fulltime') {
         this.sound.playCrowdCheer();
         this.hud.pushToast(ev.label, 'success', 3.4);
+      }
+    }
+    for (const ev of events) {
+      if (String(ev.kind || '').startsWith('match_')) {
+        this._onMatchBeat(ev);
       }
     }
   }
@@ -4332,6 +4598,9 @@ export class GameSimulation {
         allowPopups,
       });
       this.atmosphereState = atmState;
+      if (atmState?.match?.fixtureKey) {
+        this.matchWatch.syncFixture(atmState.match.fixtureKey);
+      }
       this._handleAtmosphereEvents(atmEvents);
     }
 
@@ -4765,6 +5034,9 @@ export class GameSimulation {
         npc.supraSlot = null;
         npc.supraBoothId = null;
         npc.supraPhase = null;
+        npc.tvCrowdTimer = 0;
+        npc.tvCrowdSlot = null;
+        npc.tvGlanceTimer = 0;
       }
 
       // Gather around the west booth table while hosting a Georgian supra
@@ -4852,7 +5124,40 @@ export class GameSimulation {
         }
       }
 
-      if (npc.errand && npc.errand.ttl > 0 && !moving && !inParty && !inSupra && !inBrawl && !(npc === this.bouncer && this.bouncerChasing)) {
+      if (npc.tvGlanceTimer > 0) {
+        npc.tvGlanceTimer = Math.max(0, npc.tvGlanceTimer - dt);
+        const glanceYaw = facingYawTowardTv(npc.pos, DEFAULT_TV_POS);
+        npc.yaw = angleLerp(npc.yaw, glanceYaw, Math.min(1, dt * 5.5));
+      }
+
+      let inTvCrowd = false;
+      if (
+        !moving &&
+        (npc.tvCrowdTimer || 0) > 0 &&
+        npc.tvCrowdSlot &&
+        !inBrawl &&
+        !(npc === this.bouncer && this.bouncerChasing)
+      ) {
+        inTvCrowd = true;
+        npc.tvCrowdTimer = Math.max(0, npc.tvCrowdTimer - dt);
+        const dx = npc.tvCrowdSlot.x - npc.pos.x;
+        const dz = npc.tvCrowdSlot.z - npc.pos.z;
+        const d = Math.hypot(dx, dz);
+        const tvYaw = facingYawTowardTv(npc.pos, DEFAULT_TV_POS);
+        if (d > 0.22) {
+          const step = Math.min(d, 2.2 * dt);
+          npc.pos.x += (dx / d) * step;
+          npc.pos.z += (dz / d) * step;
+          this._resolveCollisions(npc.pos, GAME_TUNING.npcRadius);
+          npc.yaw = angleLerp(npc.yaw, Math.atan2(-dx, -dz), Math.min(1, dt * 8));
+          moving = true;
+        } else {
+          npc.yaw = angleLerp(npc.yaw, tvYaw, Math.min(1, dt * 6));
+        }
+        if (npc.tvCrowdTimer <= 0) npc.tvCrowdSlot = null;
+      }
+
+      if (npc.errand && npc.errand.ttl > 0 && !moving && !inParty && !inSupra && !inTvCrowd && !inBrawl && !(npc === this.bouncer && this.bouncerChasing)) {
         npc.errand.ttl -= dt;
         const dx = npc.errand.x - npc.pos.x;
         const dz = npc.errand.z - npc.pos.z;
@@ -4868,7 +5173,7 @@ export class GameSimulation {
           npc.yaw = angleLerp(npc.yaw, Math.atan2(-(this.playerPos.x - npc.pos.x), -(this.playerPos.z - npc.pos.z)), Math.min(1, dt * 6));
         }
         if (npc.errand.ttl <= 0) npc.errand = null;
-      } else if (!moving && !inParty && !inSupra && patrol && !isEngaged && !inBrawl && !(npc === this.bouncer && this.bouncerChasing)) {
+      } else if (!moving && !inParty && !inSupra && !inTvCrowd && patrol && !isEngaged && !inBrawl && !(npc === this.bouncer && this.bouncerChasing)) {
         if (npc.talkingTimer > 0) {
           const tx = this.playerPos.x - npc.pos.x;
           const tz = this.playerPos.z - npc.pos.z;

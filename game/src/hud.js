@@ -85,6 +85,7 @@ export class HudController {
     this.drinkSips = document.getElementById('hud-drink-sips');
     this.locationText = document.getElementById('location-text');
     this.phaseBadge = document.getElementById('phase-badge');
+    this.matchWatchBadge = document.getElementById('match-watch-badge');
     this.trackBadge = document.getElementById('track-badge');
     this.muteBtn = document.getElementById('mute-btn');
 
@@ -547,6 +548,20 @@ export class HudController {
         this.phaseBadge.textContent = parts.join(' • ');
         this.phaseBadge.classList.toggle('promo', Boolean(atm.happyHourActive && !atm.match?.live));
         this.phaseBadge.classList.toggle('match-live', Boolean(atm.match?.live));
+      }
+    }
+    if (this.matchWatchBadge) {
+      const mw = state.matchWatch?.getState?.() || {};
+      const openBet = mw.bet && !mw.bet.settled ? mw.bet : null;
+      const show = Boolean(mw.watching || mw.rootedSide || openBet);
+      this.matchWatchBadge.classList.toggle('hidden', !show);
+      if (show) {
+        const parts = [];
+        if (mw.watching) parts.push('WATCH');
+        if (mw.rootedSide === 'home') parts.push('DIN');
+        else if (mw.rootedSide === 'away') parts.push('AWY');
+        if (openBet) parts.push(`${openBet.stake}₾`);
+        this.matchWatchBadge.textContent = parts.join(' • ') || 'TV';
       }
     }
     this.trackBadge.textContent = `♪ ${trackName.toUpperCase()}`;

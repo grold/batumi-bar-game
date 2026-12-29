@@ -93,6 +93,11 @@ import {
   shouldEmitEventPopup,
 } from '../src/atmosphere.js';
 import {
+  createMatchWatchController,
+  isMatchWatchWindow,
+  isNearTv,
+} from '../src/match_watch.js';
+import {
   DOG_FEED_COST,
   JOHNSON_AMBIENT_LINES,
   JOHNSON_INTERACT_RADIUS,
@@ -650,7 +655,45 @@ function checkAtmosphereAndMatchEvents() {
   const liveSched = createAtmosphereScheduler({ phaseDurationSec: 100 });
   const hh = liveSched.tick(105, { active: true, allowPopups: true });
   assert.ok(hh.events.some((e) => e.kind === 'happy_hour_start'), 'happy hour event should emit while playing');
+  const upcoming = sampleMatchState(MATCH_START_OFFSET_SEC - 5);
+  assert.equal(upcoming.watchWindow, true);
+  assert.ok(upcoming.fixtureKey, 'fixture key required for betting');
+  assert.equal(isMatchWatchWindow(MATCH_START_OFFSET_SEC + 40), true);
   console.log('[ok] Atmosphere cycle, Happy Hour discounts, Dinamo match lifecycle, and popup gating');
+}
+
+function checkMatchWatchBetting() {
+  assert.equal(isNearTv({ x: 4.0, z: 0.0 }), true);
+  assert.equal(isNearTv({ x: -2, z: -2 }), false);
+
+  const ctrl = createMatchWatchController();
+  const key = '3:1';
+  let cash = 50;
+  const bad = ctrl.placeBet({ side: 'home', stake: 20, fixtureKey: key, cash: 15 });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.reason, 'insufficient_cash');
+
+  const placed = ctrl.placeBet({ side: 'home', stake: 10, fixtureKey: key, cash });
+  assert.equal(placed.ok, true);
+  cash = placed.cash;
+  assert.equal(cash, 40);
+
+  const dup = ctrl.placeBet({ side: 'home', stake: 5, fixtureKey: key, cash });
+  assert.equal(dup.ok, false);
+  assert.equal(dup.reason, 'duplicate_bet');
+
+  const win = ctrl.settleFullTime({
+    match: { fixtureKey: key, homeScore: 2, awayScore: 1 },
+    cash,
+  });
+  assert.equal(win.cash, 60);
+  assert.ok(win.respectDelta >= 0);
+
+  const refundCtrl = createMatchWatchController();
+  refundCtrl.placeBet({ side: 'away', stake: 5, fixtureKey: '9:0', cash: 40 });
+  assert.equal(refundCtrl.clearForNightReset(), 5);
+
+  console.log('[ok] Match watch TV proximity, betting, settlement, and refund');
 }
 
 function checkBoulevardStreet() {
@@ -1893,6 +1936,7 @@ checkLoadingTracker();
 checkSpatialAudio();
 checkPartyFx();
 checkAtmosphereAndMatchEvents();
+checkMatchWatchBetting();
 checkBoulevardStreet();
 checkKaraoke();
 checkSupraMode();
