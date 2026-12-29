@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import {
-  MATCH_START_OFFSET_SEC,
   createAtmosphereScheduler,
   getEffectiveDrinkPrice,
   shouldEmitEventPopup,
@@ -16,6 +15,7 @@ import {
   createMatchWatchController,
   distanceToTv,
   facingYawTowardTv,
+  isMatchBettingOpen,
   isNearTv,
   pickTvCrowdSlots,
 } from './match_watch.js';
@@ -176,6 +176,7 @@ export class GameSimulation {
     this.atmosphereScheduler = createAtmosphereScheduler();
     this.atmosphereState = this.atmosphereScheduler.getState();
     this.matchWatch = createMatchWatchController();
+    this._lastMatchBeatKey = '';
     this.progression = progression || loadProgression();
     this.cosmetics = cosmetics;
     this.cosmetics?.applyEquipped(this.progression.equippedCosmetics);
@@ -1536,6 +1537,7 @@ export class GameSimulation {
   _refundAndClearMatchWatch() {
     const refund = this.matchWatch?.clearForNightReset?.() || 0;
     if (refund > 0) this.cash += refund;
+    this._lastMatchBeatKey = '';
     this._clearNpcTvCrowd();
   }
 
@@ -1549,18 +1551,6 @@ export class GameSimulation {
 
   _isMatchWatchWindow() {
     return Boolean(this.atmosphereState?.match?.watchWindow);
-  }
-
-  /** QA / visual capture helper (?qa=1) — not used in normal play. */
-  primeTvMatchDemo() {
-    this.atmosphereScheduler.reset(MATCH_START_OFFSET_SEC + 24);
-    this.atmosphereState = this.atmosphereScheduler.getState();
-    this.playerPos.set(4.15, 0, 0.05);
-    this.playerYaw = Math.PI * 0.52;
-    this.cameraYaw = this.playerYaw;
-    this.matchWatch.beginWatch(this.atmosphereState.match.fixtureKey);
-    this.matchWatch.setRoot('home', this.atmosphereState.match.fixtureKey);
-    this._pulseTvCrowd('qa-demo:1:goal', 'goal');
   }
 
   _pulseTvCrowd(beatKey, beatKind) {
@@ -1593,21 +1583,29 @@ export class GameSimulation {
     }
   }
 
-  _onMatchBeat(ev) {
-    if (!ev?.match) return;
-    const kind = ev.kind?.replace?.('match_', '') || ev.match.lastBeatKind;
+  _syncMatchBeatFromState(match, { allowPopups = true } = {}) {
+    if (!match?.lastBeatKey) return;
+    if (match.lastBeatKey === this._lastMatchBeatKey) return;
+    this._lastMatchBeatKey = match.lastBeatKey;
+    const kind = match.lastBeatKind;
     if (['kickoff', 'goal', 'opponent_goal', 'save'].includes(kind)) {
-      this._pulseTvCrowd(ev.match.lastBeatKey, kind);
+      this._pulseTvCrowd(match.lastBeatKey, kind);
     }
     if (kind === 'goal' || kind === 'opponent_goal' || kind === 'save') {
-      this._playerMatchReaction(kind);
+      if (allowPopups) this._playerMatchReaction(kind);
     }
     if (kind === 'fulltime') {
-      const result = this.matchWatch.settleFullTime({ match: ev.match, cash: this.cash });
+      const result = this.matchWatch.settleFullTime({ match, cash: this.cash });
       this.cash = result.cash;
       if (result.respectDelta > 0) this.addRespect(result.respectDelta);
-      for (const msg of result.messages) {
-        this.hud.pushToast(msg, msg.includes('WON') ? 'legend' : msg.includes('RESPECT') ? 'success' : 'warning', 3.0);
+      if (allowPopups) {
+        for (const msg of result.messages) {
+          this.hud.pushToast(
+            msg,
+            msg.includes('WON') ? 'legend' : msg.includes('RESPECT') ? 'success' : 'warning',
+            3.0
+          );
+        }
       }
       this._clearNpcTvCrowd();
     }
@@ -1665,8 +1663,9 @@ export class GameSimulation {
       },
     ];
 
+    const bettingOpen = isMatchBettingOpen(match);
     const openBet = mw.bet && !mw.bet.settled && mw.bet.fixtureKey === fixtureKey;
-    if (!openBet) {
+    if (!openBet && bettingOpen) {
       const needSide = mw.rootedSide ? mw.rootedSide : null;
       for (const stake of MATCH_BET_STAKES) {
         options.push({
@@ -1678,11 +1677,17 @@ export class GameSimulation {
           disabled: !needSide || this.cash < stake,
           onSelect: () => {
             if (!needSide) return;
+            const liveMatch = this.atmosphereState?.match;
+            if (!isMatchBettingOpen(liveMatch)) {
+              this.hud.pushToast('FULL TIME — NO MORE BETS', 'warning', 2.2);
+              return;
+            }
             const res = this.matchWatch.placeBet({
               side: needSide,
               stake,
-              fixtureKey,
+              fixtureKey: liveMatch?.fixtureKey || fixtureKey,
               cash: this.cash,
+              match: liveMatch,
             });
             if (!res.ok) {
               const reason =
@@ -1690,7 +1695,9 @@ export class GameSimulation {
                   ? 'NOT ENOUGH CASH'
                   : res.reason === 'duplicate_bet'
                     ? 'ALREADY BET THIS MATCH'
-                    : 'BET REFUSED';
+                    : res.reason === 'betting_closed'
+                      ? 'BETTING CLOSED'
+                      : 'BET REFUSED';
               this.hud.pushToast(reason, 'warning', 2.2);
               return;
             }
@@ -2421,11 +2428,6 @@ export class GameSimulation {
       } else if (ev.kind === 'match_fulltime') {
         this.sound.playCrowdCheer();
         this.hud.pushToast(ev.label, 'success', 3.4);
-      }
-    }
-    for (const ev of events) {
-      if (String(ev.kind || '').startsWith('match_')) {
-        this._onMatchBeat(ev);
       }
     }
   }
@@ -4601,6 +4603,7 @@ export class GameSimulation {
       if (atmState?.match?.fixtureKey) {
         this.matchWatch.syncFixture(atmState.match.fixtureKey);
       }
+      this._syncMatchBeatFromState(atmState.match, { allowPopups });
       this._handleAtmosphereEvents(atmEvents);
     }
 

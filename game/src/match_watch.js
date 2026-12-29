@@ -20,15 +20,15 @@ export const MATCH_TV_GLANCE_SEC = 3.2;
 export const TV_CROWD_NPC_IDS = ['npc_regular', 'npc_buddy'];
 export const TV_GLANCE_NPC_IDS = ['npc_bartender', 'npc_jukebox', 'npc_bouncer'];
 
-/** Viewing positions in front of the east-facing wall TV (screen −X). */
+/** Viewing positions west of the pillar TV (screen faces −X, crowd looks east at the display). */
 export const TV_CROWD_SLOTS = [
-  { x: 4.55, z: -0.85 },
-  { x: 4.55, z: 0.0 },
-  { x: 4.55, z: 0.85 },
-  { x: 4.2, z: -1.35 },
-  { x: 4.2, z: 1.35 },
-  { x: 3.9, z: -1.65 },
-  { x: 3.9, z: 1.65 },
+  { x: 2.65, z: -0.85 },
+  { x: 2.65, z: 0.0 },
+  { x: 2.65, z: 0.85 },
+  { x: 2.35, z: -1.25 },
+  { x: 2.35, z: 1.25 },
+  { x: 2.05, z: -1.55 },
+  { x: 2.05, z: 1.55 },
 ];
 
 function cycleMeta(elapsedSec) {
@@ -57,6 +57,13 @@ export function distanceToTv(pos, tvPos = DEFAULT_TV_POS) {
 
 export function isNearTv(pos, tvPos = DEFAULT_TV_POS, radius = MATCH_TV_INTERACT_RADIUS) {
   return distanceToTv(pos, tvPos) <= radius;
+}
+
+export function isMatchBettingOpen(match) {
+  if (!match || typeof match !== 'object') return false;
+  if (!match.live) return false;
+  if (match.status === 'fulltime' || match.lastBeatKind === 'fulltime') return false;
+  return true;
 }
 
 export function facingYawTowardTv(fromPos, tvPos = DEFAULT_TV_POS) {
@@ -91,6 +98,7 @@ function emptyWatchState() {
     rootedFixtureKey: '',
     bet: null, // { fixtureKey, side, stake, settled }
     finishRespectGranted: false,
+    finishRespectFixtureKey: '',
     watchFixtureKey: '',
     crowdPulseKey: '',
   };
@@ -108,6 +116,7 @@ export function createMatchWatchController() {
         watchFixtureKey: state.watchFixtureKey,
         bet: state.bet ? { ...state.bet } : null,
         finishRespectGranted: state.finishRespectGranted,
+        finishRespectFixtureKey: state.finishRespectFixtureKey,
         crowdPulseKey: state.crowdPulseKey,
       };
     },
@@ -148,12 +157,13 @@ export function createMatchWatchController() {
       state.rootedFixtureKey = '';
     },
 
-    placeBet({ side, stake, fixtureKey, cash }) {
+    placeBet({ side, stake, fixtureKey, cash, match = null }) {
       const bal = Number(cash);
       const amount = Number(stake);
       if (side !== 'home' && side !== 'away') return { ok: false, cash: bal, reason: 'invalid_side' };
       if (!MATCH_BET_STAKES.includes(amount)) return { ok: false, cash: bal, reason: 'invalid_stake' };
       if (!Number.isFinite(bal) || bal < amount) return { ok: false, cash: bal, reason: 'insufficient_cash' };
+      if (!isMatchBettingOpen(match)) return { ok: false, cash: bal, reason: 'betting_closed' };
       const key = String(fixtureKey || '');
       if (!key) return { ok: false, cash: bal, reason: 'no_fixture' };
       if (state.bet && state.bet.fixtureKey === key && !state.bet.settled) {
@@ -206,9 +216,10 @@ export function createMatchWatchController() {
         state.watching &&
         fixtureKey &&
         state.watchFixtureKey === fixtureKey &&
-        !state.finishRespectGranted
+        state.finishRespectFixtureKey !== fixtureKey
       ) {
         state.finishRespectGranted = true;
+        state.finishRespectFixtureKey = fixtureKey;
         respectDelta = MATCH_WATCH_RESPECT_FINISH;
         messages.push(`WATCHED THE FINISH +${respectDelta} RESPECT`);
       }
@@ -226,6 +237,10 @@ export function createMatchWatchController() {
       if (state.rootedFixtureKey && state.rootedFixtureKey !== key) {
         state.rootedSide = null;
         state.rootedFixtureKey = '';
+      }
+      if (state.finishRespectFixtureKey && state.finishRespectFixtureKey !== key) {
+        state.finishRespectGranted = false;
+        state.finishRespectFixtureKey = '';
       }
       if (state.watchFixtureKey && state.watchFixtureKey !== key && !state.watching) {
         state.watchFixtureKey = '';

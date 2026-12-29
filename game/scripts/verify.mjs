@@ -94,6 +94,7 @@ import {
 } from '../src/atmosphere.js';
 import {
   createMatchWatchController,
+  isMatchBettingOpen,
   isMatchWatchWindow,
   isNearTv,
 } from '../src/match_watch.js';
@@ -668,17 +669,18 @@ function checkMatchWatchBetting() {
 
   const ctrl = createMatchWatchController();
   const key = '3:1';
+  const openMatch = { live: true, status: 'live', lastBeatKind: 'goal', fixtureKey: key };
   let cash = 50;
-  const bad = ctrl.placeBet({ side: 'home', stake: 20, fixtureKey: key, cash: 15 });
+  const bad = ctrl.placeBet({ side: 'home', stake: 20, fixtureKey: key, cash: 15, match: openMatch });
   assert.equal(bad.ok, false);
   assert.equal(bad.reason, 'insufficient_cash');
 
-  const placed = ctrl.placeBet({ side: 'home', stake: 10, fixtureKey: key, cash });
+  const placed = ctrl.placeBet({ side: 'home', stake: 10, fixtureKey: key, cash, match: openMatch });
   assert.equal(placed.ok, true);
   cash = placed.cash;
   assert.equal(cash, 40);
 
-  const dup = ctrl.placeBet({ side: 'home', stake: 5, fixtureKey: key, cash });
+  const dup = ctrl.placeBet({ side: 'home', stake: 5, fixtureKey: key, cash, match: openMatch });
   assert.equal(dup.ok, false);
   assert.equal(dup.reason, 'duplicate_bet');
 
@@ -690,8 +692,56 @@ function checkMatchWatchBetting() {
   assert.ok(win.respectDelta >= 0);
 
   const refundCtrl = createMatchWatchController();
-  refundCtrl.placeBet({ side: 'away', stake: 5, fixtureKey: '9:0', cash: 40 });
+  refundCtrl.placeBet({
+    side: 'away',
+    stake: 5,
+    fixtureKey: '9:0',
+    cash: 40,
+    match: { live: true, status: 'live', lastBeatKind: 'kickoff', fixtureKey: '9:0' },
+  });
   assert.equal(refundCtrl.clearForNightReset(), 5);
+
+  const ftMatch = sampleMatchState(MATCH_START_OFFSET_SEC + 76);
+  assert.equal(ftMatch.live, true);
+  assert.equal(ftMatch.lastBeatKind, 'fulltime');
+  assert.equal(isMatchBettingOpen(ftMatch), false);
+  const closedBetCtrl = createMatchWatchController();
+  const closedBet = closedBetCtrl.placeBet({
+    side: 'home',
+    stake: 5,
+    fixtureKey: ftMatch.fixtureKey,
+    cash: 60,
+    match: ftMatch,
+  });
+  assert.equal(closedBet.ok, false);
+  assert.equal(closedBet.reason, 'betting_closed');
+
+  const sched = createAtmosphereScheduler();
+  sched.reset(MATCH_START_OFFSET_SEC + 74.5);
+  const suppressed = sched.tick(2, { active: true, allowPopups: false });
+  assert.equal(suppressed.state.match.lastBeatKind, 'fulltime');
+  assert.ok(suppressed.events.length === 0);
+  const ctrl2 = createMatchWatchController();
+  const preFt = sampleMatchState(MATCH_START_OFFSET_SEC + 50);
+  const preBet = ctrl2.placeBet({
+    side: 'home',
+    stake: 10,
+    fixtureKey: preFt.fixtureKey,
+    cash: 50,
+    match: preFt,
+  });
+  assert.equal(preBet.ok, true);
+  assert.equal(ctrl2.getState().bet?.stake, 10);
+  const settled = ctrl2.settleFullTime({ match: suppressed.state.match, cash: 40 });
+  assert.equal(settled.cash, 60);
+
+  const respectCtrl = createMatchWatchController();
+  respectCtrl.beginWatch('1:0');
+  respectCtrl.settleFullTime({ match: { fixtureKey: '1:0', homeScore: 2, awayScore: 1 }, cash: 10 });
+  respectCtrl.syncFixture('2:0');
+  respectCtrl.beginWatch('2:0');
+  const second = respectCtrl.settleFullTime({ match: { fixtureKey: '2:0', homeScore: 1, awayScore: 0 }, cash: 10 });
+  assert.ok(second.respectDelta > 0);
 
   console.log('[ok] Match watch TV proximity, betting, settlement, and refund');
 }

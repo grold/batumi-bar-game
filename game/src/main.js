@@ -462,7 +462,6 @@ async function boot() {
         height: Number((n.actor.height || 0).toFixed(3)),
         clips: Object.keys(n.actor.anim.actions || {}),
       })),
-      qaMatchTv: () => sim.primeTvMatchDemo?.(),
       externalNpcs: [
         {
           id: 'npc_johnson',
