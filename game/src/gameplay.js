@@ -152,6 +152,7 @@ export class GameSimulation {
     multiplayer = null,
     touch = null,
     partyFx = null,
+    photoBooth = null,
     progression = null,
     cosmetics = null,
   }) {
@@ -176,6 +177,7 @@ export class GameSimulation {
     this.multiplayer = multiplayer;
     this.touch = touch;
     this.partyFx = partyFx;
+    this.photoBooth = photoBooth;
     this.atmosphereScheduler = createAtmosphereScheduler();
     this.atmosphereState = this.atmosphereScheduler.getState();
     this.matchWatch = createMatchWatchController();
@@ -364,6 +366,7 @@ export class GameSimulation {
       partyDancing: Boolean(this.partyFx?.getState?.().dancing),
       partyShots: this.partyFx ? this.partyFx.getState().activeShots : [],
       photoMode: Boolean(this.partyFx?.isPhotoMode?.()),
+      photoSave: this.photoBooth?.getState() || null,
       heat: Number(this.heat.toFixed(2)),
       stars: Math.floor(this.heat),
       pintsOrdered: this.pintsOrdered,
@@ -468,6 +471,7 @@ export class GameSimulation {
     this.partyTimer = 0;
     this.partyFx?.reset({ clearPhoto: true });
     this.hud.setPhotoMode(false);
+    this.photoBooth?.clearWall();
     this.bouncerChasing = false;
     this.focusOverride = null;
     this.atmosphereState = this.atmosphereScheduler.reset();
@@ -501,6 +505,38 @@ export class GameSimulation {
   togglePhotoMode() {
     if (this.phase !== 'playing') return false;
     return this.setPhotoMode(!this.partyFx?.isPhotoMode?.());
+  }
+
+  _isOverlayGameOpen() {
+    return Boolean(this.minigames?.isOpen() || this.karaoke?.isOpen() || this.supraOverlay?.isOpen());
+  }
+
+  _canUsePhotoActions() {
+    return this.phase === 'playing' && Boolean(this.partyFx?.isPhotoMode?.()) && !this._isOverlayGameOpen();
+  }
+
+  savePhoto() {
+    return this._canUsePhotoActions() && Boolean(this.photoBooth?.save());
+  }
+
+  pinPhoto() {
+    return this._canUsePhotoActions() && Boolean(this.photoBooth?.pin());
+  }
+
+  _handlePhotoKey(e) {
+    if (!this._canUsePhotoActions()) return false;
+    if (e.code === 'Enter' || e.code === 'NumpadEnter') {
+      // A keyboard-focused chip already turns Enter into its own click.
+      if (e.target?.closest?.('button')) return true;
+      e.preventDefault();
+      if (!e.repeat) this.savePhoto();
+      return true;
+    }
+    if (e.code === 'KeyT') {
+      if (!e.repeat) this.pinPhoto();
+      return true;
+    }
+    return false;
   }
 
   pauseGame() {
@@ -1081,6 +1117,7 @@ export class GameSimulation {
     }
 
     if (this.phase !== 'playing') return;
+    if (this._handlePhotoKey(e)) return;
 
     this.keys.add(code);
 
@@ -4556,7 +4593,8 @@ export class GameSimulation {
       if (b.ttl <= 0) this.bubbles.splice(i, 1);
     }
 
-    if (this.phase !== 'playing' && this.partyFx?.isPhotoMode?.()) {
+    // Karaoke and PvP duels open over the 'playing' phase, so close Photo Mode for those too.
+    if (this.partyFx?.isPhotoMode?.() && (this.phase !== 'playing' || this._isOverlayGameOpen())) {
       this.setPhotoMode(false);
     }
 

@@ -30,6 +30,7 @@ You play as **Valeko** during an evening out at Pinta Bar in Batumi, Georgia.
 | `H` | Wave & drop a toast bubble |
 | `B` | Toggle Quick Emote wheel (`Gaumarjos!`, `Dance`, `Toast`, `Cheers!`) |
 | `P` | Toggle HUD-free **Photo Mode** (narrower FOV: `49°` booth / `53°` roam vs `58°` default; `Esc` exits) |
+| `Enter` / `T` (in Photo Mode) | Save the photo / pin the last saved photo to the Booth #2 wall |
 | `V` | **Tap** while moving to dodge-dash (with i-frames); **hold** to block (`75%` damage reduction) |
 | `1`–`9` | Pick numbered option in any open menu |
 | `M` | Mute / unmute all audio |
@@ -43,6 +44,7 @@ Auto-shown on touch/coarse-pointer devices or viewports `<= 820px` wide (hidden 
 - **Empty canvas drag:** Orbit camera (multi-touch safe).
 - **Right action cluster:** `E` (`ACT`, shows live prompt hint), `F` (`DRINK`), `G` (`PUNCH`), `V` (tap `DODGE`, hold `180ms+` to block).
 - **Top pills:** `II PAUSE` and `M AUDIO`.
+- **In Photo Mode:** round shutter button on the right saves the photo; tap `PIN TO BOOTH WALL` to pin it.
 
 ---
 
@@ -151,6 +153,13 @@ Four clickable/interactable west-wall booth seats:
 - `Booth #3` (back bench)
 
 While seated, you can still sip (`F`/`Space`) and wave (`H`). Booth #2 uses `E` to reopen the table menu (flight, Alexey, Stand Up). Booth #1 and Booth #3 use `E` to open the table menu. Sitting auto-stands on pause, `WASTED`, `KO'D`, or `BUSTED`.
+
+### Saving & Pinning Photos (`photo_save.js`)
+Turn on Photo Mode (`P`, or **Photo Mode** in the pause menu), frame the shot, then press `Enter`, click **SAVE PHOTO**, or tap the shutter.
+- **Save:** downloads the current 3D view as `pinta-bar-batumi-<date>-<shot>.png` at the game's render resolution. The HUD, menus, toasts, speech bubbles, and buttons are never in the picture.
+- **Pin to booth wall:** after a save, press `T` or click **PIN TO BOOTH WALL** to hang that shot in Hero Booth #2. The wall holds `4` photos; a fifth replaces the oldest.
+- Pinned photos last until you restart the night or reload the page. Nothing is uploaded, stored in the browser, or shown to other players.
+- If a capture fails, a toast says so and you can try again. Leaving Photo Mode drops the pin offer; the downloaded file is unaffected.
 
 ### Booth #1 Regulars Table (`booth_tables.js`)
 - **Order a Pint to the Table:** same draft and wine list prices as the bar, `+10` Respect (`+6` for Borjomi), Mikhail walks the pint over.
@@ -278,5 +287,5 @@ Click the **VIP pill** to view saved progress (`localStorage` key `pinta_bar_pro
 
 - **Phases:** `title` → `playing` ↔ `menu` / `paused` → `wasting` (`1.65s` ragdoll collapse) → `wasted` (`WASTED` or `KO'D`) or `busted`.
 - **Read-only inspection hooks** (`game/src/main.js`, used by `npm run verify`):
-  - `window.__pintaState()` — phase, cash, respect, buzz, hangover, `hp`/`maxHp`/`blocking`/`dodging`/`activeFighters`, `seated`/`seatedId`/`mpPlayers`, outside, heat, stars, pintsOrdered, legendReached, bouncerChasing, track, heldDrink, playerPos/Yaw, cameraYaw, activePrompt, bouncerPos, NPC coordinates.
+  - `window.__pintaState()` — phase, cash, respect, buzz, hangover, `hp`/`maxHp`/`blocking`/`dodging`/`activeFighters`, `seated`/`seatedId`/`mpPlayers`, outside, heat, stars, pintsOrdered, legendReached, bouncerChasing, `photoMode`/`photoSave`, track, heldDrink, playerPos/Yaw, cameraYaw, activePrompt, bouncerPos, NPC coordinates.
   - `window.__pintaInfo` — GLB fallback flags, `playerHasSocket`, heights, animation clip lists, and `getRenderStats()` (`calls`, `triangles`, `geometries`, `textures`).

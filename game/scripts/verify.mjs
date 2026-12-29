@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import {
   applyNpcHeadLookAt,
   createBeerInstance,
@@ -80,6 +81,14 @@ import {
   createPartyFx,
   createPhotoModeState,
 } from '../src/party_fx.js';
+import {
+  PHOTO_WALL_CAP,
+  PHOTO_WALL_SLOTS,
+  createPhotoBooth,
+  createPhotoWall,
+  isBlankPixels,
+  photoFileName,
+} from '../src/photo_save.js';
 import {
   CYCLE_PHASES,
   DEFAULT_PHASE_DURATION_SEC,
@@ -738,6 +747,117 @@ function checkPartyFx() {
   assert.equal(fx.isPhotoMode(), false);
   fx.dispose();
   console.log('[ok] Party FX shot glasses, non-shadow dance lights, confetti pool, and Photo Mode');
+}
+
+function checkPhotoSave() {
+  // 1. File names and blank-frame detection
+  assert.equal(photoFileName(new Date(2026, 0, 5, 23, 30), 7), 'pinta-bar-batumi-2026-01-05-07.png');
+  const flat = (r, g, b, a) => Uint8ClampedArray.from({ length: 64 }, (_, i) => [r, g, b, a][i % 4]);
+  assert.equal(isBlankPixels(flat(0, 0, 0, 0)), true, 'a cleared drawing buffer is blank');
+  assert.equal(isBlankPixels(flat(0, 0, 0, 255)), true, 'solid black is blank');
+  assert.equal(isBlankPixels(new Uint8ClampedArray(0)), true);
+  const picture = flat(40, 30, 20, 255);
+  picture[8] = 210;
+  assert.equal(isBlankPixels(picture), false, 'a frame with contrast is a picture');
+
+  // 2. Booth wall: capped, oldest replaced, replaced textures disposed, cleared on restart
+  assert.ok(PHOTO_WALL_CAP >= 3 && PHOTO_WALL_CAP <= 4, 'booth wall cap should stay at 3-4 photos');
+  assert.equal(PHOTO_WALL_SLOTS.length, PHOTO_WALL_CAP);
+  const wallScene = new THREE.Scene();
+  const wall = createPhotoWall(wallScene);
+  const printOf = (slot) => wall.group.children[slot].children.find((m) => m.material.isMeshBasicMaterial);
+  const visible = () => wall.group.children.filter((h) => h.visible).length;
+  const disposed = [];
+  const pinned = [];
+  const pin = (i) => {
+    const count = wall.pin({ width: 600, height: 400 });
+    const texture = printOf(i % PHOTO_WALL_CAP).material.map;
+    texture.addEventListener('dispose', () => disposed.push(i));
+    pinned.push(texture);
+    return count;
+  };
+  assert.equal(visible(), 0, 'no frames should hang before a photo is pinned');
+  for (let i = 0; i < PHOTO_WALL_CAP; i++) assert.equal(pin(i), i + 1);
+  assert.deepEqual(disposed, []);
+  assert.equal(pin(PHOTO_WALL_CAP), PHOTO_WALL_CAP, 'a full wall must not grow');
+  assert.equal(visible(), PHOTO_WALL_CAP);
+  assert.deepEqual(disposed, [0], 'the oldest texture should be disposed when its slot is reused');
+  assert.equal(printOf(0).material.map, pinned[PHOTO_WALL_CAP], 'the newest photo should take the oldest slot');
+  wall.clear();
+  assert.equal(visible(), 0, 'restart should empty the wall');
+  assert.deepEqual([...disposed].sort(), pinned.map((_, i) => i), 'clearing should dispose every texture once');
+  assert.deepEqual(wall.getState(), { count: 0, cap: PHOTO_WALL_CAP, pinned: 0 });
+
+  // 3. Save and pin flow against a fake encoder
+  const encodes = [];
+  const downloads = [];
+  const toasts = [];
+  let offer = false;
+  let grab = () => ({ width: 1280, height: 720, toBlob: (cb) => encodes.push(cb) });
+  const booth = createPhotoBooth({
+    grabFrame: () => grab(),
+    wall,
+    hud: {
+      setPhotoPinOffer: (on) => { offer = on; },
+      showPhotoToast: (text, kind) => toasts.push(`photo:${kind}`),
+      pushToast: (text, kind) => toasts.push(`hud:${kind}`),
+    },
+    download: (blob, name) => downloads.push(name),
+    thumbnail: () => ({ width: 600, height: 400 }),
+  });
+  const png = { size: 1024 };
+
+  assert.equal(booth.save(), false, 'saving needs Photo Mode');
+  booth.setActive(true);
+  assert.equal(booth.pin(), false, 'nothing to pin before a save');
+  assert.equal(booth.save(), true);
+  assert.equal(booth.save(), false, 'a second press while encoding should be ignored');
+  encodes.shift()(png);
+  assert.equal(downloads.length, 1);
+  assert.equal(offer, true);
+  assert.equal(booth.pin(), true);
+  assert.equal(booth.pin(), false, 'one shot pins once');
+  assert.equal(offer, false);
+  assert.equal(booth.getState().wall.count, 1);
+
+  // Leaving Photo Mode mid-encode still downloads, but leaves no pin prompt behind
+  booth.save();
+  booth.setActive(false);
+  encodes.shift()(png);
+  assert.equal(downloads.length, 2);
+  assert.equal(offer, false, 'pin offer must not outlive Photo Mode');
+  assert.equal(toasts.at(-1), 'hud:success', 'a late save should report on the normal HUD');
+
+  // Both failure paths report a toast and leave the booth ready for another try
+  const { warn } = console;
+  console.warn = () => {};
+  try {
+    booth.setActive(true);
+    booth.save();
+    encodes.shift()(null);
+    assert.equal(toasts.at(-1), 'photo:danger', 'an empty encode should show an error toast');
+    const working = grab;
+    grab = () => { throw new Error('WebGL context lost'); };
+    assert.equal(booth.save(), false);
+    assert.equal(toasts.at(-1), 'photo:danger', 'a failed grab should show an error toast');
+    assert.equal(downloads.length, 2, 'failed captures must not download anything');
+    assert.equal(booth.getState().saving, false);
+    grab = working;
+    assert.equal(booth.save(), true, 'saving should work again after a failure');
+  } finally {
+    console.warn = warn;
+  }
+  booth.clearWall();
+  assert.equal(booth.getState().wall.count, 0);
+  wall.dispose();
+  assert.equal(wallScene.children.length, 0);
+
+  const assetsSrc = fs.readFileSync(path.join(GAME_DIR, 'src', 'assets.js'), 'utf8');
+  assert.ok(
+    assetsSrc.includes('if (obj.isSkinnedMesh) obj.frustumCulled = false;'),
+    'player skinned meshes must skip stale-bounds culling, or booth photos lose his head'
+  );
+  console.log('[ok] Photo save naming, blank detection, failure toasts, and capped booth wall');
 }
 
 function checkAtmosphereAndMatchEvents() {
@@ -1705,6 +1825,67 @@ function clickMenuOption(title) {
   assert.equal(ok, true, `could not pick menu option '${title}' (have ${menuTitles().join(' | ')})`);
 }
 
+function pwTouch(points) {
+  pw('run-code', `async (page) => {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    const points = ${JSON.stringify(points)};
+    for (const [i, [x, y]] of points.entries()) {
+      await cdp.send('Input.dispatchTouchEvent', { type: i ? 'touchMove' : 'touchStart', touchPoints: [{ x, y }] });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForTimeout(400);
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    await cdp.detach();
+  }`);
+}
+
+// Phones have no Esc key: every row must scroll into reach while the close button stays put.
+function checkPhoneMenu(width, height, titles) {
+  const size = `${width}x${height}`;
+  pw('resize', String(width), String(height));
+  const targetAt = (selector, index = 0) => pwEval(`(() => {
+    const el = document.querySelectorAll(${JSON.stringify(selector)})[${index}];
+    if (el.matches('.menu-option-btn')) el.scrollIntoView({ block: 'nearest' });
+    const r = el.getBoundingClientRect();
+    const [x, y] = [r.x + r.width / 2, r.y + r.height / 2];
+    return { x, y, inside: r.top >= 0 && r.bottom <= innerHeight, hit: el.contains(document.elementFromPoint(x, y)) };
+  })()`);
+  const assertTappable = (target, label) => assert.ok(target.inside && target.hit, `${label} not tappable at ${size}: ${JSON.stringify(target)}`);
+
+  const list = pwEval(`(() => {
+    const o = document.querySelector('#menu-options');
+    const p = document.querySelector('#menu-panel');
+    o.scrollTop = 0;
+    const r = o.getBoundingClientRect();
+    return { x: r.x + r.width / 2, top: r.top, bottom: r.bottom, hidden: o.scrollHeight - o.clientHeight, panelHidden: p.scrollHeight - p.clientHeight };
+  })()`);
+  assert.ok(list.panelHidden <= 1, `menu header/footer should stay pinned at ${size} (hidden px: ${list.panelHidden})`);
+  if (list.hidden > 1) {
+    const [from, to] = [list.bottom - 20, list.top + 20];
+    pwTouch([0, 0.25, 0.5, 0.75, 1].map((k) => [list.x, from + (to - from) * k]));
+    assert.ok(pwEval("document.querySelector('#menu-options').scrollTop") > 0, `menu list should scroll by touch at ${size}`);
+  }
+  for (const [i, title] of titles.entries()) {
+    assertTappable(targetAt('#menu-options .menu-option-btn', i), title);
+    assertTappable(targetAt('#menu-close'), `close button (scrolled to ${title})`);
+  }
+  pwScreenshot(path.join(shotsDir, `07_bartender_menu_${size}.png`));
+
+  const wine = targetAt('#menu-options .menu-option-btn', titles.indexOf('Wine List →'));
+  pwTouch([[wine.x, wine.y]]);
+  assert.equal(menuTitles()[0], WINE_MENU[0].name, `tapping Wine List should open it at ${size}`);
+  const back = targetAt('#menu-options .menu-option-btn', WINE_MENU.length);
+  assertTappable(back, 'Back');
+  pwTouch([[back.x, back.y]]);
+  assert.deepEqual(menuTitles(), titles, `tapping Back should return to the draft menu at ${size}`);
+  const close = targetAt('#menu-close');
+  pwTouch([[close.x, close.y]]);
+  assert.equal(pwEval('window.__pintaState().phase'), 'playing', `tapping the close button should leave the menu at ${size}`);
+  pw('press', 'KeyE');
+  clickMenuOption('Order Beer');
+}
+
 async function runWineSmoke(url) {
   // Fresh 120₾ tab: the wardrobe checks above spend almost all of the cash.
   pwEval('localStorage.clear()');
@@ -1735,6 +1916,8 @@ async function runWineSmoke(url) {
   clickMenuOption('Wine List');
   clickMenuOption('← Back');
   assert.deepEqual(menuTitles(), rootTitles, 'wine menu should lead back to the draft menu');
+  for (const [w, h] of [[844, 390], [390, 844]]) checkPhoneMenu(w, h, rootTitles);
+  pw('resize', '1280', '720');
   pw('press', 'Escape');
 
   for (const [i, wine] of WINE_MENU.entries()) {
@@ -1767,6 +1950,131 @@ async function runWineSmoke(url) {
     assert.ok(done.respect > held.respect, `${wine.id} sips should add Respect`);
   }
   console.log('[ok] Wine list ordered and sipped in-browser (Saperavi, Rkatsiteli, House Pour)');
+}
+
+async function waitForEval(expr, label, timeoutMs = 30_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (pwEval(expr)) return;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error(`Timed out waiting for ${label}`);
+}
+
+/** Decodes the 8-bit, non-interlaced PNGs that canvas.toBlob() writes. */
+function decodePng(buf) {
+  assert.equal(buf.readUInt32BE(0), 0x89504e47, 'saved photo is not a PNG');
+  const idat = [];
+  let width = 0;
+  let height = 0;
+  let bpp = 0;
+  for (let off = 8; off < buf.length; ) {
+    const len = buf.readUInt32BE(off);
+    const type = buf.toString('ascii', off + 4, off + 8);
+    const data = buf.subarray(off + 8, off + 8 + len);
+    if (type === 'IHDR') {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      assert.equal(data[8], 8, 'expected an 8-bit PNG');
+      assert.equal(data[12], 0, 'expected a non-interlaced PNG');
+      bpp = { 2: 3, 6: 4 }[data[9]];
+      assert.ok(bpp, `unexpected PNG colour type ${data[9]}`);
+    } else if (type === 'IDAT') idat.push(data);
+    off += 12 + len;
+  }
+  const raw = zlib.inflateSync(Buffer.concat(idat));
+  const stride = width * bpp;
+  const px = Buffer.alloc(stride * height);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)];
+    for (let x = 0; x < stride; x++) {
+      const i = y * stride + x;
+      const a = x >= bpp ? px[i - bpp] : 0;
+      const b = y > 0 ? px[i - stride] : 0;
+      const c = x >= bpp && y > 0 ? px[i - stride - bpp] : 0;
+      let pred = 0;
+      if (filter === 1) pred = a;
+      else if (filter === 2) pred = b;
+      else if (filter === 3) pred = (a + b) >> 1;
+      else if (filter === 4) {
+        const pa = Math.abs(b - c);
+        const pb = Math.abs(a - c);
+        const pc = Math.abs(a + b - 2 * c);
+        pred = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+      }
+      px[i] = raw[y * (stride + 1) + 1 + x] + pred;
+    }
+  }
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  for (let i = 0; i < width * height; i++) {
+    for (let ch = 0; ch < 4; ch++) rgba[i * 4 + ch] = ch < bpp ? px[i * bpp + ch] : 255;
+  }
+  return { width, height, rgba };
+}
+
+/** Saves, pins, fails and restarts through the real UI, starting from the title screen. */
+async function smokePhotoSave() {
+  const photosDir = path.join(shotsDir, 'photos');
+  fs.rmSync(photosDir, { recursive: true, force: true });
+  const photo = (expr) => `(({ photoMode, photoSave, phase }) => ${expr})(window.__pintaState())`;
+
+  pwEval("document.querySelector('#play-btn').click()");
+  await waitForEval(photo("phase === 'playing'"), 'play phase before Photo Mode');
+  pw('press', 'KeyP');
+  await waitForEval(photo('photoMode'), 'Photo Mode');
+
+  // Paint the controls magenta so any HUD pixel in the saved file is unmistakable
+  pwEval("[...document.querySelectorAll('#photo-exit-chip, #photo-bar button')].forEach((el) => { el.style.background = '#ff00ff'; }) ?? true");
+  pw(
+    'run-code',
+    `async (page) => {
+      const [download] = await Promise.all([page.waitForEvent('download', { timeout: 30000 }), page.keyboard.press('Enter')]);
+      await download.saveAs(${JSON.stringify(photosDir)} + '/' + download.suggestedFilename());
+    }`
+  );
+  const files = fs.readdirSync(photosDir);
+  assert.equal(files.length, 1, `expected one downloaded photo, got ${files}`);
+  assert.match(files[0], /^pinta-bar-batumi-\d{4}-\d{2}-\d{2}-01\.png$/);
+  const saved = decodePng(fs.readFileSync(path.join(photosDir, files[0])));
+  assert.deepEqual([saved.width, saved.height], pwEval("(({ width, height }) => [width, height])(document.querySelector('canvas'))"));
+  assert.equal(isBlankPixels(saved.rgba, 24), false, 'saved photo is blank');
+  let magenta = 0;
+  for (let i = 0; i < saved.rgba.length; i += 4) {
+    if (saved.rgba[i] > 240 && saved.rgba[i + 1] < 15 && saved.rgba[i + 2] > 240) magenta += 1;
+  }
+  assert.ok(magenta < 50, `HUD leaked into the saved photo (${magenta} px)`);
+
+  await waitForEval(photo('photoSave.canPin'), 'pin offer after a save');
+  pw('press', 'KeyT');
+  await waitForEval(photo('photoSave.wall.count === 1 && !photoSave.canPin'), 'photo pinned to the booth wall');
+
+  // A failed encode reports a toast, and the next save works
+  pwEval('(window.__toBlob = HTMLCanvasElement.prototype.toBlob, HTMLCanvasElement.prototype.toBlob = (cb) => setTimeout(cb, 0, null), true)');
+  pwEval(`(window.__photoToasts = [], new MutationObserver(() => window.__photoToasts.push(document.querySelector('#photo-toast').className)).observe(document.querySelector('#photo-toast'), { attributes: true }), true)`);
+  pw('press', 'Enter');
+  await waitForEval("window.__photoToasts.some((c) => c.includes('danger') && !c.includes('hidden'))", 'failed-capture toast');
+  assert.equal(pwEval(photo('photoSave.saving || photoSave.canPin')), false, 'a failed capture must not leave a prompt');
+  pwEval('(HTMLCanvasElement.prototype.toBlob = window.__toBlob, true)');
+  pwEval("document.querySelector('#photo-save-chip').click()");
+  await waitForEval(photo('photoSave.shots === 2 && photoSave.canPin'), 'save after a failed capture');
+
+  // Leaving Photo Mode drops the pin offer; restarting the night clears the wall
+  pw('press', 'Escape');
+  await waitForEval(photo("phase === 'playing' && !photoMode && !photoSave.canPin"), 'clean Photo Mode exit');
+  assert.equal(pwEval("getComputedStyle(document.querySelector('#photo-bar')).display"), 'none', '#photo-bar should hide with Photo Mode');
+  assert.equal(pwEval(photo('photoSave.wall.count')), 1, 'the wall should last until the night restarts');
+  pw('press', 'Escape');
+  await waitForEval(photo("phase === 'paused'"), 'pause menu');
+  pwEval("document.querySelector('#pause-restart-btn').click()");
+  await waitForEval(photo("phase === 'playing' && photoSave.wall.count === 0"), 'restart to clear the booth wall');
+  console.log(`[ok] Photo Mode save, PNG content (${saved.width}x${saved.height}), pin, failed capture, and restart clear`);
+}
+
+function assertNoConsoleErrors() {
+  const consoleOut = pw('console', 'error');
+  const errorsMatch = consoleOut.match(/Errors:\s*(\d+)/);
+  const errorCount = errorsMatch ? Number(errorsMatch[1]) : (consoleOut.includes('[ERROR]') ? 1 : 0);
+  assert.equal(errorCount, 0, `console errors detected:\n${consoleOut}`);
 }
 
 async function runSmokeTest() {
@@ -1947,12 +2255,10 @@ async function runSmokeTest() {
     assert.ok(afterReload.equippedCosmetics.includes('papakha'), 'papakha did not persist across reload');
     pwScreenshot(path.join(shotsDir, '05_title_cosmetics.png'));
 
+    await smokePhotoSave();
+    assertNoConsoleErrors(); // The wine smoke reloads the page, which can drop earlier console output.
     await runWineSmoke(url);
-
-    const consoleOut = pw('console', 'error');
-    const errorsMatch = consoleOut.match(/Errors:\s*(\d+)/);
-    const errorCount = errorsMatch ? Number(errorsMatch[1]) : (consoleOut.includes('[ERROR]') ? 1 : 0);
-    assert.equal(errorCount, 0, `console errors detected:\n${consoleOut}`);
+    assertNoConsoleErrors();
     console.log(`[ok] playwright smoke passed (moved=${moved.toFixed(2)}m, consoleErrors=0, shots=${shotsDir})`);
   } finally {
     try { pw('close'); } catch {}
@@ -2242,6 +2548,7 @@ checkBarStoolsAndDance();
 checkLoadingTracker();
 checkSpatialAudio();
 checkPartyFx();
+checkPhotoSave();
 checkAtmosphereAndMatchEvents();
 checkMatchWatchBetting();
 checkBoulevardStreet();
