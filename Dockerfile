@@ -5,6 +5,8 @@ COPY game/package.json game/package-lock.json ./
 RUN npm ci
 
 COPY game/ ./
+ARG APP_VERSION=
+ENV APP_VERSION=${APP_VERSION}
 RUN npm run build
 
 FROM node:22-alpine AS runtime

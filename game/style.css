@@ -1148,6 +1148,19 @@ kbd {
   gap: 10px;
 }
 
+.version-badge {
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: rgba(203, 181, 149, 0.72);
+  user-select: text;
+}
+
+.pause-card .version-badge {
+  margin-top: 14px;
+}
+
 /* GTA WASTED / BUSTED End Screen */
 #end-screen {
   position: fixed;
