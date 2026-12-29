@@ -29,6 +29,7 @@ import { MinigameManager } from './minigames.js';
 import { MultiplayerClient } from './multiplayer.js';
 import { attachNpcProps } from './npc_props.js';
 import { createPartyFx } from './party_fx.js';
+import { createFrameGrabber, createPhotoBooth, createPhotoWall } from './photo_save.js';
 import { loadProgression } from './progression.js';
 import { TouchControls } from './touch_controls.js';
 
@@ -237,6 +238,8 @@ async function boot() {
     onCloseMenu: () => sim?.closeMenu(),
     onToggleMute: () => sim?.toggleMute(),
     onTogglePhotoMode: () => sim?.togglePhotoMode(),
+    onSavePhoto: () => sim?.savePhoto(),
+    onPinPhoto: () => sim?.pinPhoto(),
     onEnterPhotoFromPause: () => {
       sim?.resumeGame();
       sim?.setPhotoMode(true);
@@ -382,7 +385,18 @@ async function boot() {
   const supraProps = buildSupraProps(scene);
   const supraOverlay = createSupraOverlay(document.getElementById('game-root'));
   const npcProps = attachNpcProps(npcs);
-  const partyFx = createPartyFx(scene, { npcs, npcProps, room: layout.room });
+  const photoBooth = createPhotoBooth({
+    grabFrame: createFrameGrabber({ renderer, scene, camera }),
+    wall: createPhotoWall(scene),
+    hud,
+    sound,
+  });
+  const partyFx = createPartyFx(scene, {
+    npcs,
+    npcProps,
+    room: layout.room,
+    onPhotoChange: (active) => photoBooth.setActive(active),
+  });
   const brawl = new BrawlSystem(scene, sound, npcProps);
   const mediaScreens = buildMediaScreens(scene, barAsset.root);
   const boulevard = buildBatumiBoulevard(scene, { johnsonActor });
@@ -406,6 +420,7 @@ async function boot() {
     onEmote: () => hud.toggleEmoteWheel(),
     onPause: () => sim?.togglePause(),
     onMute: () => sim?.toggleMute(),
+    onSavePhoto: () => sim?.savePhoto(),
     onCameraDrag: (dx, dy) => sim?.handleMouseMove(dx, dy),
   });
 
@@ -435,6 +450,7 @@ async function boot() {
     multiplayer,
     touch,
     partyFx,
+    photoBooth,
     progression,
     cosmetics,
   });

@@ -717,6 +717,13 @@ export async function loadCharacterAsset(url, id, fallbackOpts, onProgress) {
     const gltf = await loadGLTF(url, onProgress);
     const root = gltf.scene;
     enableShadows(root, true, true);
+    if (id === 'player') {
+      // Three.js caches a skinned mesh's bounds from its first pose. Once Valeko sits, the stale
+      // standing bounds put his head outside the close booth camera and it gets culled.
+      root.traverse((obj) => {
+        if (obj.isSkinnedMesh) obj.frustumCulled = false;
+      });
+    }
     const { height } = groundAndMeasure(root);
     const handSocket = findHandSocket(root);
     const headBone = findHeadBone(root);

@@ -354,6 +354,43 @@
     inset 0 2px 6px rgba(255, 248, 225, 0.65);
 }
 
+/* Photo Mode shutter: the only touch button left on screen while the HUD is hidden */
+.tc-shutter {
+  position: fixed;
+  right: calc(20px + env(safe-area-inset-right, 0px));
+  bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+  z-index: 60;
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 243, 221, 0.9);
+  background: rgba(14, 10, 8, 0.45);
+  color: var(--cream, #fff3dd);
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#game-root.photo-mode.tc-active .tc-shutter {
+  display: flex;
+}
+
+.tc-shutter-ring {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--amber, #f2be60);
+}
+
+.tc-shutter:active {
+  transform: scale(0.93);
+}
+
 /* Bottom-right Action Button Cluster */
 .tc-actions {
   position: fixed;

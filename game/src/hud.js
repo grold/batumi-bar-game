@@ -18,6 +18,8 @@ export class HudController {
     onResume,
     onToggleMute,
     onTogglePhotoMode,
+    onSavePhoto,
+    onPinPhoto,
     onEnterPhotoFromPause,
     onInteractClick,
     onEditName,
@@ -151,6 +153,11 @@ export class HudController {
     document.getElementById('pause-vip-btn')?.addEventListener('click', () => onOpenVip?.());
     document.getElementById('pause-restart-btn').addEventListener('click', () => onRestart?.());
     document.getElementById('photo-exit-chip')?.addEventListener('click', () => onTogglePhotoMode?.());
+    this.photoPinChip = document.getElementById('photo-pin-chip');
+    this.photoToast = document.getElementById('photo-toast');
+    this._photoToastTimer = null;
+    this._bindPhotoChip(document.getElementById('photo-save-chip'), onSavePhoto);
+    this._bindPhotoChip(this.photoPinChip, onPinPhoto);
     this.wakeBtn?.addEventListener('click', () => onWakeUp?.());
     this.restartBtn.addEventListener('click', () => onRestart?.());
     this.menuCloseBtn.addEventListener('click', () => onCloseMenu?.());
@@ -379,8 +386,36 @@ export class HudController {
     this.mpDuelBtn?.classList.toggle('hidden', !(online && count > 1));
   }
 
+  _bindPhotoChip(chip, action) {
+    chip?.addEventListener('click', (e) => {
+      // Drop pointer focus so the next Enter reaches the game instead of re-clicking the chip.
+      if (e.detail > 0) chip.blur();
+      action?.();
+    });
+  }
+
   setPhotoMode(active) {
     this.root.classList.toggle('photo-mode', Boolean(active));
+    if (!active) this._hidePhotoToast();
+  }
+
+  setPhotoPinOffer(visible) {
+    this.photoPinChip?.classList.toggle('hidden', !visible);
+  }
+
+  /** The regular toast stack is hidden with the HUD in Photo Mode, so photo results get their own. */
+  showPhotoToast(text, kind = 'default', duration = 2.4) {
+    if (!this.photoToast) return;
+    this._hidePhotoToast();
+    this.photoToast.className = `gta-toast ${kind}`;
+    this.photoToast.textContent = text;
+    this._photoToastTimer = setTimeout(() => this._hidePhotoToast(), duration * 1000);
+  }
+
+  _hidePhotoToast() {
+    clearTimeout(this._photoToastTimer);
+    this._photoToastTimer = null;
+    this.photoToast?.classList.add('hidden');
   }
 
   setPhase(phase, stats = {}) {

@@ -192,12 +192,18 @@ export class TouchControls {
     this._actions.appendChild(this._btnG);
     this._actions.appendChild(this._btnE);
 
+    this._shutterBtn = createEl('button', 'tc-shutter', { type: 'button', 'aria-label': 'Save photo' });
+    this._shutterBtn.appendChild(createEl('span', 'tc-shutter-ring'));
+    this._shutterBtn.appendChild(createEl('span', 'tc-btn-label')).textContent = 'SAVE';
+
     this._layer.appendChild(this._topBar);
     this._layer.appendChild(this._joyZone);
     this._layer.appendChild(this._actions);
 
     if (this._rootEl && typeof this._rootEl.appendChild === 'function') {
       this._rootEl.appendChild(this._layer);
+      // Sits outside the layer because Photo Mode hides the whole layer with the HUD.
+      this._rootEl.appendChild(this._shutterBtn);
     }
   }
 
@@ -248,6 +254,11 @@ export class TouchControls {
     // Top-bar pills
     this._bindSimpleButton(this._pauseBtn, 'pause', () => this._handlers.onPause?.());
     this._bindSimpleButton(this._emoteBtn, 'emote', () => this._handlers.onEmote?.());
+    // Uses click, not pointerdown: only click counts as a user gesture for downloads on touch.
+    this._on(this._shutterBtn, 'click', () => {
+      this._shutterBtn.blur?.();
+      this._handlers.onSavePhoto?.();
+    });
     this._bindSimpleButton(this._muteBtn, 'mute', () => {
       const result = this._handlers.onMute?.();
       if (typeof result === 'boolean') {
@@ -656,6 +667,7 @@ export class TouchControls {
     }
     this._cleanups.length = 0;
     this._rootEl?.classList?.remove('tc-active');
+    this._shutterBtn?.remove?.();
     if (this._layer?.parentNode && typeof this._layer.parentNode.removeChild === 'function') {
       this._layer.parentNode.removeChild(this._layer);
     } else {
