@@ -1,0 +1,25 @@
+services:
+  batumi-bar:
+    image: ghcr.io/grold/batumi-bar-game:${IMAGE_TAG:-latest}
+    container_name: batumi-bar
+    restart: unless-stopped
+    ports:
+      - "${HOST_BIND:-0.0.0.0}:${HOST_PORT:-5180}:5173"
+    env_file:
+      - .env
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - batumi
+
+networks:
+  batumi:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-batumi
+    ipam:
+      config:
+        - subnet: 172.29.0.0/24
+          gateway: 172.29.0.1

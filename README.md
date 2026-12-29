@@ -138,6 +138,15 @@ podman pull ghcr.io/grold/batumi-bar-game:latest
 podman run --rm -p 5173:5173 ghcr.io/grold/batumi-bar-game:latest
 ```
 
+### Auto-Updating Deployment
+
+Sanitized Docker Compose templates live under `deploy/`:
+
+1. Copy [deploy/compose.yaml](deploy/compose.yaml) and [deploy/env.example](deploy/env.example) (as `.env`, `chmod 0600`) to a host directory outside git and fill in your domain (`PUBLIC_URL`, `VITE_ALLOWED_HOSTS`) and host port (`HOST_PORT`, default `5180` so local dev keeps `5173`).
+2. Start the stack with `docker compose up -d` and enable Docker on boot (`sudo systemctl enable --now docker.service`) so `restart: unless-stopped` survives reboots.
+3. Poll `ghcr.io/grold/batumi-bar-game:latest` on a schedule (e.g., a `systemd` user timer running `docker compose pull && up -d` when the image digest changes) to deploy every merge to `master` without mounting `/var/run/docker.sock` into a third-party container.
+4. For optional live desktop `cliamp` audio with Docker, run `game/cliamp-stream.mjs` on the host with `CLIAMP_BRIDGE_HOST=172.29.0.1` and `CLIAMP_BRIDGE_PORT=5184` (firewall-scoped strictly to the `br-batumi` bridge) and set `CLIAMP_BRIDGE_URL=http://172.29.0.1:5184` in `.env` (see [docs/SECURITY.md](docs/SECURITY.md)).
+
 ## Roadmap
 
 Open feature ideas are tracked in [GitHub Issues](https://github.com/grold/batumi-bar-game/issues).
