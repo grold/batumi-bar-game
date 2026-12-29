@@ -511,6 +511,7 @@ export class HudController {
     this.menuQuote.textContent = quote;
     this.menuCash.textContent = `Cash: ${cash}₾`;
     this.menuOptions.innerHTML = '';
+    this.menuOptions.classList.toggle('compact', options.length > 6);
     this.activeMenuHandlers = [];
 
     const esc = (s) =>

@@ -181,6 +181,53 @@ export const BEER_MENU = [
   },
 ];
 
+// Served in one shared procedural glass (createWineInstance), so no `model` GLB here.
+export const WINE_MENU = [
+  {
+    id: 'saperavi',
+    name: 'Saperavi',
+    subtitle: 'Dark Kakheti red • +20% Buzz, +32 Rep',
+    price: 16,
+    buzzPerSip: 5,
+    respectPerSip: 8,
+    sips: 4,
+    liquidColor: '#3d0514',
+    glassScale: 1,
+    starsDelta: -0.15,
+    isWine: true,
+  },
+  {
+    id: 'rkatsiteli',
+    name: 'Rkatsiteli',
+    subtitle: 'Amber qvevri white • +14% Buzz, +24 Rep',
+    price: 14,
+    buzzPerSip: 3.5,
+    respectPerSip: 6,
+    sips: 4,
+    liquidColor: '#cc7414',
+    glassScale: 1,
+    starsDelta: -0.1,
+    isWine: true,
+  },
+  {
+    id: 'house_wine',
+    name: 'House Pour',
+    subtitle: 'Small glass of table red • +8% Buzz, +6 Rep',
+    price: 7,
+    buzzPerSip: 4,
+    respectPerSip: 3,
+    sips: 2,
+    liquidColor: '#8c1230',
+    glassScale: 0.8,
+    starsDelta: -0.05,
+    isWine: true,
+  },
+];
+
+export function findDrink(id) {
+  return BEER_MENU.find((d) => d.id === id) || WINE_MENU.find((d) => d.id === id) || null;
+}
+
 export const JUKEBOX_TRACKS = [
   { id: 0, name: 'Live cliamp', bpm: 0, desc: 'Streams your local desktop cliamp live', isLive: true },
   { id: 1, name: 'Warm Bar Jazz', bpm: 92, desc: 'Walking upright bass & smoky keys' },
@@ -353,6 +400,13 @@ export const SOBER_TOASTS = [
   'Rich roasted malt!',
   'Crisp Batumi evening pint.',
   'Respect around the bar.',
+];
+
+export const WINE_TOASTS = [
+  'გაუმარჯოს! That is Kakheti in a glass.',
+  'Eight thousand vintages of practice.',
+  'Smooth. Mikhail knows a good cellar.',
+  'To Georgia, and to the vine!',
 ];
 
 export const PUNCH_REACTIONS = {

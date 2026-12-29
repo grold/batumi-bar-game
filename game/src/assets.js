@@ -1055,7 +1055,132 @@ function buildFallbackBeerMesh(beer) {
   return g;
 }
 
+// ---------- Shared Procedural Wine Glass ----------
+const WINE_GLASS_HEIGHT = 0.2;
+const WINE_BOWL_BASE_Y = 0.088;
+const WINE_FULL_DEPTH = 0.066;
+// Inner bowl radius by height above the bowl base.
+const WINE_BOWL_PROFILE = [
+  [0, 0.004],
+  [0.006, 0.02],
+  [0.016, 0.032],
+  [0.032, 0.04],
+  [0.05, 0.0415],
+  [0.075, 0.038],
+  [0.112, 0.031],
+];
+let wineGlassParts = null;
+const wineFillGeometries = new Map();
+const wineLiquidMaterials = new Map();
+
+function wineBowlRadius(h) {
+  for (let i = 1; i < WINE_BOWL_PROFILE.length; i++) {
+    const [h1, r1] = WINE_BOWL_PROFILE[i];
+    const [h0, r0] = WINE_BOWL_PROFILE[i - 1];
+    if (h <= h1) return r0 + ((r1 - r0) * (h - h0)) / (h1 - h0);
+  }
+  return WINE_BOWL_PROFILE[WINE_BOWL_PROFILE.length - 1][1];
+}
+
+// A y-scaled liquid mesh would poke through the curved bowl, so each fill level gets its own
+// lathe cut from the bowl profile. Levels are bounded by the menu's sip counts, hence the cache.
+function getWineFillGeometry(ratio) {
+  const key = ratio.toFixed(3);
+  let geo = wineFillGeometries.get(key);
+  if (!geo) {
+    const depth = WINE_FULL_DEPTH * ratio;
+    const inset = 0.94;
+    const pts = [new THREE.Vector2(0, 0)];
+    for (const [h, r] of WINE_BOWL_PROFILE) {
+      if (h < depth) pts.push(new THREE.Vector2(r * inset, h));
+    }
+    pts.push(new THREE.Vector2(wineBowlRadius(depth) * inset, depth), new THREE.Vector2(0, depth));
+    geo = new THREE.LatheGeometry(pts, 24);
+    wineFillGeometries.set(key, geo);
+  }
+  return geo;
+}
+
+function getWineGlassParts() {
+  if (wineGlassParts) return wineGlassParts;
+  const bowl = new THREE.LatheGeometry(
+    WINE_BOWL_PROFILE.map(([h, r]) => new THREE.Vector2(r, WINE_BOWL_BASE_Y + h)),
+    28
+  );
+  const stem = new THREE.LatheGeometry(
+    [
+      [0, 0],
+      [0.034, 0],
+      [0.034, 0.003],
+      [0.012, 0.007],
+      [0.0042, 0.016],
+      [0.0036, 0.05],
+      [0.005, WINE_BOWL_BASE_Y],
+      [0, WINE_BOWL_BASE_Y + 0.002],
+    ].map(([r, y]) => new THREE.Vector2(r, y)),
+    20
+  );
+  const rim = new THREE.TorusGeometry(WINE_BOWL_PROFILE[WINE_BOWL_PROFILE.length - 1][1], 0.0011, 6, 28);
+  rim.rotateX(Math.PI / 2);
+  rim.translate(0, WINE_GLASS_HEIGHT, 0);
+  wineGlassParts = {
+    bowl,
+    stem,
+    rim,
+    bowlMat: new THREE.MeshPhysicalMaterial({
+      color: '#f4f8ff',
+      transparent: true,
+      opacity: 0.17,
+      roughness: 0.05,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+    stemMat: new THREE.MeshPhysicalMaterial({ color: '#e6eef8', transparent: true, opacity: 0.62, roughness: 0.06 }),
+  };
+  return wineGlassParts;
+}
+
+function createWineInstance(wine) {
+  const parts = getWineGlassParts();
+  const root = new THREE.Group();
+  root.name = 'WineGlass';
+  // The Golden Pint Mug trim is sized for straight-sided pints.
+  root.userData.skipGoldenMug = true;
+
+  let liquidMat = wineLiquidMaterials.get(wine.liquidColor);
+  if (!liquidMat) {
+    liquidMat = new THREE.MeshStandardMaterial({
+      color: wine.liquidColor,
+      emissive: wine.liquidColor,
+      emissiveIntensity: 0.12,
+      roughness: 0.4,
+      envMapIntensity: 0.4,
+    });
+    wineLiquidMaterials.set(wine.liquidColor, liquidMat);
+  }
+  const liquid = new THREE.Mesh(getWineFillGeometry(1), liquidMat);
+  liquid.name = 'LiquidMesh';
+  liquid.position.y = WINE_BOWL_BASE_Y;
+
+  root.add(
+    liquid,
+    new THREE.Mesh(parts.stem, parts.stemMat),
+    new THREE.Mesh(parts.bowl, parts.bowlMat),
+    new THREE.Mesh(parts.rim, parts.stemMat)
+  );
+  root.scale.setScalar(wine.glassScale ?? 1);
+  enableShadows(root, true, false);
+
+  return {
+    mesh: root,
+    setFillRatio(ratio) {
+      liquid.geometry = getWineFillGeometry(THREE.MathUtils.clamp(ratio, 0.04, 1));
+    },
+  };
+}
+
 export async function createBeerInstance(beer) {
+  if (beer.isWine) return createWineInstance(beer);
   let baseObj = null;
   if (beer.model) {
     if (beerCache.has(beer.model)) {

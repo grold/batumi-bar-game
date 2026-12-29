@@ -342,7 +342,7 @@ export function createCosmeticsController(actor) {
   }
 
   function syncHeldDrink(drinkMesh, isFlight = false) {
-    if (!drinkMesh) return;
+    if (!drinkMesh || drinkMesh.userData?.skipGoldenMug) return;
     const goldEnabled = equippedSet.has('goldenMug');
 
     // Remove existing gold trim first when disabled or rebuilding

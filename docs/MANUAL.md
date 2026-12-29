@@ -61,6 +61,16 @@ Order at the bar counter (wide zone: `x ∈ [-4.5, 3.5]`, `z ∈ [-2.4, -0.85]`)
 | **Tasting Flight (4)** | `32₾` | 6 | `+6.0%` | `+9` | `-0.30` | Hero pine board (`+36%` total buzz, `+54` sip rep) |
 | **Borjomi & Khachapuri** | `6₾` | 3 | `-7.5%` | `+2` | `-0.45` | Sobers up, cools Boris, `-65%` Hangover & `+35 HP` on order |
 
+**Wine List** (opens from Mikhail's menu and from booth table service; poured in a stemmed glass):
+
+| Wine | Price | Sips | Buzz / sip | Respect / sip | Trouble Δ | Notes |
+|---|---:|---:|---:|---:|---:|---|
+| **Saperavi** | `16₾` | 4 | `+5.0%` | `+8` | `-0.15` | Dark Kakheti red (`+20%` total buzz, `+32` sip rep) |
+| **Rkatsiteli** | `14₾` | 4 | `+3.5%` | `+6` | `-0.10` | Amber qvevri white (`+14%` total buzz, `+24` sip rep) |
+| **House Pour** | `7₾` | 2 | `+4.0%` | `+3` | `-0.05` | Small glass of table red (`+8%` total buzz, `+6` sip rep) |
+
+Happy Hour and Dinamo match promos discount wine like every other drink. The Golden Pint Mug cosmetic stays beer-only.
+
 Ordering grants `+8` Respect (`+4` for Borjomi & Khachapuri), or `+16` when ordering your own flight at Booth #2.
 
 ### Buzz Thresholds
@@ -87,7 +97,7 @@ All 5 NPCs roam autonomously along collision-safe patrol loops, pause and face V
 
 | NPC | Role | Held Prop | Special Menu Options |
 |---|---|---|---|
-| **Mikhail `'grold'`** | Bartender | Stainless cocktail shaker + draped forearm towel | Draft beer menu, **Work a Pour Shift** (`0₾` entry), **Borjomi & Khachapuri** |
+| **Mikhail `'grold'`** | Bartender | Stainless cocktail shaker + draped forearm towel | Draft beer menu, **Wine List**, **Work a Pour Shift** (`0₾` entry), **Borjomi & Khachapuri** |
 | **Igor** | Regular | `PILSNER • ბათუმი` beer bottle | **Arm-Wrestle Igor** (`25₾`, Medium) |
 | **Alexey** | Booth Buddy | Adjarian khachapuri & shot glass mini-board | **Arm-Wrestle Alexey** (`15₾`, Easy), **Share Adjarian Khachapuri** (`-14%` Buzz, `-18%` Hangover) |
 | **Lena** | Chacha Hostess | Sporty waitress outfit + shot tray (`npc_jukebox.glb`) | **Open cliamp Queue**, **Switch Jukebox Track**, serves bar-wide round shots |
@@ -99,7 +109,7 @@ Standard NPC options (for everyone except Boris):
 - **Trash Talk:** `+14` Respect, `+1.15★`.
 - **Buy Round for the Entire Bar (`40₾`):** `+45` Respect, `-2.0★`, and triggers **bar-wide round party mode** — NPCs gather, toast, drink shot glasses, and dance under club dance lights with confetti (`party_fx.js`).
 
-*(Menus display up to 6 options.)*
+*(NPC chat menus display up to 6 options.)*
 
 ### Evening-to-Sunrise Cycle & Live Events (`atmosphere.js`)
 A full `9`-minute loop (`5 × 108s` phases) smoothly shifts sky, fog, window tint, and lamp balance:
@@ -152,7 +162,7 @@ Turn on Photo Mode (`P`, or **Photo Mode** in the pause menu), frame the shot, t
 - If a capture fails, a toast says so and you can try again. Leaving Photo Mode drops the pin offer; the downloaded file is unaffected.
 
 ### Booth #1 Regulars Table (`booth_tables.js`)
-- **Order a Pint to the Table:** same draft prices as the bar, `+10` Respect (`+6` for Borjomi), Mikhail walks the pint over.
+- **Order a Pint to the Table:** same draft and wine list prices as the bar, `+10` Respect (`+6` for Borjomi), Mikhail walks the pint over.
 - **Read House Specials:** first read `+4` Respect.
 - **Flip a Coaster / Slide a Coaster:** cycles stamped booth lines.
 - **Read the Napkin Note:** first read `+6` Respect.

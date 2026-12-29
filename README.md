@@ -1,6 +1,6 @@
 # Pinta Bar Batumi (`ПИНТА БАР • ბათუმი`)
 
-A GTA-inspired 3D bar hangout game set in Batumi, Georgia, built with **Blender** and **Three.js / Vite**. Play as **Valeko** inside Pinta Bar: order pints from **Mikhail 'grold'**, grab Kakheti chacha from **Lena**, throw a round for the entire bar and watch everyone gather, drink, and dance, play mini-games for `₾`, survive brawls with **Boris**, stream live `cliamp` music and album art to the TV & jukebox, and hang out with friends over WebSockets.
+A GTA-inspired 3D bar hangout game set in Batumi, Georgia, built with **Blender** and **Three.js / Vite**. Play as **Valeko** inside Pinta Bar: order pints and Georgian wine from **Mikhail 'grold'**, grab Kakheti chacha from **Lena**, throw a round for the entire bar and watch everyone gather, drink, and dance, play mini-games for `₾`, survive brawls with **Boris**, stream live `cliamp` music and album art to the TV & jukebox, and hang out with friends over WebSockets.
 
 ![Pinta Bar Batumi gameplay](docs/screenshots/gameplay.png)
 
@@ -19,6 +19,7 @@ A GTA-inspired 3D bar hangout game set in Batumi, Georgia, built with **Blender*
 - **Batumi Bar & Custom Cast**: 3D Blender interior with Georgian/Batumi signage, glowing jukebox, tasting flight table, booths, and a walkable Batumi Boulevard terrace outside.
 - **Signature Props in Hands**: Igor carries a craft beer bottle, Alexey holds an Adjarian khachapuri board with a tasting shot, Mikhail `'grold'` carries a cocktail shaker and bar towel, Lena carries a Georgian **Chacha serving tray**, and Boris carries a security flashlight. Bystanders swap to `REC ●` phones during brawls.
 - **Booth Seating**: Sit down with **`E`** at the west booths (including Hero Booth #2 with a photo-angle camera overlooking the tasting flight) and sip drinks while seated. Booth #1 is the regulars’ table (table service, napkin/coasters, quiet sit, pub nardi). Booth #3 is the door table (people-watch, leftover pint, friend invite, coat-check drink, table toast).
+- **Georgian Wine List**: Mikhail `'grold'` pours **Saperavi** (`16₾`), **Rkatsiteli** (`14₾`), and a small **House Pour** (`7₾`) at the bar or over booth table service, in a stemmed glass that drains with every sip.
 - **Chacha Rounds & Bar Parties**: Lena roams the bar offering Chacha shots (`10₾`) and rounds (`35₾`). Ordering a whole-bar round (from Lena or Mikhail `'grold'`) gathers everyone around Valeko to toast, drink, and dance to the beat.
 - **Mini-Games & Pour Shift**: Play **Darts**, **Beer Pong**, **Arm-Wrestling**, and Booth #1 **Pub Nardi** for `₾` bets, or work a pour shift behind the bar with Mikhail `'grold'` when you run low on cash.
 - **Buzz, Crawl, Brawl & WASTED/KO**: Above `50%` Buzz, Valeko drops to a crawl. Punch (`G`) starts real reactions — dodge/block (`V`), watch HP (`100 → 0`), and wake up outside on the Batumi Boulevard with a hangover meter after a `WASTED` or `KO'D` collapse.
