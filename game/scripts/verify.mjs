@@ -1825,23 +1825,34 @@ function clickMenuOption(title) {
   assert.equal(ok, true, `could not pick menu option '${title}' (have ${menuTitles().join(' | ')})`);
 }
 
+// Touch emulation also switches the page to its (pointer: coarse) layout, so turn it on before measuring.
+function pwSetTouch(enabled) {
+  pw('run-code', `async (page) => {
+    page.__touchCdp ??= await page.context().newCDPSession(page);
+    await page.__touchCdp.send('Emulation.setTouchEmulationEnabled', { enabled: ${enabled} });
+  }`);
+  assert.equal(pwEval("matchMedia('(pointer: coarse)').matches"), enabled, `touch emulation should be ${enabled ? 'on' : 'off'}`);
+}
+
 function pwTouch(points) {
   pw('run-code', `async (page) => {
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    const cdp = page.__touchCdp;
     const points = ${JSON.stringify(points)};
     for (const [i, [x, y]] of points.entries()) {
       await cdp.send('Input.dispatchTouchEvent', { type: i ? 'touchMove' : 'touchStart', touchPoints: [{ x, y }] });
     }
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    await page.waitForTimeout(400);
-    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false });
-    await cdp.detach();
+    // Taps are handled on the next frames, which can take over a second each on software-rendered hosts.
+    await page.evaluate(() => new Promise((done) => {
+      let frames = 4;
+      const tick = () => (frames-- > 0 ? requestAnimationFrame(tick) : done());
+      tick();
+    }));
   }`);
 }
 
 // Phones have no Esc key: every row must scroll into reach while the close button stays put.
-function checkPhoneMenu(width, height, titles) {
+async function checkPhoneMenu(width, height, titles) {
   const size = `${width}x${height}`;
   pw('resize', String(width), String(height));
   const targetAt = (selector, index = 0) => pwEval(`(() => {
@@ -1864,7 +1875,7 @@ function checkPhoneMenu(width, height, titles) {
   if (list.hidden > 1) {
     const [from, to] = [list.bottom - 20, list.top + 20];
     pwTouch([0, 0.25, 0.5, 0.75, 1].map((k) => [list.x, from + (to - from) * k]));
-    assert.ok(pwEval("document.querySelector('#menu-options').scrollTop") > 0, `menu list should scroll by touch at ${size}`);
+    await waitForEval("document.querySelector('#menu-options').scrollTop > 0", `menu list to scroll by touch at ${size}`);
   }
   for (const [i, title] of titles.entries()) {
     assertTappable(targetAt('#menu-options .menu-option-btn', i), title);
@@ -1874,15 +1885,17 @@ function checkPhoneMenu(width, height, titles) {
 
   const wine = targetAt('#menu-options .menu-option-btn', titles.indexOf('Wine List →'));
   pwTouch([[wine.x, wine.y]]);
-  assert.equal(menuTitles()[0], WINE_MENU[0].name, `tapping Wine List should open it at ${size}`);
+  await waitForEval(`document.querySelector('#menu-options .opt-title')?.textContent === ${JSON.stringify(WINE_MENU[0].name)}`, `Wine List to open by tap at ${size}`);
   const back = targetAt('#menu-options .menu-option-btn', WINE_MENU.length);
   assertTappable(back, 'Back');
   pwTouch([[back.x, back.y]]);
-  assert.deepEqual(menuTitles(), titles, `tapping Back should return to the draft menu at ${size}`);
+  await waitForEval(`document.querySelector('#menu-options .opt-title')?.textContent === ${JSON.stringify(titles[0])}`, `Back to return to the draft menu by tap at ${size}`);
+  assert.deepEqual(menuTitles(), titles, `draft menu after tapping Back at ${size}`);
   const close = targetAt('#menu-close');
   pwTouch([[close.x, close.y]]);
-  assert.equal(pwEval('window.__pintaState().phase'), 'playing', `tapping the close button should leave the menu at ${size}`);
+  await waitForState((s) => s.phase === 'playing' && s.activePrompt, `the close button to leave the menu by tap at ${size}`, 30_000);
   pw('press', 'KeyE');
+  await waitForState((s) => s.phase === 'menu', 'bar counter menu');
   clickMenuOption('Order Beer');
 }
 
@@ -1916,7 +1929,9 @@ async function runWineSmoke(url) {
   clickMenuOption('Wine List');
   clickMenuOption('← Back');
   assert.deepEqual(menuTitles(), rootTitles, 'wine menu should lead back to the draft menu');
-  for (const [w, h] of [[844, 390], [390, 844]]) checkPhoneMenu(w, h, rootTitles);
+  pwSetTouch(true);
+  for (const [w, h] of [[844, 390], [390, 844]]) await checkPhoneMenu(w, h, rootTitles);
+  pwSetTouch(false);
   pw('resize', '1280', '720');
   pw('press', 'Escape');
 
