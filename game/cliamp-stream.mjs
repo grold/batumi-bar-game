@@ -9,12 +9,28 @@
  */
 
 import http from 'node:http';
+import net from 'node:net';
 import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { spawn, execFile } from 'node:child_process';
 
-const HOST = '127.0.0.1';
 const PORT = Number(process.env.CLIAMP_BRIDGE_PORT || 5174);
+
+/** Validate CLIAMP_BRIDGE_HOST: allow localhost or non-wildcard IP literals only. */
+export function parseBridgeHost(raw) {
+  const value = String(raw ?? '').trim();
+  if (!value) return '127.0.0.1';
+  if (value === 'localhost') return 'localhost';
+  const family = net.isIP(value);
+  if (family === 0) {
+    throw new Error(`Invalid CLIAMP_BRIDGE_HOST "${value}" (expected localhost or IP literal)`);
+  }
+  const norm = family === 6 ? new URL(`http://[${value}]`).hostname : value;
+  if (norm === '0.0.0.0' || norm === '[::]' || norm === '[::ffff:0:0]') {
+    throw new Error(`Wildcard CLIAMP_BRIDGE_HOST "${value}" is not allowed`);
+  }
+  return value;
+}
 const PIPEWIRE_TARGET = process.env.CLIAMP_PW_TARGET || 'alsa_playback.cliamp';
 const CONTROL_TOKEN = process.env.CLIAMP_CONTROL_TOKEN || '';
 const CONTROL_RATE_WINDOW_MS = 10_000;
@@ -545,11 +561,13 @@ function shutdown() {
 
 const isMain = process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url;
 if (isMain) {
+  const host = parseBridgeHost(process.env.CLIAMP_BRIDGE_HOST);
+  const displayHost = host.includes(':') ? `[${host}]` : host;
   pollCliampStatus();
   setInterval(pollCliampStatus, STATUS_POLL_MS).unref();
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
-  server.listen(PORT, HOST, () => {
-    console.log(`[cliamp-stream] listening on http://${HOST}:${PORT} (target: ${PIPEWIRE_TARGET}${CONTROL_TOKEN ? ', token auth enabled' : ''})`);
+  server.listen(PORT, host, () => {
+    console.log(`[cliamp-stream] listening on http://${displayHost}:${PORT} (target: ${PIPEWIRE_TARGET}${CONTROL_TOKEN ? ', token auth enabled' : ''})`);
   });
 }

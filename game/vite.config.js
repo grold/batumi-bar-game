@@ -16,12 +16,34 @@ function parsePort(raw, fallback) {
   return Number.isInteger(port) && port > 0 && port <= 65535 ? port : fallback;
 }
 
+export function parseBridgeUrl(raw, fallbackPort) {
+  const value = String(raw ?? '').trim();
+  if (!value) return `http://127.0.0.1:${fallbackPort}`;
+  let parsed;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error(`Invalid CLIAMP_BRIDGE_URL "${value}"`);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`Unsupported CLIAMP_BRIDGE_URL protocol "${parsed.protocol}" (expected http: or https:)`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('CLIAMP_BRIDGE_URL must not contain embedded credentials');
+  }
+  if ((parsed.pathname && parsed.pathname !== '/') || parsed.search || parsed.hash) {
+    throw new Error(`CLIAMP_BRIDGE_URL "${value}" must be an origin without path, query, or hash`);
+  }
+  return parsed.origin;
+}
+
 const CLIAMP_BRIDGE_PORT = parsePort(process.env.CLIAMP_BRIDGE_PORT, 5174);
+const CLIAMP_BRIDGE_TARGET = parseBridgeUrl(process.env.CLIAMP_BRIDGE_URL, CLIAMP_BRIDGE_PORT);
 const MP_PORT = parsePort(process.env.MP_PORT, 5175);
 
 const CLIAMP_PROXY = {
   '/api/cliamp': {
-    target: `http://127.0.0.1:${CLIAMP_BRIDGE_PORT}`,
+    target: CLIAMP_BRIDGE_TARGET,
     changeOrigin: false,
   },
   '/api/mp': {
