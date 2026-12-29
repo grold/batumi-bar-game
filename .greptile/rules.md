@@ -21,3 +21,6 @@
 ## Verification & Isolation
 - Add or update static contract checks in `game/scripts/verify.mjs` when introducing new rules, layout geometry, or core gameplay logic.
 - Keep parallel verification isolated: separate git worktree and explicit `--port`, `--session`, and `--screenshots-dir` flags rather than reusing the live `5173`/`5174`/`5175` services or another agent's preview.
+
+## Pull Requests
+- For any PR that changes something visual (3D scene, models, textures, lighting, animations, UI/HUD, CSS, or docs diagrams), require screenshots or other visual evidence (before/after when helpful) showing what changed, attached directly to the PR rather than committing temporary captures or personal photos. Non-visual PRs should state `No visible change: <why>` per `.github/pull_request_template.md`.
