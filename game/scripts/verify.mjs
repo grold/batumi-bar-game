@@ -168,7 +168,7 @@ import {
 } from '../src/progression.js';
 import { startMultiplayerServer } from '../multiplayer-server.mjs';
 import { checkControlRequest, parseBridgeHost } from '../cliamp-stream.mjs';
-import { parseBridgeUrl } from '../vite.config.js';
+import { parseBridgeUrl, resolveAppVersion } from '../vite.config.js';
 
 const GAME_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = path.join(GAME_DIR, 'public');
@@ -1469,14 +1469,19 @@ async function runSmokeTest() {
 
     const titleState = pwEval('window.__pintaState()');
     assert.equal(titleState.phase, 'title', `expected initial phase 'title', got '${titleState.phase}'`);
+    const expectedVersion = resolveAppVersion();
     const readyUi = pwEval(`({
       playDisabled: Boolean(document.querySelector('#play-btn')?.disabled),
       loadingHidden: Boolean(document.querySelector('#loading-screen')?.classList.contains('hidden')),
       loadingPercent: document.querySelector('#loading-percent')?.textContent?.trim() || '',
+      titleVersion: document.querySelector('#title-version')?.textContent?.trim() || '',
+      loadingHasVersion: Boolean(document.querySelector('#loading-screen .version-badge')),
     })`);
     assert.equal(readyUi.playDisabled, false, '#play-btn should be enabled once boot finishes');
     assert.equal(readyUi.loadingHidden, true, '#loading-screen should be hidden after fade-out');
     assert.equal(readyUi.loadingPercent, '100%', `expected loading screen to finish at 100%, got '${readyUi.loadingPercent}'`);
+    assert.equal(readyUi.titleVersion, expectedVersion, `expected #title-version '${expectedVersion}', got '${readyUi.titleVersion}'`);
+    assert.equal(readyUi.loadingHasVersion, false, '#loading-screen should not display a version badge');
     pwScreenshot(path.join(shotsDir, '01_title.png'));
 
     pwEval("document.querySelector('#play-btn').click()");
@@ -1540,6 +1545,22 @@ async function runSmokeTest() {
     assert.equal(afterExit.hasClass, false, 'photo-mode class should be removed on Esc');
     assert.notEqual(afterExit.hudDisplay, 'none', '#hud should be restored on exiting Photo Mode');
     console.log('[ok] Photo Mode toggled via P, hid HUD, exited cleanly on Esc');
+    // Pause menu via Esc displays matching build version, then Esc resumes playing.
+    pw('press', 'Escape');
+    await new Promise((r) => setTimeout(r, 200));
+    const pauseCheck = pwEval(`({
+      phase: window.__pintaState().phase,
+      pauseHidden: Boolean(document.querySelector('#pause-screen')?.classList.contains('hidden')),
+      pauseVersion: document.querySelector('#pause-version')?.textContent?.trim() || '',
+    })`);
+    assert.equal(pauseCheck.phase, 'paused', 'Esc from playing should open pause menu');
+    assert.equal(pauseCheck.pauseHidden, false, '#pause-screen should be visible when paused');
+    assert.equal(pauseCheck.pauseVersion, expectedVersion, `expected #pause-version '${expectedVersion}', got '${pauseCheck.pauseVersion}'`);
+    pwScreenshot(path.join(shotsDir, '06_pause_version.png'));
+    pw('press', 'Escape');
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(pwEval('window.__pintaState().phase'), 'playing', 'Esc from pause should resume playing');
+    console.log(`[ok] version badge verified on #title-screen and #pause-screen (${expectedVersion})`);
     // VIP Regulars & Wardrobe panel: buy sunglasses & papakha, check persistence across reload
     pwEval("document.querySelector('#vip-pill').click()");
     await new Promise((r) => setTimeout(r, 250));
@@ -1646,6 +1667,12 @@ function checkCliampControlGuard() {
   for (const badUrl of ['file:///etc/passwd', 'ws://172.29.0.1:5184', 'http://user:pass@172.29.0.1:5184', 'http://172.29.0.1:5184/api', 'http://172.29.0.1:5184?x=1', 'not-a-url']) {
     assert.throws(() => parseBridgeUrl(badUrl, 5174), `expected parseBridgeUrl(${badUrl}) to throw`);
   }
+
+  assert.equal(resolveAppVersion({ env: { APP_VERSION: '  v1.2.3  ' }, runGit: () => { throw new Error('git must not run when APP_VERSION is set'); } }), 'v1.2.3');
+  assert.equal(resolveAppVersion({ env: { APP_VERSION: '   ' }, runGit: () => '0291d26\n' }), '0291d26');
+  assert.equal(resolveAppVersion({ env: {}, runGit: () => { throw new Error('no git'); } }), 'dev');
+  assert.equal(resolveAppVersion({ env: {}, runGit: () => '   ' }), 'dev');
+  assert.ok(resolveAppVersion().length > 0, 'resolveAppVersion() must return a non-empty string');
 
   console.log('[ok] cliamp control CSRF origin, optional token auth, bridge host/URL validation & bounded peer rate limit');
 }

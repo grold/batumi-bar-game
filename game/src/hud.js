@@ -113,6 +113,16 @@ export class HudController {
     this.pauseBuzz = document.getElementById('pause-buzz');
     this.pauseStars = document.getElementById('pause-stars');
 
+    const version = typeof __APP_VERSION__ === 'string' && __APP_VERSION__.trim()
+      ? __APP_VERSION__.trim()
+      : 'dev';
+    for (const id of ['title-version', 'pause-version']) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      el.textContent = version;
+      el.setAttribute('aria-label', `Version ${version}`);
+    }
+
     this.endHeadline = document.getElementById('end-headline');
     this.endSubline = document.getElementById('end-subline');
     this.endFlavor = document.getElementById('end-flavor');

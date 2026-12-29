@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { defineConfig } from 'vite';
 
 const EXTRA_HOSTS = (process.env.VITE_ALLOWED_HOSTS || '')
@@ -37,6 +38,25 @@ export function parseBridgeUrl(raw, fallbackPort) {
   return parsed.origin;
 }
 
+export function resolveAppVersion({
+  env = process.env,
+  runGit = () => execFileSync('git', ['describe', '--tags', '--always', '--dirty'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  }),
+} = {}) {
+  const fromEnv = String(env?.APP_VERSION ?? '').trim();
+  if (fromEnv) return fromEnv;
+  try {
+    const fromGit = String(runGit() ?? '').trim();
+    if (fromGit) return fromGit;
+  } catch {
+    // No git metadata available (e.g. Docker build context without .git).
+  }
+  return 'dev';
+}
+
+const APP_VERSION = resolveAppVersion();
 const CLIAMP_BRIDGE_PORT = parsePort(process.env.CLIAMP_BRIDGE_PORT, 5174);
 const CLIAMP_BRIDGE_TARGET = parseBridgeUrl(process.env.CLIAMP_BRIDGE_URL, CLIAMP_BRIDGE_PORT);
 const MP_PORT = parsePort(process.env.MP_PORT, 5175);
@@ -55,6 +75,9 @@ const CLIAMP_PROXY = {
 
 export default defineConfig({
   base: './',
+  define: {
+    __APP_VERSION__: JSON.stringify(APP_VERSION),
+  },
   server: {
     host: '127.0.0.1',
     port: 5173,
