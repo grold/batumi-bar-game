@@ -1469,14 +1469,16 @@ async function runSmokeTest() {
 
     const titleState = pwEval('window.__pintaState()');
     assert.equal(titleState.phase, 'title', `expected initial phase 'title', got '${titleState.phase}'`);
-    const expectedVersion = resolveAppVersion();
     const readyUi = pwEval(`({
       playDisabled: Boolean(document.querySelector('#play-btn')?.disabled),
       loadingHidden: Boolean(document.querySelector('#loading-screen')?.classList.contains('hidden')),
       loadingPercent: document.querySelector('#loading-percent')?.textContent?.trim() || '',
+      metaVersion: document.querySelector('meta[name="app-version"]')?.getAttribute('content')?.trim() || '',
       titleVersion: document.querySelector('#title-version')?.textContent?.trim() || '',
       loadingHasVersion: Boolean(document.querySelector('#loading-screen .version-badge')),
     })`);
+    const expectedVersion = readyUi.metaVersion;
+    assert.ok(expectedVersion.length > 0, 'served page missing non-empty <meta name="app-version">');
     assert.equal(readyUi.playDisabled, false, '#play-btn should be enabled once boot finishes');
     assert.equal(readyUi.loadingHidden, true, '#loading-screen should be hidden after fade-out');
     assert.equal(readyUi.loadingPercent, '100%', `expected loading screen to finish at 100%, got '${readyUi.loadingPercent}'`);
@@ -1673,6 +1675,10 @@ function checkCliampControlGuard() {
   assert.equal(resolveAppVersion({ env: {}, runGit: () => { throw new Error('no git'); } }), 'dev');
   assert.equal(resolveAppVersion({ env: {}, runGit: () => '   ' }), 'dev');
   assert.ok(resolveAppVersion().length > 0, 'resolveAppVersion() must return a non-empty string');
+  if (fs.existsSync(path.join(DIST_DIR, 'index.html'))) {
+    const distHtml = fs.readFileSync(path.join(DIST_DIR, 'index.html'), 'utf8');
+    assert.match(distHtml, /<meta\s+name="app-version"\s+content="[^"]+"/i, 'dist/index.html missing non-empty app-version meta tag');
+  }
 
   console.log('[ok] cliamp control CSRF origin, optional token auth, bridge host/URL validation & bounded peer rate limit');
 }

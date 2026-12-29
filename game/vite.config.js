@@ -75,6 +75,20 @@ const CLIAMP_PROXY = {
 
 export default defineConfig({
   base: './',
+  plugins: [
+    {
+      name: 'pinta-app-version-meta',
+      transformIndexHtml() {
+        return [
+          {
+            tag: 'meta',
+            attrs: { name: 'app-version', content: APP_VERSION },
+            injectTo: 'head',
+          },
+        ];
+      },
+    },
+  ],
   define: {
     __APP_VERSION__: JSON.stringify(APP_VERSION),
   },
