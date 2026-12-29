@@ -72,6 +72,7 @@ gh pr list --state all --search "<keywords>"
 - If a matching issue or PR already exists, comment on, update, or cross-reference it instead of posting a duplicate.
 - Keep each feature or fix in its own PR rather than bundling unrelated changes together.
 - **Green Tests & CI**: Before considering a PR ready, ensure local verification (`npm run build` and `npm run verify`) and all GitHub Actions checks (`Build & static verify`, `Build & smoke-test container`) are green.
+- **Visual Evidence for Visual Changes**: Follow [`.github/pull_request_template.md`](.github/pull_request_template.md). If a PR changes anything visual (3D scene, models, textures, lighting, animations, UI/HUD, CSS, or docs diagrams), include screenshots or other visual evidence (before/after when helpful) showing what changed. Attach captures directly to the PR rather than committing temporary screenshots (such as `/tmp/pinta-*`) or personal photos. For non-visual PRs, write `No visible change: <why>` under `## Screenshots / Visual evidence`.
 - **PR Reviews & Bot Feedback**: When automated review bots (e.g. Greptile) or maintainers comment on PRs:
   - Address review points with proper regression tests and rationale.
   - Amend or add commits, push to update the PR (`git push origin <branch>` or `git push --force-with-lease origin <branch>`), and reply directly to the review comment thread explaining the resolution.
