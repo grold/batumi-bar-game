@@ -87,7 +87,7 @@ Ordering grants `+8` Respect (`+4` for Borjomi & Khachapuri), or `+16` when orde
 - Applied when waking up on Batumi Boulevard after `WASTED` (`100%`) or `KO'D` (`+45%`, capped at `100%`).
 - Slows sprint to `0.78×` with gentle screen drift and displays a dedicated **HANGOVER** bar on the HUD.
 - Decays passively at **`0.8% / s` indoors** and **`2.6% / s` (~3× faster) outdoors** on Batumi Boulevard.
-- Instant relief: **Sea Air bench** (`-32%`), **Alexey's Khachapuri** (`-18%`), **Borjomi & Khachapuri** (`-65%`).
+- Instant relief: **Sea Air bench** (`-32%`, or `-12%` on a wet bench during Batumi rain), **Alexey's Khachapuri** (`-18%`), **Borjomi & Khachapuri** (`-65%`).
 
 ---
 
@@ -115,6 +115,16 @@ Standard NPC options (for everyone except Boris):
 A full `9`-minute loop (`5 × 108s` phases) smoothly shifts sky, fog, window tint, and lamp balance:
 1. **Sunset** → 2. **Happy Hour (`-25%` drinks)** → 3. **Peak Night** → 4. **Afterparty** → 5. **Batumi Sunrise**.
 - **Dinamo Batumi Match** (`80s` every `210s` after `35s` offset): live match scoreboard events and **`-15%` drink promo** (popups stay suppressed while menus or mini-games are open; discounted positive prices never drop below `1₾`).
+
+### Batumi rain nights (`weather.js`)
+Rain is a weather layer on top of the 5-phase cycle. It multiplies the current phase look; it does not add a sixth phase. Some nights stay dry. Intensity fades in and out (`0 → 1`) with no lighting pop.
+- **Inside:** east windows show streaks and droplets. At most a faint window patter that never competes with live `cliamp`.
+- **Boulevard:** falling rain in one pooled draw call, darker/glossier paving, a few puddles, slightly thicker fog. Rain never falls inside the bar or through its roof. Dry look returns when the shower ends.
+- **Audio:** rain outside, fewer and quieter gulls. All rain audio respects mute (`M`).
+- **NPCs:** Harry Johnson ducks in by the door (still talkable, does not block the doorway) and leaves when it clears. The stray dog shelters under the food-stand awning. Boris keeps his door post.
+- **Benches:** wet benches give weaker relief (`-12%` Hangover) and a **Wet Bench** label/line.
+- Toasts announce rain start and stop, following the existing popup suppression. **Restart** resets weather, wet materials, and outdoor NPC positions.
+- Debug: `window.__pintaState().atmosphere.rainIntensity`; verify can force rain with `window.__pintaForceRain(true)` or `?rain=1`.
 
 ### Watch the Match on the Bar TV
 During a live fixture or the short pre-kickoff window, walk to the **brick-wall TV** (east side of the pub, near x≈`3.4`) and press **`E`** — **Watch the Dinamo Match**.
@@ -183,7 +193,7 @@ Turn on Photo Mode (`P`, or **Photo Mode** in the pause menu), frame the shot, t
 Accessible via the South Door (`-10%` Buzz and `-0.35★` on exit) or by waking up after `WASTED` / `KO'D`:
 - Stone-paved seafront promenade with cream balustrade, exterior south facade, lamp posts, silhouette palms, and animated Black Sea water.
 - Night landmarks: **Alphabet Tower** (glowing DNA helix & Georgian Mkhedruli strips), **Illuminated Ferris Wheel**, **Ali & Nino** kinetic waterfront sculpture, and distant skyline / Adjara ridge.
-- Two seafront benches (`Breathe Sea Air (-Hangover)` and `Watch Batumi Seafront`): `-32%` Hangover, `-10%` Buzz, `-0.5★`.
+- Two seafront benches (`Breathe Sea Air (-Hangover)` and `Watch Batumi Seafront`): `-32%` Hangover, `-10%` Buzz, `-0.5★`. During Batumi rain the benches read **Wet Bench** and only cut `-12%` Hangover.
 - **Expanded Promenade Street (`boulevard_street.js`):** Walk past the terrace to the **Alphabet Tower viewpoint**, **street food stand** (`Hot Khinkali (5 pcs)` `14₾`, `Batumi Shawarma` `16₾`, `Iced Borjomi` `6₾` — restores HP and cuts Buzz/Hangover/Stars), and a patrolling **stray dog** (pet or feed for `5₾`).
 - Return door brings you straight back inside `ПИНТА БАР`.
 - Indoor fog (`0.022`) smoothly clears to seafront haze (`0.0038`) outside.
@@ -252,7 +262,7 @@ Mini-games support keyboard, mouse, and touch (`Esc` cancels/forfeits). Darts, B
   3. `Classic Rock Bass` (`122 BPM` procedural synth)
 - **Jukebox controls:** Pick any track or Pause/Resume bar music. Switching grants `+4` Respect (and syncs in multiplayer).
 - **`cliamp` Remote Queue Deck** (from Jukebox or Lena): Play/Pause, Next, Previous, Toggle Shuffle, and browse/jump directly to any song in the live queue (up to 100 entries; local file paths & provider tokens stripped by `cliamp-stream.mjs`).
-- **Procedural SFX (`audio.js`) & Spatial Audio (`spatial_audio.js`):** UI tick, surface-aware wood/stone footsteps (scaled by buzz/sprint), cash ding, glass clink, beer pour, gulp, burp, cheers, bouncer alert, punch swing/hit, pitch-varied NPC oof, WASTED/BUSTED drop, stereo-panned jukebox & TV murmur, and monotonic doorway Black Sea + gull ambience crossfade outdoors (strictly `0` hiss indoors).
+- **Procedural SFX (`audio.js`) & Spatial Audio (`spatial_audio.js`):** UI tick, surface-aware wood/stone footsteps (scaled by buzz/sprint), cash ding, glass clink, beer pour, gulp, burp, cheers, bouncer alert, punch swing/hit, pitch-varied NPC oof, WASTED/BUSTED drop, stereo-panned jukebox & TV murmur, monotonic doorway Black Sea + gull ambience crossfade outdoors (strictly `0` hiss indoors), and Batumi rain (outdoor rain bed, quieter gulls, faint indoor window patter).
 - **Live Media Screens (`media_screens.js`):** Replaces the bar TV screen and adds a hanging **Jukebox Now Playing marquee** featuring a spinning vinyl disc with tonearm, album artwork (`/api/cliamp/art`), track/artist/album metadata, live clock, and scrolling Batumi ticker (accent color adapts to live/paused/local/offline state).
 
 ---
@@ -287,5 +297,6 @@ Click the **VIP pill** to view saved progress (`localStorage` key `pinta_bar_pro
 
 - **Phases:** `title` → `playing` ↔ `menu` / `paused` → `wasting` (`1.65s` ragdoll collapse) → `wasted` (`WASTED` or `KO'D`) or `busted`.
 - **Read-only inspection hooks** (`game/src/main.js`, used by `npm run verify`):
-  - `window.__pintaState()` — phase, cash, respect, buzz, hangover, `hp`/`maxHp`/`blocking`/`dodging`/`activeFighters`, `seated`/`seatedId`/`mpPlayers`, outside, heat, stars, pintsOrdered, legendReached, bouncerChasing, `photoMode`/`photoSave`, track, heldDrink, playerPos/Yaw, cameraYaw, activePrompt, bouncerPos, NPC coordinates.
+  - `window.__pintaState()` — phase, cash, respect, buzz, hangover, `hp`/`maxHp`/`blocking`/`dodging`/`activeFighters`, `seated`/`seatedId`/`mpPlayers`, outside, heat, stars, pintsOrdered, legendReached, bouncerChasing, `photoMode`/`photoSave`, track, heldDrink, playerPos/Yaw, cameraYaw, activePrompt, bouncerPos, NPC coordinates, `atmosphere.rainIntensity`.
+  - `window.__pintaForceRain(on)` — verify/debug override that forces rain on or off.
   - `window.__pintaInfo` — GLB fallback flags, `playerHasSocket`, heights, animation clip lists, and `getRenderStats()` (`calls`, `triangles`, `geometries`, `textures`).

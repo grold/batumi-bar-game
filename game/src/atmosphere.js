@@ -1,6 +1,8 @@
 // Pure evening-to-sunrise cycle math, Happy Hour discount rules, and Dinamo Batumi match scheduler.
 // Zero DOM or Three.js dependencies so Node verification scripts can import it directly.
 
+import { applyRainToAtmosphere, createWeatherScheduler } from './weather.js';
+
 export const DEFAULT_PHASE_DURATION_SEC = 108; // 5 phases * 108s = 540s (9 minutes full loop)
 export const HAPPY_HOUR_DISCOUNT = 0.25;
 export const MATCH_PROMO_DISCOUNT = 0.15;
@@ -411,9 +413,19 @@ export function shouldEmitEventPopup({ phase, minigameOpen = false } = {}) {
   return phase === 'playing' && !minigameOpen;
 }
 
-export function createAtmosphereScheduler({ phaseDurationSec = DEFAULT_PHASE_DURATION_SEC, initialElapsedSec = 0 } = {}) {
+export function createAtmosphereScheduler({
+  phaseDurationSec = DEFAULT_PHASE_DURATION_SEC,
+  initialElapsedSec = 0,
+  forceRain = null,
+} = {}) {
   let elapsedSec = Number.isFinite(initialElapsedSec) && initialElapsedSec >= 0 ? initialElapsedSec : 0;
-  let current = sampleAtmosphereState(elapsedSec, { phaseDurationSec });
+  const weather = createWeatherScheduler({
+    cycleDurationSec: CYCLE_PHASES.length * (Number.isFinite(phaseDurationSec) && phaseDurationSec > 0
+      ? phaseDurationSec
+      : DEFAULT_PHASE_DURATION_SEC),
+    forceRain,
+  });
+  let current = applyRainToAtmosphere(sampleAtmosphereState(elapsedSec, { phaseDurationSec }), weather.getIntensity());
   let lastPhaseId = current.phaseId;
   let lastMatchBeatKey = current.match.lastBeatKey;
 
@@ -421,9 +433,18 @@ export function createAtmosphereScheduler({ phaseDurationSec = DEFAULT_PHASE_DUR
     getState() {
       return current;
     },
+    setForceRain(value) {
+      weather.setForceRain(value);
+      current = applyRainToAtmosphere(
+        sampleAtmosphereState(elapsedSec, { phaseDurationSec }),
+        weather.getIntensity()
+      );
+      return current;
+    },
     reset(startSec = 0) {
       elapsedSec = Number.isFinite(startSec) && startSec >= 0 ? startSec : 0;
-      current = sampleAtmosphereState(elapsedSec, { phaseDurationSec });
+      weather.reset();
+      current = applyRainToAtmosphere(sampleAtmosphereState(elapsedSec, { phaseDurationSec }), weather.getIntensity());
       lastPhaseId = current.phaseId;
       lastMatchBeatKey = current.match.lastBeatKey;
       return current;
@@ -433,7 +454,8 @@ export function createAtmosphereScheduler({ phaseDurationSec = DEFAULT_PHASE_DUR
       if (active) {
         elapsedSec += safeDt;
       }
-      current = sampleAtmosphereState(elapsedSec, { phaseDurationSec });
+      const rain = weather.tick(safeDt, elapsedSec, { allowPopups });
+      current = applyRainToAtmosphere(sampleAtmosphereState(elapsedSec, { phaseDurationSec }), rain.intensity);
 
       const events = [];
       if (current.phaseId !== lastPhaseId) {
@@ -460,6 +482,10 @@ export function createAtmosphereScheduler({ phaseDurationSec = DEFAULT_PHASE_DUR
         }
       } else if (!beatKey) {
         lastMatchBeatKey = '';
+      }
+
+      for (const rainEvent of rain.events) {
+        events.push({ ...rainEvent, state: current });
       }
 
       return { state: current, events };

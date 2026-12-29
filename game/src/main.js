@@ -454,10 +454,14 @@ async function boot() {
     progression,
     cosmetics,
   });
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('rain') === '1') {
+    sim.setForceRain(true);
+  }
 
   // Debug/verify metadata builder (exposed once initial frames finish rendering)
   const publishWindowHooks = () => {
     window.__pintaState = () => sim.getSnapshot();
+    window.__pintaForceRain = (on) => sim.setForceRain(on);
     window.__pintaInfo = {
       barIsFallback: barAsset.isFallback,
       playerIsFallback: playerActor.isFallback,
@@ -605,7 +609,8 @@ async function boot() {
     touch.setInteractHint(sim.activePrompt?.label || '');
     // Soften indoor fog automatically when stepping onto the Batumi Boulevard terrace
     const outside = boulevard.isOutside(sim.playerPos);
-    const targetDensity = outside ? 0.0038 : 0.022;
+    const rain = sim.atmosphereState?.rainIntensity || 0;
+    const targetDensity = outside ? 0.0038 + rain * 0.0046 : 0.022;
     scene.fog.density += (targetDensity - scene.fog.density) * Math.min(1, dt * 6.0);
     renderer.render(scene, camera);
   }

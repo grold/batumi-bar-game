@@ -581,6 +581,7 @@ export class HudController {
         if (atm.match?.live) {
           parts.push(`⚽ ${atm.match.homeScore}–${atm.match.awayScore} ${atm.match.minuteLabel}`);
         }
+        if ((atm.rainIntensity || 0) >= 0.35) parts.push('RAIN');
         this.phaseBadge.textContent = parts.join(' • ');
         this.phaseBadge.classList.toggle('promo', Boolean(atm.happyHourActive && !atm.match?.live));
         this.phaseBadge.classList.toggle('match-live', Boolean(atm.match?.live));

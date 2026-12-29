@@ -1,6 +1,12 @@
 // Pure Batumi Boulevard street layout, food stand economy, and stray dog AI helpers.
 // Zero Three.js or DOM imports so game/scripts/verify.mjs can unit-test directly in Node.
 
+import {
+  DOG_SHELTER_POS,
+  JOHNSON_SHELTER_POS,
+  RAIN_SHELTER_THRESHOLD,
+} from './weather.js';
+
 export const DECK_BOUNDS = {
   minX: -19.5,
   maxX: 19.5,
@@ -234,7 +240,28 @@ export function createStrayDogState() {
   };
 }
 
-export function tickStrayDog(state, dt, playerPos = null) {
+function rainShelterActive(weather) {
+  const rain = Number(weather?.rainIntensity);
+  return Number.isFinite(rain) && rain >= RAIN_SHELTER_THRESHOLD;
+}
+
+function stepToward(state, target, speed, stepDt, turnRate) {
+  const dx = target.x - state.x;
+  const dz = target.z - state.z;
+  const dist = Math.hypot(dx, dz);
+  if (dist < 0.18) {
+    state.moving = false;
+    return true;
+  }
+  const move = Math.min(dist, speed * stepDt);
+  state.x += (dx / dist) * move;
+  state.z += (dz / dist) * move;
+  state.yaw = angleLerp(state.yaw, Math.atan2(dx, dz), Math.min(1, stepDt * turnRate));
+  state.moving = true;
+  return false;
+}
+
+export function tickStrayDog(state, dt, playerPos = null, weather = null) {
   if (!state) return state;
   const stepDt = Math.max(0, Math.min(0.1, Number(dt) || 0));
 
@@ -260,6 +287,15 @@ export function tickStrayDog(state, dt, playerPos = null) {
   }
 
   state.jumpPhase = 0;
+
+  if (rainShelterActive(weather)) {
+    const arrived = stepToward(state, DOG_SHELTER_POS, state.speed * 1.12, stepDt, 6.5);
+    state.tailPhase += stepDt * (arrived ? 3.4 : 8.2);
+    if (!arrived) state.walkPhase += stepDt * 9.0;
+    state.mood = arrived ? 'shelter' : 'patrol';
+    clampToStreetBounds(state, DOG_RADIUS);
+    return state;
+  }
 
   // Pause gently if resting at a waypoint
   if (state.pauseTimer > 0) {
@@ -412,7 +448,7 @@ export function createJohnsonState() {
   };
 }
 
-export function tickJohnson(state, dt, playerPos = null) {
+export function tickJohnson(state, dt, playerPos = null, weather = null) {
   if (!state) return state;
   const stepDt = Math.max(0, Math.min(0.1, Number(dt) || 0));
 
@@ -446,6 +482,16 @@ export function tickJohnson(state, dt, playerPos = null) {
     state.moving = false;
     state.mood = 'talk';
     facePlayer();
+    clampToStreetBounds(state, JOHNSON_RADIUS);
+    return state;
+  }
+
+  if (rainShelterActive(weather)) {
+    const arrived = stepToward(state, JOHNSON_SHELTER_POS, state.speed * 1.18, stepDt, 5.2);
+    state.mood = arrived ? 'shelter' : 'promenade';
+    if (arrived && playerPos && Math.hypot(playerPos.x - state.x, playerPos.z - state.z) < 3.6) {
+      facePlayer();
+    }
     clampToStreetBounds(state, JOHNSON_RADIUS);
     return state;
   }

@@ -71,6 +71,25 @@ import {
   detectFootstepSurface,
   resolveJukeboxPos,
 } from '../src/spatial_audio.js';
+import {
+  DOG_SHELTER_POS,
+  DRY_BENCH_HANGOVER,
+  JOHNSON_SHELTER_POS,
+  RAIN_FADE_SEC,
+  RAIN_START_TOAST,
+  RAIN_STOP_TOAST,
+  WET_BENCH_HANGOVER,
+  applyRainToAtmosphere,
+  computeRainAudio,
+  createWeatherScheduler,
+  getBenchWeather,
+  isDryNight,
+  johnsonBlocksDoor,
+  rainDropHitsGround,
+  sampleRainTarget,
+  seaAirZoneLabel,
+  stepRainIntensity,
+} from '../src/weather.js';
 import * as THREE from 'three';
 import {
   CONFETTI_BOUNDS,
@@ -625,6 +644,12 @@ function checkSpatialAudio() {
   const terrace = computeSpatialAudio({ playerPos: { x: 0, z: 14.0 }, cameraYaw: Math.PI, outside: true });
   assert.equal(terrace.seaGain, 1, 'seaGain should reach 1.0 out on the terrace');
   assert.ok(terrace.gullGain > 0.8, `gullGain should be active on the terrace, got ${terrace.gullGain}`);
+  const terraceRain = computeSpatialAudio({ playerPos: { x: 0, z: 14.0 }, cameraYaw: Math.PI, outside: true, rainIntensity: 1 });
+  assert.ok(terraceRain.gullGain < terrace.gullGain * 0.5, `rain should quiet terrace gulls, got ${terraceRain.gullGain}`);
+  assert.ok(terraceRain.rainGain > 0.12, `outdoor rain should be audible, got ${terraceRain.rainGain}`);
+  const indoorRain = computeSpatialAudio({ playerPos: { x: 0, z: 1.5 }, cameraYaw: 0, outside: false, rainIntensity: 1 });
+  assert.equal(indoorRain.gullGain, 0, 'indoor gulls stay silent in rain');
+  assert.ok(indoorRain.rainGain > 0 && indoorRain.rainGain <= 0.06, `indoor rain patter must stay faint, got ${indoorRain.rainGain}`);
   assert.ok(terrace.jukeboxFilterHz < 2500, `jukebox should muffle outdoors, got ${terrace.jukeboxFilterHz}`);
   assert.ok(terrace.jukeboxGain < jbFar.jukeboxGain, 'outdoor jukebox should be quieter than indoor far booth');
 
@@ -935,6 +960,107 @@ function checkAtmosphereAndMatchEvents() {
   assert.ok(upcoming.fixtureKey, 'fixture key required for betting');
   assert.equal(isMatchWatchWindow(MATCH_START_OFFSET_SEC + 40), true);
   console.log('[ok] Atmosphere cycle, Happy Hour discounts, Dinamo match lifecycle, and popup gating');
+}
+
+function checkRainWeather() {
+  assert.equal(sampleRainTarget(10, { forceRain: true }), 1);
+  assert.equal(sampleRainTarget(10, { forceRain: false }), 0);
+  assert.equal(isDryNight(2), true, 'some nights must stay dry');
+  assert.equal(sampleRainTarget(200), 1, 'night 0 should be raining mid-cycle');
+  assert.equal(sampleRainTarget(20), 0, 'night 0 should start dry before the shower');
+
+  let intensity = 0;
+  let prev = 0;
+  for (let i = 0; i < 40; i++) {
+    intensity = stepRainIntensity(intensity, 1, 0.2, RAIN_FADE_SEC);
+    assert.ok(intensity + 1e-9 >= prev, 'rain intensity must fade in monotonically');
+    assert.ok(intensity - prev <= 0.2 / RAIN_FADE_SEC + 1e-9, 'rain fade-in must not pop');
+    prev = intensity;
+  }
+  assert.ok(intensity > 0.99, `rain should reach full intensity, got ${intensity}`);
+  for (let i = 0; i < 40; i++) {
+    const next = stepRainIntensity(intensity, 0, 0.2, RAIN_FADE_SEC);
+    assert.ok(next <= intensity + 1e-9, 'rain intensity must fade out monotonically');
+    intensity = next;
+  }
+  assert.ok(intensity < 0.02, `rain should fade out, got ${intensity}`);
+
+  const dry = sampleAtmosphereState(12);
+  const dryLook = applyRainToAtmosphere(dry, 0);
+  assert.equal(dryLook.bgHex, dry.bgHex, 'dry nights must keep the current phase look');
+  assert.equal(dryLook.rainIntensity, 0);
+  const wetLook = applyRainToAtmosphere(dry, 1);
+  assert.notEqual(wetLook.bgHex, dry.bgHex, 'rain should multiply the phase look');
+  assert.ok(wetLook.moonOpacity < dry.moonOpacity, 'rain should dim the moon');
+  assert.ok(wetLook.hemiIntensity >= 0.78, 'indoor hemi light must stay readable in rain');
+
+  const weather = createWeatherScheduler({ forceRain: true });
+  const fadeEvents = [];
+  for (let i = 0; i < 50; i++) {
+    const step = weather.tick(0.2, i * 0.2, { allowPopups: true });
+    fadeEvents.push(...step.events);
+  }
+  assert.ok(weather.getIntensity() > 0.95, 'forced rain should fade in');
+  assert.ok(fadeEvents.some((e) => e.kind === 'rain_start' && e.label === RAIN_START_TOAST));
+  weather.setForceRain(false);
+  const stopEvents = [];
+  for (let i = 0; i < 50; i++) {
+    stopEvents.push(...weather.tick(0.2, 20 + i * 0.2, { allowPopups: true }).events);
+  }
+  assert.ok(weather.getIntensity() < 0.05, 'forced dry should fade rain out');
+  assert.ok(stopEvents.some((e) => e.kind === 'rain_stop' && e.label === RAIN_STOP_TOAST));
+  weather.setForceRain(true);
+  weather.tick(8, 30, { allowPopups: false });
+  weather.reset();
+  assert.equal(weather.getIntensity(), 0, 'reset must clear rain intensity');
+
+  const suppressed = createWeatherScheduler({ forceRain: true });
+  const quiet = [];
+  for (let i = 0; i < 50; i++) quiet.push(...suppressed.tick(0.2, i * 0.2, { allowPopups: false }).events);
+  assert.equal(quiet.length, 0, 'rain toasts must follow popup suppression');
+
+  const dryBench = getBenchWeather(0);
+  const wetBench = getBenchWeather(1);
+  assert.equal(dryBench.hangoverDelta, DRY_BENCH_HANGOVER);
+  assert.equal(wetBench.hangoverDelta, WET_BENCH_HANGOVER);
+  assert.equal(wetBench.wet, true);
+  assert.match(seaAirZoneLabel({ label: 'Breathe Sea Air (-Hangover)' }, 1), /Wet Bench/);
+  assert.equal(seaAirZoneLabel({ label: 'Breathe Sea Air (-Hangover)' }, 0), 'Breathe Sea Air (-Hangover)');
+
+  const rainAudio = computeRainAudio({ rainIntensity: 1, outsideFactor: 1, outside: true });
+  assert.ok(rainAudio.gullGainMul < 0.5, 'rain should reduce gull gain');
+  assert.ok(rainAudio.indoorPatter <= 0.06);
+  const indoorAudio = computeRainAudio({ rainIntensity: 1, outsideFactor: 0, outside: false });
+  assert.ok(indoorAudio.rainGain <= 0.06, 'indoor patter must not compete with cliamp');
+
+  assert.equal(rainDropHitsGround(0, 1.5), false, 'rain must not fall inside the bar');
+  assert.equal(rainDropHitsGround(0, 4.2), false, 'rain must not fall through the bar roof');
+  assert.equal(rainDropHitsGround(0.2, 10.4), true, 'rain should fall on the boulevard');
+  assert.equal(johnsonBlocksDoor(JOHNSON_SHELTER_POS.x, JOHNSON_SHELTER_POS.z), false, 'sheltering Johnson must not block the door');
+
+  const johnson = createJohnsonState();
+  for (let i = 0; i < 180; i++) tickJohnson(johnson, 0.1, { x: 1.4, z: 7.1 }, { rainIntensity: 1 });
+  assert.ok(Math.hypot(johnson.x - JOHNSON_SHELTER_POS.x, johnson.z - JOHNSON_SHELTER_POS.z) < 0.35, `Johnson should shelter by the door, got ${johnson.x},${johnson.z}`);
+  assert.equal(johnsonBlocksDoor(johnson.x, johnson.z), false);
+  const jChatRain = applyJohnsonInteraction({ state: johnson, action: 'chat', cash: 20, hp: 80, buzz: 10, hangover: 10, respect: 0 });
+  assert.equal(jChatRain.ok, true, 'Johnson must stay talkable while sheltering');
+
+  const dog = createStrayDogState();
+  for (let i = 0; i < 220; i++) tickStrayDog(dog, 0.1, null, { rainIntensity: 1 });
+  assert.ok(Math.hypot(dog.x - DOG_SHELTER_POS.x, dog.z - DOG_SHELTER_POS.z) < 0.45, `dog should shelter under the food stand, got ${dog.x},${dog.z}`);
+
+  const assetsSrc = fs.readFileSync(path.join(GAME_DIR, 'src', 'assets.js'), 'utf8');
+  assert.ok(assetsSrc.includes('EastWindowRain'), 'east windows must show rain streaks from inside');
+  const boulevardSrc = fs.readFileSync(path.join(GAME_DIR, 'src', 'boulevard.js'), 'utf8');
+  assert.ok(boulevardSrc.includes('LineSegments'), 'boulevard rain must stay one pooled draw call');
+  assert.ok(boulevardSrc.includes('puddleMat'), 'boulevard needs rain puddles');
+  assert.equal(boulevardSrc.includes('castShadow = true') && boulevardSrc.includes('rainLight'), false);
+  const audioSrc = fs.readFileSync(path.join(GAME_DIR, 'src', 'audio.js'), 'utf8');
+  assert.ok(audioSrc.includes('this.rainGain.connect(this.master)'), 'rain audio must route through master so mute works');
+  const manual = fs.readFileSync(path.join(GAME_DIR, '..', 'docs', 'MANUAL.md'), 'utf8');
+  assert.ok(manual.includes('Batumi rain'), 'docs/MANUAL.md must document rain nights');
+  assert.ok(manual.includes('-12%'), 'docs/MANUAL.md must document wet-bench relief');
+  console.log('[ok] Batumi rain weather fade, benches, shelter AI, audio, and roof bounds');
 }
 
 function checkMatchWatchBetting() {
@@ -1899,6 +2025,90 @@ async function checkPhoneMenu(width, height, titles) {
   clickMenuOption('Order Beer');
 }
 
+async function lookTowardEastWindows() {
+  const deadline = Date.now() + 90_000;
+  pw('keydown', 'KeyC');
+  try {
+    while (Date.now() < deadline) {
+      const yaw = pwEval('window.__pintaState().cameraYaw');
+      if (yaw <= -1.15) return yaw;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  } finally {
+    pw('keyup', 'KeyC');
+  }
+  throw new Error(`camera did not turn toward the east windows (yaw=${pwEval('window.__pintaState().cameraYaw')})`);
+}
+
+async function lookTowardDoor() {
+  const deadline = Date.now() + 90_000;
+  pw('keydown', 'KeyC');
+  try {
+    while (Date.now() < deadline) {
+      const yaw = pwEval('window.__pintaState().cameraYaw');
+      if (Math.abs(Math.abs(yaw) - Math.PI) < 0.45) return yaw;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  } finally {
+    pw('keyup', 'KeyC');
+  }
+  throw new Error(`camera did not turn toward the boulevard door (yaw=${pwEval('window.__pintaState().cameraYaw')})`);
+}
+
+async function walkTowardDoor() {
+  await lookTowardDoor();
+  const deadline = Date.now() + 90_000;
+  pw('keydown', 'KeyW');
+  try {
+    let state = pwEval('window.__pintaState()');
+    while (Date.now() < deadline && !(state.activePrompt?.type === 'door' || state.playerPos.z > 4.6)) {
+      await new Promise((r) => setTimeout(r, 250));
+      state = pwEval('window.__pintaState()');
+    }
+    return state;
+  } finally {
+    pw('keyup', 'KeyW');
+  }
+}
+
+async function smokeRainNight(shotsDir) {
+  assert.equal(pwEval('window.__pintaState().phase'), 'playing', 'rain smoke needs a playing session');
+  const dry = pwEval('window.__pintaState()');
+  assert.ok((dry.atmosphere?.rainIntensity || 0) < 0.2, `expected a dry start before forced rain, got ${dry.atmosphere?.rainIntensity}`);
+  pwScreenshot(path.join(shotsDir, '10_dry_interior.png'));
+  await lookTowardEastWindows();
+  await new Promise((r) => setTimeout(r, 250));
+  pwScreenshot(path.join(shotsDir, '10b_dry_windows.png'));
+
+  pwEval('window.__pintaForceRain(true)');
+  const raining = await waitForState((s) => (s.atmosphere?.rainIntensity || 0) > 0.9, 'forced rain to fade in', 180_000);
+  assert.ok(raining.atmosphere.raining, 'forced rain should mark the night as raining');
+  await lookTowardEastWindows();
+  await new Promise((r) => setTimeout(r, 250));
+  pwScreenshot(path.join(shotsDir, '11_rain_windows.png'));
+
+  const atDoor = await walkTowardDoor();
+  if (atDoor.phase === 'playing') pw('press', 'KeyE');
+  await waitForState((s) => s.phase === 'menu', 'boulevard door menu', 12_000);
+  clickMenuOption('Step onto Batumi Boulevard');
+  const outside = await waitForState((s) => s.phase === 'playing' && s.outside, 'player to reach the boulevard', 12_000);
+  assert.ok(outside.atmosphere.rainIntensity > 0.9, 'rain should still be active on the boulevard');
+  await new Promise((r) => setTimeout(r, 400));
+  pwScreenshot(path.join(shotsDir, '12_rain_boulevard.png'));
+
+  const sheltered = await waitForState((s) => {
+    const j = s.johnsonPos;
+    const d = s.dogPos;
+    return j && d && Math.hypot(j.x - 1.38, j.z - 6.52) < 1.1 && Math.hypot(d.x + 11.35, d.z - 8.58) < 1.4;
+  }, 'Johnson and the dog to shelter in the rain', 90_000);
+  assert.ok(Math.hypot(sheltered.johnsonPos.x + 0.2, sheltered.johnsonPos.z - 7.25) > 1.15, 'sheltering Johnson must not block the door');
+
+  pwEval('window.__pintaForceRain(false)');
+  await waitForState((s) => (s.atmosphere?.rainIntensity || 0) < 0.08, 'rain to fade out', 180_000);
+  pwScreenshot(path.join(shotsDir, '13_rain_cleared.png'));
+  console.log('[ok] Forced rain faded in/out, wet boulevard, window rain, and NPC shelter');
+}
+
 async function runWineSmoke(url) {
   // Fresh 120₾ tab: the wardrobe checks above spend almost all of the cash.
   pwEval('localStorage.clear()');
@@ -2274,6 +2484,8 @@ async function runSmokeTest() {
     assertNoConsoleErrors(); // The wine smoke reloads the page, which can drop earlier console output.
     await runWineSmoke(url);
     assertNoConsoleErrors();
+    await smokeRainNight(shotsDir);
+    assertNoConsoleErrors();
     console.log(`[ok] playwright smoke passed (moved=${moved.toFixed(2)}m, consoleErrors=0, shots=${shotsDir})`);
   } finally {
     try { pw('close'); } catch {}
@@ -2565,6 +2777,7 @@ checkSpatialAudio();
 checkPartyFx();
 checkPhotoSave();
 checkAtmosphereAndMatchEvents();
+checkRainWeather();
 checkMatchWatchBetting();
 checkBoulevardStreet();
 checkKaraoke();
