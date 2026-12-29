@@ -887,6 +887,15 @@ kbd {
   transition: transform 0.1s ease, background 0.12s ease, border-color 0.12s ease;
 }
 
+.menu-options.compact {
+  gap: 4px;
+  max-height: 62vh;
+}
+
+.menu-options.compact .menu-option-btn {
+  padding: 4px 12px;
+}
+
 .menu-option-btn:hover:not(:disabled) {
   transform: translateX(3px);
   background: rgba(242, 190, 96, 0.16);

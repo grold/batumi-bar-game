@@ -18,13 +18,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   applyNpcHeadLookAt,
+  createBeerInstance,
   normalizeLayout,
   restoreNpcHeadLookAt,
   updateFallbackPose,
 } from '../src/assets.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
-import { BEER_MENU, DEFAULT_LAYOUT } from '../src/config.js';
+import { BEER_MENU, DEFAULT_LAYOUT, WINE_MENU, findDrink } from '../src/config.js';
+import { GameSimulation } from '../src/gameplay.js';
 import {
   ATM_COLLIDER,
   ATM_INTERACTABLE,
@@ -284,6 +286,158 @@ function checkStaticContracts() {
   const taken = takeParkedDrink(tables);
   assert.equal(taken.sipsLeft, 2);
   console.log('[ok] booth table quiet-sit and coat-check state');
+}
+
+// Drives the real menu and sip methods on a bare GameSimulation, so CI covers them without a browser.
+function makeDrinkSim(overrides = {}) {
+  const noop = () => {};
+  const sim = Object.assign(Object.create(GameSimulation.prototype), {
+    phase: 'playing',
+    cash: 200,
+    respect: 0,
+    buzz: 0,
+    heat: 1,
+    hangover: 0,
+    pintsOrdered: 0,
+    drinkTimer: 0,
+    heldDrink: null,
+    legendReached: true,
+    atmosphereState: null,
+    seatedSeat: null,
+    bartender: null,
+    minigames: {},
+    player: { root: new THREE.Group(), handSocket: null },
+    sound: new Proxy({}, { get: () => noop }),
+    spawnPlayerBubble: noop,
+    menu: null,
+    ...overrides,
+  });
+  sim.hud = { setPhase: noop, pushToast: noop, openMenu: (menu) => { sim.menu = menu; } };
+  return sim;
+}
+
+function pickMenuOption(sim, title) {
+  const opt = sim.menu.options.find((o) => o.title.startsWith(title));
+  assert.ok(opt, `menu option missing: ${title} (have ${sim.menu.options.map((o) => o.title).join(' | ')})`);
+  assert.ok(!opt.disabled, `menu option disabled: ${title}`);
+  opt.onSelect();
+}
+
+async function checkWineList() {
+  assert.deepEqual(WINE_MENU.map((w) => w.id), ['saperavi', 'rkatsiteli', 'house_wine']);
+  const [saperavi, rkatsiteli, house] = WINE_MENU;
+  assert.ok(house.price < saperavi.price && house.price < rkatsiteli.price, 'house pour should be the cheap wine');
+  assert.ok(house.sips < saperavi.sips && house.sips < rkatsiteli.sips, 'house pour should have fewer sips');
+  assert.ok(rkatsiteli.buzzPerSip < saperavi.buzzPerSip, 'Rkatsiteli should be lighter than Saperavi');
+  const ids = [...BEER_MENU, ...WINE_MENU].map((d) => d.id);
+  assert.equal(new Set(ids).size, ids.length, 'drink ids must be unique');
+  for (const id of ids) assert.equal(findDrink(id)?.id, id, `findDrink misses ${id}`);
+
+  const manual = fs.readFileSync(path.join(GAME_DIR, '..', 'docs', 'MANUAL.md'), 'utf8');
+  for (const w of WINE_MENU) {
+    const total = (n) => Math.round(n * w.sips);
+    assert.ok(w.subtitle.includes(`+${total(w.buzzPerSip)}% Buzz, +${total(w.respectPerSip)} Rep`), `${w.id} menu totals drifted`);
+    const row = `| **${w.name}** | \`${w.price}₾\` | ${w.sips} | \`+${w.buzzPerSip.toFixed(1)}%\` | \`+${w.respectPerSip}\` | \`${w.starsDelta.toFixed(2)}\` |`;
+    assert.ok(manual.includes(row), `docs/MANUAL.md is missing: ${row}`);
+  }
+
+  for (const booth of [false, true]) {
+    const where = booth ? 'booth' : 'bar';
+    const sim = makeDrinkSim();
+    const openRoot = () => (booth ? sim._openBoothTableOrderMenu() : sim._openBartenderMenu());
+    const rootTitles = [...BEER_MENU.map((b) => b.name), 'Wine List →', ...(booth ? [] : ['Work a Pour Shift (+₾)'])];
+    openRoot();
+    assert.deepEqual(sim.menu.options.map((o) => o.title), rootTitles, `${where} menu lost an existing choice`);
+    pickMenuOption(sim, 'Wine List');
+    assert.deepEqual(sim.menu.options.slice(0, 3).map((o) => o.title), WINE_MENU.map((w) => w.name));
+    assert.ok(sim.menu.options.length <= 6, 'wine menu should fit the 6-row menu');
+    pickMenuOption(sim, '← Back');
+    assert.deepEqual(sim.menu.options.map((o) => o.title), rootTitles, `${where} wine menu does not lead back`);
+
+    for (const drink of [...BEER_MENU, ...WINE_MENU]) {
+      const s = makeDrinkSim();
+      if (booth) s._openBoothTableOrderMenu();
+      else s._openBartenderMenu();
+      if (drink.isWine) pickMenuOption(s, 'Wine List');
+      pickMenuOption(s, drink.name);
+      assert.equal(s.phase, 'playing', `${drink.id} order should close the menu`);
+      assert.equal(s.heldDrink?.id, drink.id, `${where} order did not equip ${drink.id}`);
+      assert.equal(s.cash, 200 - drink.price, `${where} ${drink.id} charged the wrong price`);
+    }
+  }
+
+  for (const wine of WINE_MENU) {
+    const sim = makeDrinkSim();
+    sim._openWineMenu();
+    pickMenuOption(sim, wine.name);
+    await new Promise((r) => setTimeout(r, 0));
+    const liquid = sim.heldDrink.instance.mesh.getObjectByName('LiquidMesh');
+    const level = () => {
+      liquid.geometry.computeBoundingBox();
+      return liquid.geometry.boundingBox.max.y;
+    };
+    const { respect: orderRespect, heat: orderHeat } = sim;
+    assert.equal(orderRespect, 8, 'wine should grant the usual order Respect');
+    let prevLevel = level();
+    for (let i = 1; i <= wine.sips; i++) {
+      sim.drinkTimer = 0;
+      sim.drinkSip();
+      assert.ok(Math.abs(sim.buzz - wine.buzzPerSip * i) < 1e-9, `${wine.id} sip ${i} Buzz`);
+      assert.ok(Math.abs(sim.respect - orderRespect - wine.respectPerSip * i) < 1e-9, `${wine.id} sip ${i} Respect`);
+      assert.ok(Math.abs(sim.heat - Math.max(0, orderHeat + wine.starsDelta * i)) < 1e-9, `${wine.id} sip ${i} Trouble`);
+      if (i < wine.sips) {
+        assert.equal(sim.heldDrink.sipsLeft, wine.sips - i);
+        assert.ok(level() < prevLevel, `${wine.id} glass did not drain on sip ${i}`);
+        prevLevel = level();
+      }
+    }
+    assert.equal(sim.heldDrink, null, `${wine.id} glass should clear after the last sip`);
+
+    const wasted = makeDrinkSim({ buzz: 99 });
+    let wastedCalls = 0;
+    wasted.triggerWastedSequence = () => { wastedCalls += 1; };
+    wasted.equipDrink(wine);
+    wasted.drinkSip();
+    assert.equal(wastedCalls, 1, `${wine.id} should be able to push Buzz to WASTED`);
+
+    const broke = makeDrinkSim({ cash: wine.price - 1 });
+    broke._openWineMenu();
+    assert.equal(broke.menu.options.find((o) => o.title === wine.name).disabled, true, `${wine.id} should need ${wine.price}₾`);
+
+    const { mesh } = await createBeerInstance(wine);
+    assert.equal(mesh.name, 'WineGlass', `${wine.id} should use the shared wine glass`);
+    assert.equal(mesh.userData.skipGoldenMug, true);
+  }
+
+  const promos = [
+    ['Happy Hour', { drinkDiscount: HAPPY_HOUR_DISCOUNT, happyHourActive: true, promoLabel: '-25% HAPPY HOUR' }, 1 - HAPPY_HOUR_DISCOUNT],
+    ['Dinamo match', { drinkDiscount: MATCH_PROMO_DISCOUNT, matchPromoActive: true, promoLabel: '-15% MATCH' }, 1 - MATCH_PROMO_DISCOUNT],
+    ['floor', { drinkDiscount: 0.99 }, 0],
+  ];
+  for (const [label, atmosphereState, factor] of promos) {
+    for (const wine of WINE_MENU) {
+      const expected = Math.max(1, Math.round(wine.price * factor));
+      assert.ok(expected < wine.price, `${label} should discount ${wine.id}`);
+      for (const toBooth of [false, true]) {
+        const sim = makeDrinkSim({ atmosphereState });
+        sim._openWineMenu(toBooth);
+        assert.equal(sim.menu.options.find((o) => o.title === wine.name).badge, `${expected}₾`, `${label} ${wine.id} menu price`);
+        pickMenuOption(sim, wine.name);
+        assert.equal(sim.cash, 200 - expected, `${label} ${wine.id} charged price`);
+      }
+    }
+  }
+
+  const tables = createBoothTableState();
+  const parker = makeDrinkSim({ boothTables: { state: tables } });
+  parker.equipDrink(saperavi);
+  parker.drinkSip();
+  parkHeldDrink(tables, parker.heldDrink);
+  parker.clearHeldDrink();
+  parker._handleParkedDrinkPrompt();
+  assert.equal(parker.heldDrink?.isWine, true, 'parked wine should come back in a wine glass');
+  assert.equal(parker.heldDrink.sipsLeft, saperavi.sips - 1);
+  console.log('[ok] Wine list reachability (bar + booth), ordering, sips, promo price floor, and parked wine');
 }
 
 function checkTbcAtm() {
@@ -1525,6 +1679,96 @@ async function waitForApp(timeoutMs = 20_000) {
   throw new Error('Timed out waiting for window.__pintaInfo / window.__pintaState');
 }
 
+async function waitForState(predicate, label, timeoutMs = 15_000) {
+  const deadline = Date.now() + timeoutMs;
+  let state = null;
+  while (Date.now() < deadline) {
+    state = pwEval('window.__pintaState()');
+    if (predicate(state)) return state;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error(`Timed out waiting for ${label}: ${JSON.stringify(state)}`);
+}
+
+function menuTitles() {
+  return pwEval("[...document.querySelectorAll('#menu-options .opt-title')].map((e) => e.textContent)");
+}
+
+function clickMenuOption(title) {
+  const ok = pwEval(`(() => {
+    const btn = [...document.querySelectorAll('#menu-options .menu-option-btn')]
+      .find((b) => b.querySelector('.opt-title').textContent.startsWith(${JSON.stringify(title)}));
+    if (!btn || btn.disabled) return false;
+    btn.click();
+    return true;
+  })()`);
+  assert.equal(ok, true, `could not pick menu option '${title}' (have ${menuTitles().join(' | ')})`);
+}
+
+async function runWineSmoke(url) {
+  // Fresh 120₾ tab: the wardrobe checks above spend almost all of the cash.
+  pwEval('localStorage.clear()');
+  pw('goto', url);
+  await waitForApp();
+  pwEval("document.querySelector('#play-btn').click()");
+  await waitForState((s) => s.phase === 'playing', 'playing phase');
+  pw('keydown', 'KeyW');
+  try {
+    await waitForState((s) => s.playerPos.z <= -1.0, 'Valeko to reach the bar', 40_000);
+  } finally {
+    pw('keyup', 'KeyW');
+  }
+
+  const openBartenderMenu = async () => {
+    await waitForState((s) => s.phase === 'playing' && s.activePrompt, 'bar prompt');
+    pw('press', 'KeyE');
+    await waitForState((s) => s.phase === 'menu', 'bar counter menu');
+    clickMenuOption('Order Beer');
+  };
+
+  await openBartenderMenu();
+  const rootTitles = [...BEER_MENU.map((b) => b.name), 'Wine List →', 'Work a Pour Shift (+₾)'];
+  assert.deepEqual(menuTitles(), rootTitles, 'bartender menu choices');
+  const overflow = pwEval("Math.max(...['#menu-options', '#menu-panel'].map((q) => document.querySelector(q)).map((o) => o.scrollHeight - o.clientHeight))");
+  assert.ok(overflow <= 1, `bartender menu should show every row at 1280x720 (hidden px: ${overflow})`);
+  pwScreenshot(path.join(shotsDir, '07_bartender_menu.png'));
+  clickMenuOption('Wine List');
+  clickMenuOption('← Back');
+  assert.deepEqual(menuTitles(), rootTitles, 'wine menu should lead back to the draft menu');
+  pw('press', 'Escape');
+
+  for (const [i, wine] of WINE_MENU.entries()) {
+    await openBartenderMenu();
+    clickMenuOption('Wine List');
+    if (i === 0) pwScreenshot(path.join(shotsDir, '08_wine_menu.png'));
+    const before = pwEval('window.__pintaState()');
+    clickMenuOption(wine.name);
+    const held = await waitForState((s) => s.heldDrink?.id === wine.id, `${wine.name} in hand`);
+    assert.ok(held.cash < before.cash && held.cash >= before.cash - wine.price, `${wine.id} should cost at most ${wine.price}₾`);
+    assert.equal(held.heldDrink.sipsLeft, wine.sips);
+    await new Promise((r) => setTimeout(r, 600));
+    pwScreenshot(path.join(shotsDir, `09_held_${wine.id}.png`));
+    // The sip cooldown runs on game time, which crawls on software-rendered hosts (~1 fps), so only
+    // the house pour is finished here. checkWineList() drains every wine to the last sip.
+    const lastLeft = wine.id === 'house_wine' ? 0 : wine.sips - 1;
+    for (let left = wine.sips - 1; left >= lastLeft; left--) {
+      const deadline = Date.now() + 60_000;
+      let cur = pwEval('window.__pintaState()');
+      const sipsLeft = (s) => s.heldDrink?.sipsLeft ?? 0;
+      while (sipsLeft(cur) > left && Date.now() < deadline) {
+        pw('press', left % 2 ? 'KeyF' : 'Space');
+        await new Promise((r) => setTimeout(r, 300));
+        cur = pwEval('window.__pintaState()');
+      }
+      assert.equal(sipsLeft(cur), left, `${wine.id} sip did not register`);
+    }
+    const done = pwEval('window.__pintaState()');
+    if (lastLeft === 0) assert.equal(done.heldDrink, null, `${wine.id} glass should clear when finished`);
+    assert.ok(done.respect > held.respect, `${wine.id} sips should add Respect`);
+  }
+  console.log('[ok] Wine list ordered and sipped in-browser (Saperavi, Rkatsiteli, House Pour)');
+}
+
 async function runSmokeTest() {
   let serverProc = null;
   const url = providedUrl || `http://127.0.0.1:${previewPort}`;
@@ -1702,6 +1946,8 @@ async function runSmokeTest() {
     assert.ok(afterReload.equippedCosmetics.includes('sunglasses'), 'sunglasses did not persist across reload');
     assert.ok(afterReload.equippedCosmetics.includes('papakha'), 'papakha did not persist across reload');
     pwScreenshot(path.join(shotsDir, '05_title_cosmetics.png'));
+
+    await runWineSmoke(url);
 
     const consoleOut = pw('console', 'error');
     const errorsMatch = consoleOut.match(/Errors:\s*(\d+)/);
@@ -1989,6 +2235,7 @@ checkStaticContracts();
 checkNpcPipelineRegressions();
 await checkNpcHeadLookAtNoSpin();
 checkCliampControlGuard();
+await checkWineList();
 checkTbcAtm();
 checkHeroBoothPrompt();
 checkBarStoolsAndDance();

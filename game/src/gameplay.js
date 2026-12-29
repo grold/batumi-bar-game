@@ -28,6 +28,9 @@ import {
   PUNCH_REACTIONS,
   SLURRED_TOASTS,
   SOBER_TOASTS,
+  WINE_MENU,
+  WINE_TOASTS,
+  findDrink,
 } from './config.js';
 import {
   applyNpcHeadLookAt,
@@ -1308,6 +1311,7 @@ export class GameSimulation {
       liquidColor: beer.liquidColor,
       starsDelta: beer.starsDelta,
       isWater: !!beer.isWater,
+      isWine: !!beer.isWine,
       instance: null,
       needsAlign: true,
     };
@@ -1375,7 +1379,7 @@ export class GameSimulation {
     if (this.buzz > 48 && Math.random() < 0.45) {
       setTimeout(() => this.sound.playBurp(), 320);
     }
-    const linePool = this.buzz >= 32 ? SLURRED_TOASTS : SOBER_TOASTS;
+    const linePool = this.buzz >= 32 ? SLURRED_TOASTS : this.heldDrink.isWine ? WINE_TOASTS : SOBER_TOASTS;
     if (this.heldDrink.sipsLeft === 0 || Math.random() < 0.6) {
       this.spawnPlayerBubble(linePool[Math.floor(Math.random() * linePool.length)]);
     }
@@ -2246,7 +2250,7 @@ export class GameSimulation {
 
     options.push({
       title: "Order Beer (Mikhail 'grold')",
-      subtitle: 'Open the draft menu',
+      subtitle: 'Draft pints, Georgian wine list, and Pour Shift',
       badge: 'BAR',
       onSelect: () => this._openBartenderMenu(),
     });
@@ -2449,19 +2453,48 @@ export class GameSimulation {
           ? NPC_LINES.npc_bartender.drunkGreeting
           : NPC_LINES.npc_bartender.greeting) + promoNote;
 
-    const options = BEER_MENU.map((beer) => {
-      const pm = this._promoPriceMeta(beer.price);
-      return {
-        title: beer.name,
-        subtitle: `${beer.subtitle}${pm.suffix}`,
-        swatch: beer.liquidColor,
-        badge: pm.badge,
-        badgeClass: pm.badgeClass,
-        disabled: this.cash < pm.price,
+    const options = BEER_MENU.map((beer) => this._barDrinkOption(beer));
+    options.push(this._wineListOption(() => this._openWineMenu()));
+
+    if (this.minigames) {
+      options.push({
+        title: 'Work a Pour Shift (+₾)',
+        subtitle: 'Help Mikhail pour 3 pints — always pays 6₾ to 45₾! (0₾ entry)',
+        swatch: '#f2be60',
+        badge: 'EARN ₾',
+        badgeClass: 'gold',
         onSelect: () => {
-          if (this.cash < pm.price) return;
-          this.cash -= pm.price;
-          this.pintsOrdered += beer.isWater ? 0 : 1;
+          const p = this.minigames.openPourShift({ buzz: this.buzz });
+          this._runMinigamePromise(p, {
+            label: 'POUR SHIFT',
+            npc: this.bartender,
+          });
+        },
+      });
+    }
+
+    this.hud.openMenu({
+      kicker: 'BARTENDER • DRAFT MENU (GEL)',
+      title: "Mikhail aka 'grold' — ბათუმი",
+      quote,
+      options,
+      cash: this.cash,
+    });
+  }
+
+  _barDrinkOption(beer) {
+    const pm = this._promoPriceMeta(beer.price);
+    return {
+      title: beer.name,
+      subtitle: `${beer.subtitle}${pm.suffix}`,
+      swatch: beer.liquidColor,
+      badge: pm.badge,
+      badgeClass: pm.badgeClass,
+      disabled: this.cash < pm.price,
+      onSelect: () => {
+        if (this.cash < pm.price) return;
+        this.cash -= pm.price;
+        this.pintsOrdered += beer.isWater ? 0 : 1;
         this.sound.playCashDing();
         setTimeout(() => this.sound.playBeerPour(), 90);
         this.equipDrink(beer);
@@ -2496,30 +2529,37 @@ export class GameSimulation {
         }
         this.closeMenu();
       },
-      };
+    };
+  }
+
+  _wineListOption(open) {
+    const from = Math.min(...WINE_MENU.map((w) => this._getDrinkPrice(w.price)));
+    return {
+      title: 'Wine List →',
+      subtitle: WINE_MENU.map((w) => w.name).join(', '),
+      swatch: WINE_MENU[0].liquidColor,
+      badge: `from ${from}₾`,
+      badgeClass: 'gold',
+      onSelect: open,
+    };
+  }
+
+  _openWineMenu(toBooth = false) {
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    const options = WINE_MENU.map((wine) => (toBooth ? this._boothDrinkOption(wine) : this._barDrinkOption(wine)));
+    options.push({
+      title: toBooth ? '← Back to Table Service' : '← Back to Draft Menu',
+      subtitle: toBooth ? 'Pints, tasting flight, and Borjomi' : 'Pints, tasting flight, Borjomi, and Pour Shift',
+      badge: 'BACK',
+      onSelect: () => (toBooth ? this._openBoothTableOrderMenu() : this._openBartenderMenu()),
     });
-
-    if (this.minigames) {
-      options.push({
-        title: 'Work a Pour Shift (+₾)',
-        subtitle: 'Help Mikhail pour 3 pints — always pays 6₾ to 45₾! (0₾ entry)',
-        swatch: '#f2be60',
-        badge: 'EARN ₾',
-        badgeClass: 'gold',
-        onSelect: () => {
-          const p = this.minigames.openPourShift({ buzz: this.buzz });
-          this._runMinigamePromise(p, {
-            label: 'POUR SHIFT',
-            npc: this.bartender,
-          });
-        },
-      });
-    }
-
     this.hud.openMenu({
-      kicker: 'BARTENDER • DRAFT MENU (GEL)',
-      title: "Mikhail aka 'grold' — ბათუმი",
-      quote,
+      kicker: toBooth ? 'TABLE SERVICE • WINE LIST (GEL)' : 'BARTENDER • WINE LIST (GEL)',
+      title: 'Georgian Wine — ღვინო',
+      quote: `Saperavi for the brave, Rkatsiteli for the patient, house pour for the rent.${
+        this.atmosphereState?.promoLabel ? ` (${this.atmosphereState.promoLabel}!)` : ''
+      }`,
       options,
       cash: this.cash,
     });
@@ -2959,18 +2999,8 @@ export class GameSimulation {
   _openBoothTableOrderMenu() {
     this.phase = 'menu';
     this.hud.setPhase('menu');
-    const options = BEER_MENU.map((beer) => {
-      const pm = this._promoPriceMeta(beer.price);
-      return {
-        title: beer.name,
-        subtitle: `${beer.subtitle} • table service${pm.suffix}`,
-        swatch: beer.liquidColor,
-        badge: pm.badge,
-        badgeClass: pm.badgeClass,
-        disabled: this.cash < pm.price,
-        onSelect: () => this._orderDrinkToBooth(beer),
-      };
-    });
+    const options = BEER_MENU.map((beer) => this._boothDrinkOption(beer));
+    options.push(this._wineListOption(() => this._openWineMenu(true)));
     this.hud.openMenu({
       kicker: 'BOOTH #1 • TABLE SERVICE',
       title: "Mikhail 'grold' Runs It Over",
@@ -2978,6 +3008,19 @@ export class GameSimulation {
       options,
       cash: this.cash,
     });
+  }
+
+  _boothDrinkOption(beer) {
+    const pm = this._promoPriceMeta(beer.price);
+    return {
+      title: beer.name,
+      subtitle: `${beer.subtitle} • table service${pm.suffix}`,
+      swatch: beer.liquidColor,
+      badge: pm.badge,
+      badgeClass: pm.badgeClass,
+      disabled: this.cash < pm.price,
+      onSelect: () => this._orderDrinkToBooth(beer),
+    };
   }
 
   _orderDrinkToBooth(beer) {
@@ -3398,7 +3441,7 @@ export class GameSimulation {
     }
     parkHeldDrink(state, this.heldDrink);
     this.clearHeldDrink();
-    this.hud.pushToast('PINT LEFT ON BOOTH #3', 'default', 2.2);
+    this.hud.pushToast('DRINK LEFT ON BOOTH #3', 'default', 2.2);
     this.spawnPlayerBubble('I will be right back. Nobody touch that glass.', 2.6);
     this.closeMenu();
   }
@@ -3408,7 +3451,7 @@ export class GameSimulation {
     if (!state) return;
     if (state.parkedCleared && !state.parkedDrink) {
       state.parkedCleared = false;
-      this.hud.pushToast('YOUR PINT WAS CLEARED', 'warning', 2.2);
+      this.hud.pushToast('YOUR DRINK WAS CLEARED', 'warning', 2.2);
       this.spawnPlayerBubble('Table is empty. Boris does not do lost-and-found.', 2.6);
       return;
     }
@@ -3417,7 +3460,7 @@ export class GameSimulation {
       this.hud.pushToast('NOTHING WAITING ON THE TABLE', 'default', 1.6);
       return;
     }
-    const beer = BEER_MENU.find((b) => b.id === parked.id) || {
+    const beer = findDrink(parked.id) || {
       ...parked,
       sips: parked.maxSips,
       price: 0,
