@@ -1,6 +1,7 @@
 """Import Mikhail aka 'grold' (avatar_casual.glb) as the bartender NPC in bar_game.blend.
 
-Leaves /home/grold/Work/tries/2026-12-27-blender/avatars/ strictly untouched (read-only import).
+Leaves the external avatars showcase directory strictly untouched (read-only import;
+override source path with AVATAR_CASUAL_GLB env var if needed).
 Centers rig at origin for export, aligns facing to -Y (Three.js +Z), downscales >1024px
 imported images for fast web loading, adds Idle & Talk animations, updates live Super + U
 viewport, exports game/public/models/npc_bartender.glb, and renders verification shots.
@@ -9,12 +10,22 @@ viewport, exports game/public/models/npc_bartender.glb, and renders verification
 from __future__ import annotations
 
 import math
+import os
 from pathlib import Path
 
 import bpy
 from mathutils import Euler, Vector
 
-SRC_GLB = Path("/home/grold/Work/tries/2026-12-27-blender/avatars/exports/avatar_casual.glb")
+SRC_GLB = Path(
+    os.environ.get(
+        "AVATAR_CASUAL_GLB",
+        WORKSPACE.parent / "2026-12-27-blender" / "avatars" / "exports" / "avatar_casual.glb",
+    )
+).expanduser()
+if not SRC_GLB.is_file():
+    raise FileNotFoundError(
+        f"Source avatar GLB not found: {SRC_GLB}. Set AVATAR_CASUAL_GLB to the path of avatar_casual.glb."
+    )
 OUT_GLB = WORKSPACE / "game" / "public" / "models" / "npc_bartender.glb"
 BLEND_PATH = BLENDER_DIR / "bar_game.blend"
 RENDERS_DIR = BLENDER_DIR / "renders"
