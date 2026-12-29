@@ -36,6 +36,7 @@ A GTA-inspired 3D bar hangout game set in Batumi, Georgia, built with **Blender*
 | `F` / `Space` | Drink / sip held beverage |
 | `G` | Punch |
 | `V` | Tap while moving to dodge, hold to block |
+| `P` | Photo Mode (`Enter` saves a photo, `T` pins it to the Booth #2 wall) |
 | `M` | Toggle audio mute |
 | `Esc` / `II` | Pause menu |
 

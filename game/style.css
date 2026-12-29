@@ -99,6 +99,73 @@ body,
   border: 1px solid rgba(242, 190, 96, 0.45);
 }
 
+#photo-bar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 60;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.photo-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.photo-chip {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 7px 15px;
+  border-radius: 999px;
+  border: 1px solid rgba(242, 190, 96, 0.55);
+  background: rgba(14, 10, 8, 0.72);
+  color: var(--cream);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+
+.photo-chip.primary {
+  border-color: var(--amber);
+  color: var(--amber);
+}
+
+.photo-chip:hover,
+.photo-chip:focus-visible {
+  border-color: var(--amber-hot);
+  background: rgba(58, 38, 19, 0.9);
+}
+
+.photo-chip kbd {
+  min-width: auto;
+  height: 18px;
+  padding: 0 6px;
+  font-size: 10px;
+}
+
+#photo-toast {
+  font-size: 17px;
+  text-align: center;
+}
+
+#game-root.photo-mode #photo-bar {
+  display: flex;
+}
+
 #game-root.photo-mode #hud,
 #game-root.photo-mode #bubbles-layer,
 #game-root.photo-mode #toast-area,
