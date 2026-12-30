@@ -53,6 +53,7 @@ import {
   applyStreetFoodOrder,
   nextJohnsonLine,
 } from './boulevard_street.js';
+import { getBenchWeather, seaAirZoneLabel } from './weather.js';
 import { ATM_START_BALANCE, ATM_WITHDRAWALS, applyAtmWithdraw } from './atm.js';
 import {
   HERO_BOOTH_ID,
@@ -321,6 +322,8 @@ export class GameSimulation {
             matchScore: this.atmosphereState.match?.live
               ? `${this.atmosphereState.match.homeScore}-${this.atmosphereState.match.awayScore}`
               : null,
+            rainIntensity: Number((this.atmosphereState.rainIntensity || 0).toFixed(3)),
+            raining: Boolean(this.atmosphereState.raining),
           }
         : null,
       matchWatch: (() => {
@@ -475,6 +478,7 @@ export class GameSimulation {
     this.bouncerChasing = false;
     this.focusOverride = null;
     this.atmosphereState = this.atmosphereScheduler.reset();
+    this.boulevard?.reset?.();
     this._refundAndClearMatchWatch();
     this.bubbles = [];
     this.bumpCooldown.clear();
@@ -1867,7 +1871,7 @@ export class GameSimulation {
           best = {
             id: `bench_${zone.x}`,
             type: 'sea_air',
-            label: zone.label || 'Breathe Sea Air (-Hangover)',
+            label: seaAirZoneLabel(zone, this.atmosphereState?.rainIntensity || 0),
             dist: d,
           };
           bestDist = d;
@@ -2057,16 +2061,24 @@ export class GameSimulation {
       this.hud.pushToast('BACK INSIDE ПИНТА БАР', 'default', 2.0);
     } else if (p.type === 'sea_air') {
       const prevH = this.hangover;
-      this.hangover = Math.max(0, this.hangover - 32);
-      this.buzz = Math.max(0, this.buzz - 10);
-      this.heat = Math.max(0, this.heat - 0.5);
+      const bench = getBenchWeather(this.atmosphereState?.rainIntensity || 0);
+      this.hangover = Math.max(0, this.hangover - bench.hangoverDelta);
+      this.buzz = Math.max(0, this.buzz - bench.buzzDelta);
+      this.heat = Math.max(0, this.heat - bench.starsDelta);
       this.sound.playCheers();
       this.hud.pushToast(
-        prevH > 0 ? 'BLACK SEA BREEZE! -32% HANGOVER' : 'FRESH BLACK SEA BREEZE!',
+        bench.wet
+          ? (prevH > 0 ? bench.toastWet : 'WET BENCH • STILL SOME SEA AIR')
+          : (prevH > 0 ? 'BLACK SEA BREEZE! -32% HANGOVER' : 'FRESH BLACK SEA BREEZE!'),
         'success',
         2.5
       );
-      this.spawnPlayerBubble(prevH > 0 ? 'Ahhh... salty Batumi breeze cures everything!' : 'Best night view in Georgia.', 3.0);
+      this.spawnPlayerBubble(
+        bench.wet
+          ? (prevH > 0 ? bench.playerLineWet : bench.playerLineClear)
+          : (prevH > 0 ? bench.playerLineDry : bench.playerLineClear),
+        3.0
+      );
     } else if (p.type === 'street_food') {
       this._openStreetFoodMenu();
     } else if (p.type === 'stray_dog') {
@@ -2443,6 +2455,8 @@ export class GameSimulation {
         }
       } else if (ev.kind === 'phase_change') {
         this.hud.pushToast(ev.label, 'default', 3.0);
+      } else if (ev.kind === 'rain_start' || ev.kind === 'rain_stop') {
+        this.hud.pushToast(ev.label, ev.kind === 'rain_start' ? 'warning' : 'success', 3.0);
       } else if (ev.kind === 'match_kickoff') {
         this.sound.playCrowdCheer();
         this.hud.pushToast(`DINAMO BATUMI LIVE ON TV • -15% DRINKS`, 'success', 3.4);
@@ -5568,8 +5582,15 @@ export class GameSimulation {
       outside,
       jukeboxPos: resolveJukeboxPos(this.layout),
       tvPos: DEFAULT_TV_POS,
+      rainIntensity: this.atmosphereState?.rainIntensity || 0,
       dt,
     });
+  }
+
+  setForceRain(on) {
+    this.atmosphereScheduler.setForceRain?.(on);
+    this.atmosphereState = this.atmosphereScheduler.getState();
+    return this.atmosphereState?.rainIntensity || 0;
   }
 
   _syncProgression(force = false) {

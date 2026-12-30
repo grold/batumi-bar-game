@@ -19,6 +19,7 @@ import {
   tickJohnson,
   tickStrayDog,
 } from './boulevard_street.js';
+import { RAIN_VOLUME, rainDropHitsGround } from './weather.js';
 
 const TAU = Math.PI * 2;
 const DOOR_X = -0.2;
@@ -1433,8 +1434,10 @@ export function buildBatumiBoulevard(scene, { johnsonActor = null } = {}) {
       roughnessMap: paverTex.roughnessMap,
       roughness: 0.82,
       metalness: 0.08,
+      color: '#ffffff',
     })
   );
+  const PAVER_DRY = { roughness: 0.82, metalness: 0.08, color: new THREE.Color('#ffffff') };
   const creamStoneMat = trackMat(
     new THREE.MeshStandardMaterial({ color: '#c4b8a4', roughness: 0.78, metalness: 0.04 })
   );
@@ -1537,6 +1540,82 @@ export function buildBatumiBoulevard(scene, { johnsonActor = null } = {}) {
   medallionOuter.position.set(DOOR_X, 0.008, 10.6);
   medallionOuter.receiveShadow = true;
   group.add(medallionOuter);
+
+  const puddleMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#1b2833',
+      roughness: 0.12,
+      metalness: 0.42,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    })
+  );
+  const puddleGeo = trackGeo(new THREE.CircleGeometry(1, 20));
+  const puddleSpots = [
+    { x: -2.4, z: 9.4, sx: 1.15, sz: 0.72 },
+    { x: 3.6, z: 11.1, sx: 0.92, sz: 0.58 },
+    { x: -8.8, z: 12.6, sx: 1.28, sz: 0.7 },
+    { x: 8.1, z: 8.9, sx: 0.84, sz: 0.5 },
+    { x: 0.6, z: 14.2, sx: 1.05, sz: 0.62 },
+  ];
+  for (const spot of puddleSpots) {
+    const puddle = new THREE.Mesh(puddleGeo, puddleMat);
+    puddle.rotation.x = -Math.PI * 0.5;
+    puddle.position.set(spot.x, 0.012, spot.z);
+    puddle.scale.set(spot.sx, spot.sz, 1);
+    puddle.renderOrder = 1;
+    group.add(puddle);
+  }
+
+  const RAIN_COUNT = 640;
+  const rainPositions = new Float32Array(RAIN_COUNT * 6);
+  const rainSpeeds = new Float32Array(RAIN_COUNT);
+  const rainSeeds = new Float32Array(RAIN_COUNT);
+  const spawnRainDrop = (i, yOverride = null) => {
+    let x = 0;
+    let z = 0;
+    for (let tries = 0; tries < 8; tries++) {
+      x = RAIN_VOLUME.minX + Math.random() * (RAIN_VOLUME.maxX - RAIN_VOLUME.minX);
+      z = RAIN_VOLUME.minZ + Math.random() * (RAIN_VOLUME.maxZ - RAIN_VOLUME.minZ);
+      if (rainDropHitsGround(x, z)) break;
+    }
+    const y = yOverride == null ? RAIN_VOLUME.minY + Math.random() * (RAIN_VOLUME.maxY - RAIN_VOLUME.minY) : yOverride;
+    const len = 0.28 + Math.random() * 0.22;
+    rainPositions[i * 6] = x;
+    rainPositions[i * 6 + 1] = y;
+    rainPositions[i * 6 + 2] = z;
+    rainPositions[i * 6 + 3] = x - 0.035;
+    rainPositions[i * 6 + 4] = y - len;
+    rainPositions[i * 6 + 5] = z + 0.02;
+    rainSpeeds[i] = 7.4 + Math.random() * 3.6;
+    rainSeeds[i] = Math.random() * 12;
+  };
+  for (let i = 0; i < RAIN_COUNT; i++) spawnRainDrop(i);
+  const rainGeo = trackGeo(new THREE.BufferGeometry());
+  rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
+  const rainMat = trackMat(
+    new THREE.LineBasicMaterial({
+      color: '#c5ddf2',
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    })
+  );
+  const rainLines = new THREE.LineSegments(rainGeo, rainMat);
+  rainLines.frustumCulled = false;
+  rainLines.renderOrder = 3;
+  group.add(rainLines);
+
+  const applyRainLook = (rainIntensity) => {
+    const rain = clamp(Number(rainIntensity) || 0, 0, 1);
+    paverMat.roughness = PAVER_DRY.roughness - rain * 0.58;
+    paverMat.metalness = PAVER_DRY.metalness + rain * 0.22;
+    paverMat.color.setRGB(1 - rain * 0.38, 1 - rain * 0.34, 1 - rain * 0.26);
+    puddleMat.opacity = rain * 0.74;
+    rainMat.opacity = rain * 0.72;
+    rainLines.visible = rain > 0.03;
+  };
 
   const medallionInner = new THREE.Mesh(
     trackGeo(new THREE.RingGeometry(0.9, 1.12, 24)),
@@ -2457,9 +2536,22 @@ export function buildBatumiBoulevard(scene, { johnsonActor = null } = {}) {
     clampOutside(pos, radius = 0) {
       return clampToStreetBounds(pos, radius);
     },
+    reset() {
+      Object.assign(dogState, createStrayDogState());
+      Object.assign(johnsonState, createJohnsonState());
+      strayDog.root.position.set(dogState.x, 0, dogState.z);
+      strayDog.root.rotation.y = dogState.yaw;
+      johnsonMount.position.set(johnsonState.x, 0, johnsonState.z);
+      johnsonMount.rotation.y = johnsonState.yaw;
+      applyRainLook(0);
+      for (let i = 0; i < RAIN_COUNT; i++) spawnRainDrop(i);
+      rainGeo.attributes.position.needsUpdate = true;
+    },
     update(t = 0, outsideActive = true, hangoverNorm = 0, atmState = null, dt = 0.016, playerPos = null) {
       const active = outsideActive !== false;
       const h = clamp(Number(hangoverNorm) || 0, 0, 1);
+      const rain = clamp(Number(atmState?.rainIntensity) || 0, 0, 1);
+      applyRainLook(rain);
 
       if (atmState) {
         skyDomeMat.color.set(atmState.skyTintHex);
@@ -2483,11 +2575,40 @@ export function buildBatumiBoulevard(scene, { johnsonActor = null } = {}) {
           const shimmer = el.warm
             ? 1.0 + Math.sin(t * 2.4 + el.pos[0]) * (0.04 + h * 0.08)
             : 1.0 + Math.sin(t * 0.85) * 0.05;
-          el.light.intensity = el.base * factor * shimmer;
+          el.light.intensity = el.base * factor * shimmer * (1 - rain * 0.08);
         }
       }
       foodStand.light.intensity = active ? 8.8 * (0.95 + Math.sin(t * 3.1) * 0.05) : 0;
-      if (!active) return;
+      if (!active) {
+        tickStrayDog(dogState, dt, playerPos, atmState);
+        tickJohnson(johnsonState, dt, playerPos, atmState);
+        return;
+      }
+
+      if (rain > 0.03) {
+        const posAttr = rainGeo.getAttribute('position');
+        const step = Math.max(0.001, Math.min(0.05, Number(dt) || 0.016));
+        for (let i = 0; i < RAIN_COUNT; i++) {
+          const fall = rainSpeeds[i] * step;
+          let yTop = posAttr.getY(i * 2) - fall;
+          let yBot = posAttr.getY(i * 2 + 1) - fall;
+          let x = posAttr.getX(i * 2) - step * 0.55;
+          let z = posAttr.getZ(i * 2) + Math.sin(t * 1.7 + rainSeeds[i]) * step * 0.12;
+          if (yBot < RAIN_VOLUME.minY || !rainDropHitsGround(x, z)) {
+            spawnRainDrop(i, RAIN_VOLUME.maxY);
+            x = rainPositions[i * 6];
+            yTop = rainPositions[i * 6 + 1];
+            z = rainPositions[i * 6 + 2];
+            yBot = rainPositions[i * 6 + 4];
+            posAttr.setXYZ(i * 2, x, yTop, z);
+            posAttr.setXYZ(i * 2 + 1, rainPositions[i * 6 + 3], yBot, rainPositions[i * 6 + 5]);
+          } else {
+            posAttr.setXYZ(i * 2, x, yTop, z);
+            posAttr.setXYZ(i * 2 + 1, x - 0.035, yBot, z + 0.02);
+          }
+        }
+        posAttr.needsUpdate = true;
+      }
 
       // Update street khinkali/shawarma stand details (spinning spit, steam, vendor sway)
       foodStand.spitGroup.rotation.y = t * 1.45;
@@ -2510,7 +2631,7 @@ export function buildBatumiBoulevard(scene, { johnsonActor = null } = {}) {
       }
 
       // Tick & animate roaming Batumi stray dog (Kupata)
-      tickStrayDog(dogState, dt, playerPos);
+      tickStrayDog(dogState, dt, playerPos, atmState);
       strayDog.root.position.set(dogState.x, 0, dogState.z);
       strayDog.root.rotation.y = dogState.yaw;
 
@@ -2533,7 +2654,7 @@ export function buildBatumiBoulevard(scene, { johnsonActor = null } = {}) {
       }
 
       // Tick & animate Harry Johnson promenading along the Batumi Boulevard
-      tickJohnson(johnsonState, dt, playerPos);
+      tickJohnson(johnsonState, dt, playerPos, atmState);
       johnsonMount.position.set(johnsonState.x, 0, johnsonState.z);
       johnsonMount.rotation.y = johnsonState.yaw;
       if (johnsonVisual.anim) {

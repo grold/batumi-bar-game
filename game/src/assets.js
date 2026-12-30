@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { DEFAULT_LAYOUT } from './config.js';
+import { EAST_WINDOW_RAIN } from './weather.js';
 
 const loader = new GLTFLoader();
 loader.setMeshoptDecoder(MeshoptDecoder);
@@ -1258,6 +1259,86 @@ export async function createBeerInstance(beer) {
 }
 
 // ---------- Atmospheric Scene Extras (Dust Motes, Twilight Window Glow, TV Flicker) ----------
+function createEastWindowRain(scene) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1.15, 1.35);
+
+  const mat = new THREE.MeshBasicMaterial({
+    map: tex,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const geo = new THREE.PlaneGeometry(EAST_WINDOW_RAIN.width, EAST_WINDOW_RAIN.height);
+  const group = new THREE.Group();
+  group.name = 'EastWindowRain';
+  for (const z of EAST_WINDOW_RAIN.centersZ) {
+    const pane = new THREE.Mesh(geo, mat);
+    pane.position.set(EAST_WINDOW_RAIN.x, EAST_WINDOW_RAIN.y, z);
+    pane.rotation.y = -Math.PI / 2;
+    pane.renderOrder = 2;
+    group.add(pane);
+  }
+  scene.add(group);
+
+  const drops = [];
+  for (let i = 0; i < 42; i++) {
+    drops.push({
+      x: Math.random() * 128,
+      y: Math.random() * 256,
+      r: 1.1 + Math.random() * 2.4,
+      vy: 18 + Math.random() * 36,
+      vx: -4 + Math.random() * 3,
+    });
+  }
+
+  function paint(t) {
+    ctx.clearRect(0, 0, 128, 256);
+    ctx.fillStyle = 'rgba(150, 196, 228, 0.16)';
+    ctx.fillRect(0, 0, 128, 256);
+    ctx.strokeStyle = 'rgba(232, 244, 255, 0.88)';
+    ctx.lineWidth = 2.1;
+    for (let i = 0; i < 22; i++) {
+      const x = ((i * 13 + t * 11) % 128);
+      const y = ((t * 86 + i * 31) % 290) - 24;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x - 5.5, y + 36 + (i % 5) * 5);
+      ctx.stroke();
+    }
+    for (const d of drops) {
+      d.y += d.vy * 0.016;
+      d.x += d.vx * 0.016;
+      if (d.y > 260) {
+        d.y = -6;
+        d.x = Math.random() * 128;
+      }
+      ctx.beginPath();
+      ctx.fillStyle = 'rgba(236, 246, 255, 0.92)';
+      ctx.ellipse(d.x, d.y, d.r * 0.7, d.r * 1.25, 0.18, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    tex.needsUpdate = true;
+  }
+
+  return {
+    group,
+    update(t, rainIntensity) {
+      const rain = Math.max(0, Math.min(1, Number(rainIntensity) || 0));
+      mat.opacity = rain * 0.92;
+      group.visible = rain > 0.02;
+      if (rain > 0.02) paint(t);
+    },
+  };
+}
+
 export function buildAtmosphere(scene, layout, barRoot = null) {
   // Floating warm dust motes under pendant lamps
   const count = 140;
@@ -1358,6 +1439,8 @@ export function buildAtmosphere(scene, layout, barRoot = null) {
   wLight.position.set(6.35, 2.25, 0.2);
   scene.add(wLight);
 
+  const windowRain = createEastWindowRain(scene);
+
   // Animated TV screen glow near brick pillar
   const tvLight = new THREE.PointLight('#55a8ff', 3.4, 5.5, 1.8);
   tvLight.position.set(3.05, 2.35, 0.0);
@@ -1407,6 +1490,8 @@ export function buildAtmosphere(scene, layout, barRoot = null) {
         if (scene.background?.set) scene.background.set(atmState.bgHex);
         if (scene.fog?.color?.set) scene.fog.color.set(atmState.fogHex);
       }
+
+      windowRain.update(t, atmState?.rainIntensity || 0);
 
       // Subtle TV broadcast flicker (warmer flash on live match goal!)
       const matchGoalPulse = atmState?.match?.goalFlash ? (1.4 + Math.sin(t * 14.0) * 0.6) : 0;

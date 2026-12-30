@@ -1,6 +1,8 @@
 // Pure spatial audio math for Pinta Bar Batumi (no DOM or Three.js dependencies).
 // Verified directly in Node by game/scripts/verify.mjs.
 
+import { computeRainAudio } from './weather.js';
+
 export const DEFAULT_JUKEBOX_POS = { x: 5.45, z: -3.95 };
 export const DEFAULT_TV_POS = { x: 3.42, z: 0.0 };
 export const DEFAULT_SEA_POS = { x: 0.0, z: 24.0 };
@@ -153,6 +155,7 @@ export function computeSpatialAudio({
   jukeboxPos = DEFAULT_JUKEBOX_POS,
   tvPos = DEFAULT_TV_POS,
   seaPos = DEFAULT_SEA_POS,
+  rainIntensity = 0,
 } = {}) {
   const listenerPos = extractXZ(playerPos, { x: 0, z: 0 });
   const rawYaw = cameraYaw !== undefined ? Number(cameraYaw) : Number(playerYaw);
@@ -212,6 +215,13 @@ export function computeSpatialAudio({
     ? Boolean(outside)
     : Number.isFinite(Number(playerPos?.z)) && Number(playerPos.z) > DOORWAY_Z;
 
+  const rain = Number.isFinite(Number(rainIntensity)) ? clamp(Number(rainIntensity), 0, 1) : 0;
+  const rainAudio = computeRainAudio({
+    rainIntensity: rain,
+    outsideFactor: sea.outsideFactor,
+    outside: isOutside,
+  });
+
   return {
     jukeboxGain,
     jukeboxPan: jbBase.pan,
@@ -222,7 +232,9 @@ export function computeSpatialAudio({
     tvDist: tvBase.distance,
     seaGain: sea.seaGain,
     seaPan: seaDir.pan,
-    gullGain: sea.gullGain,
+    gullGain: clamp(sea.gullGain * rainAudio.gullGainMul, 0, 1),
+    rainGain: rainAudio.rainGain,
+    rainIntensity: rain,
     facadeMuffle: sea.facadeMuffle,
     outsideFactor: sea.outsideFactor,
     surface: detectFootstepSurface(playerPos, outside),

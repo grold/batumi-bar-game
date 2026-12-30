@@ -8,6 +8,7 @@ const BASE_CLIAMP_GAIN = 0.95;
 const BASE_AMBIENT_GAIN = 0.025;
 const BASE_SEA_GAIN = 0.14;
 const BASE_TV_GAIN = 0.012;
+const BASE_RAIN_GAIN = 1.0;
 
 export class SoundEngine {
   constructor() {
@@ -23,6 +24,8 @@ export class SoundEngine {
     this.seaGain = null;
     this.seaPanner = null;
     this.seaFilter = null;
+    this.rainGain = null;
+    this.rainFilter = null;
     this.sfxGain = null;
     this.ambientGain = null;
     this.muted = false;
@@ -47,6 +50,8 @@ export class SoundEngine {
       seaGain: 0,
       seaPan: 0,
       gullGain: 0,
+      rainGain: 0,
+      rainIntensity: 0,
       facadeMuffle: 0,
       outsideFactor: 0,
       surface: 'wood',
@@ -202,6 +207,10 @@ export class SoundEngine {
       this.seaPanner.connect(this.master);
     }
 
+    this.rainGain = this.ctx.createGain();
+    this.rainGain.gain.value = 0;
+    this.rainGain.connect(this.master);
+
     this.sfxGain = this.ctx.createGain();
     this.sfxGain.gain.value = 0.68;
     this.sfxGain.connect(this.master);
@@ -216,6 +225,7 @@ export class SoundEngine {
     this.seaNoiseBuffer = this._createSeamlessSeaNoiseBuffer(4.0);
     this._startAmbientMurmur();
     this._startSeaAmbience();
+    this._startRainAmbience();
     this._startTvMurmur();
     this._startSequencer();
     this.unlocked = true;
@@ -385,6 +395,23 @@ export class SoundEngine {
     src.start();
   }
 
+  _startRainAmbience() {
+    if (!this.noiseBuffer || !this.rainGain) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    src.loop = true;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 1850;
+    filter.Q.value = 0.55;
+    this.rainFilter = filter;
+
+    src.connect(filter);
+    filter.connect(this.rainGain);
+    src.start();
+  }
+
   _startTvMurmur() {
     if (!this.tvGain) return;
     // Noise-free warm low broadcast hum/cadence (zero hiss competing with music).
@@ -432,6 +459,7 @@ export class SoundEngine {
     outside = undefined,
     jukeboxPos = undefined,
     tvPos = undefined,
+    rainIntensity = 0,
     dt = 0.016,
   } = {}) {
     const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(0.2, dt) : 0.016;
@@ -442,6 +470,7 @@ export class SoundEngine {
       outside,
       jukeboxPos,
       tvPos,
+      rainIntensity,
     });
     this.lastSpatialState = state;
 
@@ -490,12 +519,22 @@ export class SoundEngine {
       this.seaPanner.pan.setTargetAtTime(state.seaPan, now, 0.18);
     }
 
+    const rainTarget = (state.rainGain || 0) * BASE_RAIN_GAIN;
+    if (this.rainGain) {
+      this.rainGain.gain.setTargetAtTime(rainTarget, now, rainTarget === 0 ? 0.16 : 0.28);
+    }
+    if (this.rainFilter) {
+      const indoor = (state.outsideFactor || 0) < 0.2;
+      this.rainFilter.frequency.setTargetAtTime(indoor ? 980 : 1850, now, 0.22);
+    }
+
     // Subtle distant Batumi gulls when outdoors along the boulevard.
+    const rain = state.rainIntensity || 0;
     if (!this.muted && this.ctx.state === 'running' && state.gullGain > 0.05) {
       this._gullCooldown -= safeDt;
       if (this._gullCooldown <= 0) {
         this._playDistantGull(state.gullGain);
-        this._gullCooldown = 6.5 + Math.random() * 7.0;
+        this._gullCooldown = (6.5 + Math.random() * 7.0) * (1 + rain * 1.15);
       }
     } else if (state.gullGain <= 0.05) {
       this._gullCooldown = Math.min(this._gullCooldown, 3.0);
