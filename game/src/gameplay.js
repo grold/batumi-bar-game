@@ -53,7 +53,7 @@ import {
   applyStreetFoodOrder,
   nextJohnsonLine,
 } from './boulevard_street.js';
-import { getBenchWeather, seaAirZoneLabel } from './weather.js';
+import { getBenchWeather, isUnderRainShelter, seaAirZoneLabel } from './weather.js';
 import {
   BORIS_DRIP_LINE,
   applyCoatCheckAction,
@@ -5644,7 +5644,11 @@ export class GameSimulation {
   _tickUmbrella(isOutside) {
     if (this.phase !== 'playing' && this.phase !== 'menu') return;
     const rainIntensity = this.atmosphereState?.rainIntensity || 0;
-    const stepped = tickUmbrellaState(this.umbrella, { rainIntensity, outside: isOutside });
+    const stepped = tickUmbrellaState(this.umbrella, {
+      rainIntensity,
+      outside: isOutside,
+      sheltered: isUnderRainShelter(this.playerPos.x, this.playerPos.z),
+    });
     this.umbrella = stepped.state;
     this.coatCheck?.update?.(this.time, {
       holding: this.umbrella.holding,

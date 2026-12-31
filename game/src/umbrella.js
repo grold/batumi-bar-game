@@ -67,12 +67,12 @@ export function applyCoatCheckAction(state, { rainIntensity } = {}) {
   return { ok: true, action: 'borrow', toast: BORROW_TOAST, state: next };
 }
 
-export function tickUmbrellaState(state, { rainIntensity = 0, outside = false } = {}) {
+export function tickUmbrellaState(state, { rainIntensity = 0, outside = false, sheltered = false } = {}) {
   const next = { ...createUmbrellaState(), ...state };
   const raining = isRainingEnough(rainIntensity);
   const events = [];
 
-  if (outside && raining && !next.holding) {
+  if (outside && raining && !next.holding && !sheltered) {
     next.wet = true;
   }
   if (next.holding) {

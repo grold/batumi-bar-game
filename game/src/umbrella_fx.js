@@ -60,7 +60,23 @@ export function buildCoatCheckUmbrella(scene, playerRoot = null) {
 
   const held = makeUmbrellaMesh();
   held.position.set(0.28, 1.72, 0.08);
-  if (playerRoot) playerRoot.add(held);
+  let handBone = null;
+  if (playerRoot) {
+    playerRoot.traverse((obj) => {
+      if (handBone || !obj?.isBone) return;
+      const name = String(obj.name || '');
+      if (name === 'Hand.L' || name === 'DEF-hand.L' || name === 'LeftHand' || name === 'hand_l') {
+        handBone = obj;
+      }
+    });
+    if (handBone) {
+      held.position.set(0.02, 0.08, 0.04);
+      held.rotation.set(0.15, 0, 0.2);
+      handBone.add(held);
+    } else {
+      playerRoot.add(held);
+    }
+  }
 
   const interactable = { ...COAT_CHECK_INTERACTABLE };
 

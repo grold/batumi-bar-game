@@ -990,6 +990,10 @@ function checkCoatCheckUmbrella() {
   assert.equal(again.events.length, 0, 'Boris notices the drip once per entry');
 
   state = createUmbrellaState();
+  step = tickUmbrellaState(state, { rainIntensity: 1, outside: true, sheltered: true });
+  assert.equal(step.state.wet, false, 'awning or food-stand shelter must not wet Valeko');
+
+  state = createUmbrellaState();
   state.holding = true;
   step = tickUmbrellaState(state, { rainIntensity: 1, outside: true });
   assert.equal(step.state.wet, false, 'holding the umbrella keeps Valeko dry');
