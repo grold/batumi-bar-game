@@ -612,7 +612,7 @@ async function boot() {
     );
     npcProps.update(tSec, npcs);
     newYearFx.update(dt, {
-      active: Boolean(sim.newYearShow?.getState?.().active),
+      active: Boolean(sim.newYearShow?.getState?.().active) && (sim.phase === 'playing' || sim.phase === 'menu'),
       time: tSec,
     });
     multiplayer.update(dt, tSec);

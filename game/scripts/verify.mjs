@@ -1014,13 +1014,22 @@ function checkNewYearFireworks() {
   assert.equal(show.getState().active, false);
 
   const suppressed = createNewYearShow({ forceSeason: true });
-  suppressed.tick(FIREWORKS_START_DELAY_SEC + 0.1, {
+  const suppressedTick = suppressed.tick(FIREWORKS_START_DELAY_SEC + 0.1, {
     phaseId: FIREWORKS_PHASE_ID,
     outside: true,
     allowPopups: false,
   });
   assert.equal(suppressed.getState().started, true);
   assert.equal(suppressed.getState().awarded, true, 'watch award still applies when popups are suppressed');
+  assert.ok(
+    suppressedTick.events.some((e) => e.kind === 'newyear_watch'),
+    'suppressed popups still emit the award event so gameplay can apply Respect'
+  );
+  assert.equal(
+    suppressedTick.events.some((e) => e.kind === 'newyear_fireworks'),
+    false,
+    'fireworks toast stays suppressed with other popups'
+  );
 
   const scheduler = createAtmosphereScheduler();
   const sunrise = scheduler.seek(sunrisePhaseStartSec() + 0.2);
@@ -2202,6 +2211,7 @@ async function smokeRainNight(shotsDir) {
 
 async function smokeNewYearFireworks(shotsDir) {
   assert.equal(pwEval('window.__pintaState().phase'), 'playing', 'new year smoke needs a playing session');
+  const respectBefore = pwEval('window.__pintaState().respect');
   pwEval('window.__pintaForceNewYear(true)');
   const sunrise = await waitForState((s) => s.atmosphere?.phaseId === 'sunrise' && s.newYear?.season, 'forced New Year sunrise', 20_000);
   assert.equal(sunrise.newYear.forced, true);
@@ -2217,7 +2227,14 @@ async function smokeNewYearFireworks(shotsDir) {
   await new Promise((r) => setTimeout(r, 700));
   pwScreenshot(path.join(shotsDir, '14_newyear_fireworks.png'));
   const watched = await waitForState((s) => s.newYear?.awarded, 'outdoor fireworks Respect award', 60_000);
-  assert.ok(watched.respect >= FIREWORKS_WATCH_RESPECT, `watching fireworks should grant Respect, got ${watched.respect}`);
+  assert.equal(
+    watched.respect,
+    respectBefore + FIREWORKS_WATCH_RESPECT,
+    `watching fireworks should grant +${FIREWORKS_WATCH_RESPECT} Respect (${respectBefore} -> ${watched.respect})`
+  );
+  await new Promise((r) => setTimeout(r, 800));
+  const again = pwEval('window.__pintaState()');
+  assert.equal(again.respect, watched.respect, 'the same fireworks show must not award Respect twice');
   console.log('[ok] Forced New Year fireworks over the boulevard at sunrise');
 }
 

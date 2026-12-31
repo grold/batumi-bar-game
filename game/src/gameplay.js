@@ -5636,9 +5636,11 @@ export class GameSimulation {
         this.hud.pushToast(ev.label, ev.kind === 'newyear_fireworks' ? 'legend' : 'default', 3.4);
       } else if (ev.kind === 'newyear_watch') {
         this.addRespect(ev.respect || FIREWORKS_WATCH_RESPECT);
-        this.sound.playCheers();
-        this.hud.pushToast(ev.label, 'legend', 3.4);
-        this.spawnPlayerBubble('The Black Sea lit up for New Year. გაუმარჯოს!', 3.2);
+        if (allowPopups) {
+          this.sound.playCheers();
+          this.hud.pushToast(ev.label, 'legend', 3.4);
+          this.spawnPlayerBubble('The Black Sea lit up for New Year. გაუმარჯოს!', 3.2);
+        }
       }
     }
   }
