@@ -8,7 +8,9 @@ export const ALI_NINO_VIEW_POS = { x: -7.2, z: 15.35 };
 export const ALI_NINO_VIEW_RADIUS = 2.85;
 export const ALI_NINO_WATCH_MAX_DIST = 18.5;
 export const ALI_NINO_WATCH_MIN_Z = 12.0;
-export const ALI_NINO_FACING_DOT = 0.32;
+export const ALI_NINO_DEFAULT_FOV_DEG = 58;
+export const ALI_NINO_DEFAULT_ASPECT = 16 / 9;
+export const ALI_NINO_VIEW_MARGIN = 0.92;
 export const ALI_NINO_IDLE_SEP = 1.85;
 export const ALI_NINO_MEETING_OFFSET_SEC = 252; // 36s into Peak Night
 export const ALI_NINO_MEETING_DURATION_SEC = 28;
@@ -65,7 +67,10 @@ function idleSwappedAt(elapsedSec) {
 export function sampleAliNinoMeeting(elapsedSec, { forceElapsed = null } = {}) {
   if (Number.isFinite(forceElapsed) && forceElapsed >= 0) {
     const duration = ALI_NINO_MEETING_DURATION_SEC;
-    const wrapped = wrap(forceElapsed, duration + ALI_NINO_FORCE_IDLE_SEC);
+    const cycle = duration + ALI_NINO_FORCE_IDLE_SEC;
+    const wrapped = wrap(forceElapsed, cycle);
+    const loopIndex = Math.floor(Math.max(0, forceElapsed) / cycle);
+    const startSwapped = loopIndex % 2 === 1;
     const active = wrapped < duration;
     const progress = active ? clamp(wrapped / duration, 0, 1) : 0;
     return {
@@ -77,8 +82,8 @@ export function sampleAliNinoMeeting(elapsedSec, { forceElapsed = null } = {}) {
       durationSec: duration,
       elapsedInMeeting: active ? wrapped : 0,
       forced: true,
-      startSwapped: false,
-      idleSwapped: !active,
+      startSwapped,
+      idleSwapped: active ? startSwapped : !startSwapped,
     };
   }
 
@@ -143,31 +148,52 @@ export function facingYawTowardAliNino(fromPos, target = ALI_NINO_POS) {
   return Math.atan2(-dx, -dz);
 }
 
-export function isFacingAliNino(pos, cameraYaw, target = ALI_NINO_POS) {
-  if (!pos) return false;
-  const dx = target.x - Number(pos.x);
-  const dz = target.z - Number(pos.z);
-  const len = Math.hypot(dx, dz);
-  if (!(len > 0.001) || !Number.isFinite(cameraYaw)) return false;
-  const fwdX = -Math.sin(cameraYaw);
-  const fwdZ = -Math.cos(cameraYaw);
-  return (fwdX * dx + fwdZ * dz) / len >= ALI_NINO_FACING_DOT;
+export function horizontalHalfFovRad(cameraFovDeg = ALI_NINO_DEFAULT_FOV_DEG, aspect = ALI_NINO_DEFAULT_ASPECT) {
+  const vFov = ((Number.isFinite(cameraFovDeg) && cameraFovDeg > 1 ? cameraFovDeg : ALI_NINO_DEFAULT_FOV_DEG) * Math.PI) / 180;
+  const safeAspect = Number.isFinite(aspect) && aspect > 0.2 ? aspect : ALI_NINO_DEFAULT_ASPECT;
+  return Math.atan(Math.tan(vFov / 2) * safeAspect);
+}
+
+export function isAliNinoInCameraView({
+  playerPos,
+  cameraYaw,
+  cameraFovDeg = ALI_NINO_DEFAULT_FOV_DEG,
+  aspect = ALI_NINO_DEFAULT_ASPECT,
+  target = ALI_NINO_POS,
+} = {}) {
+  if (!playerPos || !Number.isFinite(cameraYaw)) return false;
+  const lookYaw = facingYawTowardAliNino(playerPos, target);
+  const delta = Math.atan2(Math.sin(cameraYaw - lookYaw), Math.cos(cameraYaw - lookYaw));
+  return Math.abs(delta) <= horizontalHalfFovRad(cameraFovDeg, aspect) * ALI_NINO_VIEW_MARGIN;
+}
+
+export function isFacingAliNino(pos, cameraYaw, target = ALI_NINO_POS, cameraFovDeg, aspect) {
+  return isAliNinoInCameraView({
+    playerPos: pos,
+    cameraYaw,
+    cameraFovDeg,
+    aspect,
+    target,
+  });
 }
 
 export function isWatchingAliNino({
   playerPos,
   cameraYaw,
+  cameraFovDeg = ALI_NINO_DEFAULT_FOV_DEG,
+  aspect = ALI_NINO_DEFAULT_ASPECT,
   outside = false,
   phase = 'playing',
+  overlayOpen = false,
 } = {}) {
-  if (phase !== 'playing' || !outside || !playerPos) return false;
+  if (phase !== 'playing' || overlayOpen || !outside || !playerPos) return false;
   const x = Number(playerPos.x);
   const z = Number(playerPos.z);
   if (!Number.isFinite(x) || !Number.isFinite(z)) return false;
   if (z < ALI_NINO_WATCH_MIN_Z) return false;
   const dist = Math.hypot(x - ALI_NINO_POS.x, z - ALI_NINO_POS.z);
   if (dist > ALI_NINO_WATCH_MAX_DIST) return false;
-  return isFacingAliNino({ x, z }, cameraYaw);
+  return isAliNinoInCameraView({ playerPos: { x, z }, cameraYaw, cameraFovDeg, aspect });
 }
 
 function emptyWatchState() {

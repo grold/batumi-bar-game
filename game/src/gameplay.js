@@ -5693,11 +5693,15 @@ export class GameSimulation {
         this._aliNinoFocus = false;
       }
     }
+    const overlayOpen = Boolean(this._isOverlayGameOpen() || this.hud?.isVipOpen?.());
     const watching = isWatchingAliNino({
       playerPos: this.playerPos,
       cameraYaw: this.cameraYaw,
+      cameraFovDeg: this.camera?.fov,
+      aspect: this.camera?.aspect,
       outside: Boolean(isOutside),
       phase: this.phase,
+      overlayOpen,
     });
     const allowPopups = shouldEmitEventPopup({
       phase: this.phase,

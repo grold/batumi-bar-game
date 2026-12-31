@@ -139,6 +139,7 @@ import {
   ALI_NINO_WATCH_SEC,
   createAliNinoWatchController,
   facingYawTowardAliNino,
+  isAliNinoInCameraView,
   isWatchingAliNino,
   sampleAliNinoMeeting,
   sampleAliNinoPose,
@@ -1206,6 +1207,40 @@ function checkAliNinoMeeting() {
     false,
     'looking away must not count as watching'
   );
+  const portraitOffscreenYaw = lookYaw + (60 * Math.PI) / 180;
+  assert.equal(
+    isAliNinoInCameraView({
+      playerPos: viewPos,
+      cameraYaw: portraitOffscreenYaw,
+      cameraFovDeg: 58,
+      aspect: 390 / 844,
+    }),
+    false,
+    'a 60° turn on a portrait phone must put Ali & Nino offscreen'
+  );
+  assert.equal(
+    isWatchingAliNino({
+      playerPos: viewPos,
+      cameraYaw: portraitOffscreenYaw,
+      cameraFovDeg: 58,
+      aspect: 390 / 844,
+      outside: true,
+      phase: 'playing',
+    }),
+    false,
+    'offscreen viewing must not award Respect'
+  );
+  assert.equal(
+    isWatchingAliNino({
+      playerPos: viewPos,
+      cameraYaw: lookYaw,
+      outside: true,
+      phase: 'playing',
+      overlayOpen: true,
+    }),
+    false,
+    'VIP / duel / karaoke overlays must stop watch credit'
+  );
   assert.equal(
     isWatchingAliNino({ playerPos: { x: 0, z: 2 }, cameraYaw: lookYaw, outside: false, phase: 'playing' }),
     false,
@@ -1253,10 +1288,29 @@ function checkAliNinoMeeting() {
   }).respectDelta;
   assert.equal(skipped, 0, 'missing the meeting awards no Respect');
 
+  const forceIdle = sampleAliNinoPose(0, 0, { forceElapsed: ALI_NINO_MEETING_DURATION_SEC + 0.2 });
+  const forceRepeat = sampleAliNinoPose(0, 0, {
+    forceElapsed: ALI_NINO_MEETING_DURATION_SEC + 4 + 0.05,
+  });
+  assert.ok(forceIdle.sep < 0, 'forced idle after the first meeting should keep the swapped sides');
+  assert.ok(
+    Math.abs(forceRepeat.sep - forceIdle.sep) < 0.2,
+    `forced repeat must start from the swapped idle pose, idle=${forceIdle.sep} next=${forceRepeat.sep}`
+  );
+  assert.equal(forceRepeat.startSwapped, true);
+
   const gameplaySrc = fs.readFileSync(path.join(GAME_DIR, 'src', 'gameplay.js'), 'utf8');
   assert.ok(
     gameplaySrc.includes('this.focusOverride = new THREE.Vector3(ALI_NINO_POS.x, 2.55, ALI_NINO_POS.z)'),
     'Watch Ali & Nino must frame the sculpture so the merge stays visible'
+  );
+  assert.ok(
+    gameplaySrc.includes('this._isOverlayGameOpen() || this.hud?.isVipOpen?.()'),
+    'Ali & Nino watch credit must stop while VIP or game overlays cover the view'
+  );
+  assert.ok(
+    gameplaySrc.includes('cameraFovDeg: this.camera?.fov'),
+    'Ali & Nino watch credit must use the live camera FOV'
   );
   const boulevardSrc = fs.readFileSync(path.join(GAME_DIR, 'src', 'boulevard.js'), 'utf8');
   assert.ok(boulevardSrc.includes('sampleAliNinoPose'), 'boulevard must drive Ali & Nino from the scheduled pose');
