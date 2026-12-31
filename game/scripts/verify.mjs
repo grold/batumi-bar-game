@@ -123,6 +123,17 @@ import {
   shouldEmitEventPopup,
 } from '../src/atmosphere.js';
 import {
+  FIREWORKS_DURATION_SEC,
+  FIREWORKS_PHASE_ID,
+  FIREWORKS_START_DELAY_SEC,
+  FIREWORKS_WATCH_RESPECT,
+  NEW_YEAR_TOAST,
+  NEW_YEAR_WATCH_TOAST,
+  createNewYearShow,
+  isNewYearSeason,
+  sunrisePhaseStartSec,
+} from '../src/newyear.js';
+import {
   createMatchWatchController,
   isMatchBettingOpen,
   isMatchWatchWindow,
@@ -960,6 +971,61 @@ function checkAtmosphereAndMatchEvents() {
   assert.ok(upcoming.fixtureKey, 'fixture key required for betting');
   assert.equal(isMatchWatchWindow(MATCH_START_OFFSET_SEC + 40), true);
   console.log('[ok] Atmosphere cycle, Happy Hour discounts, Dinamo match lifecycle, and popup gating');
+}
+
+function checkNewYearFireworks() {
+  assert.equal(isNewYearSeason(new Date(2026, 11, 31)), true, 'New Year Eve is in season');
+  assert.equal(isNewYearSeason(new Date(2027, 0, 7)), true, 'Orthodox Christmas stays in the New Year window');
+  assert.equal(isNewYearSeason(new Date(2026, 11, 23)), false, 'season starts on 24 Dec');
+  assert.equal(isNewYearSeason(new Date(2027, 0, 8)), false, 'season ends after 7 Jan');
+  assert.equal(isNewYearSeason('not-a-date'), false);
+  assert.equal(sunrisePhaseStartSec(DEFAULT_PHASE_DURATION_SEC), DEFAULT_PHASE_DURATION_SEC * 4);
+
+  const quiet = createNewYearShow({ forceSeason: false, now: () => new Date(2026, 5, 1) });
+  const offSeason = quiet.tick(FIREWORKS_START_DELAY_SEC + 1, {
+    phaseId: FIREWORKS_PHASE_ID,
+    outside: true,
+    allowPopups: true,
+  });
+  assert.equal(offSeason.active, false, 'fireworks stay off outside the New Year window');
+  assert.equal(offSeason.events.length, 0);
+
+  const show = createNewYearShow({ forceSeason: true, now: () => new Date(2026, 5, 1) });
+  const highlight = show.tick(0.2, { phaseId: 'sunset', outside: false, allowPopups: true });
+  assert.ok(highlight.events.some((e) => e.kind === 'newyear_highlight'), 'season highlight fires before sunrise');
+  const waiting = show.tick(FIREWORKS_START_DELAY_SEC - 0.5, {
+    phaseId: FIREWORKS_PHASE_ID,
+    outside: false,
+    allowPopups: true,
+  });
+  assert.equal(waiting.active, false, 'fireworks wait a beat after sunrise begins');
+  const started = show.tick(0.6, { phaseId: FIREWORKS_PHASE_ID, outside: false, allowPopups: true });
+  assert.equal(started.active, true);
+  assert.ok(started.events.some((e) => e.kind === 'newyear_fireworks' && e.label === NEW_YEAR_TOAST));
+  const indoor = show.tick(0.4, { phaseId: FIREWORKS_PHASE_ID, outside: false, allowPopups: true });
+  assert.equal(indoor.awarded, false, 'indoor watching does not award Respect');
+  const watched = show.tick(0.4, { phaseId: FIREWORKS_PHASE_ID, outside: true, allowPopups: true });
+  assert.equal(watched.awarded, true);
+  assert.ok(watched.events.some((e) => e.kind === 'newyear_watch' && e.respect === FIREWORKS_WATCH_RESPECT && e.label === NEW_YEAR_WATCH_TOAST));
+  const again = show.tick(0.4, { phaseId: FIREWORKS_PHASE_ID, outside: true, allowPopups: true });
+  assert.equal(again.events.filter((e) => e.kind === 'newyear_watch').length, 0, 'Respect is awarded once');
+  show.tick(FIREWORKS_DURATION_SEC, { phaseId: FIREWORKS_PHASE_ID, outside: true, allowPopups: true });
+  assert.equal(show.getState().finished, true);
+  assert.equal(show.getState().active, false);
+
+  const suppressed = createNewYearShow({ forceSeason: true });
+  suppressed.tick(FIREWORKS_START_DELAY_SEC + 0.1, {
+    phaseId: FIREWORKS_PHASE_ID,
+    outside: true,
+    allowPopups: false,
+  });
+  assert.equal(suppressed.getState().started, true);
+  assert.equal(suppressed.getState().awarded, true, 'watch award still applies when popups are suppressed');
+
+  const scheduler = createAtmosphereScheduler();
+  const sunrise = scheduler.seek(sunrisePhaseStartSec() + 0.2);
+  assert.equal(sunrise.phaseId, 'sunrise');
+  console.log('[ok] New Year season gate, sunrise fireworks timing, and outdoor Respect award');
 }
 
 function checkRainWeather() {
@@ -2134,6 +2200,27 @@ async function smokeRainNight(shotsDir) {
   console.log('[ok] Forced rain faded in/out, wet boulevard, window rain, and NPC shelter');
 }
 
+async function smokeNewYearFireworks(shotsDir) {
+  assert.equal(pwEval('window.__pintaState().phase'), 'playing', 'new year smoke needs a playing session');
+  pwEval('window.__pintaForceNewYear(true)');
+  const sunrise = await waitForState((s) => s.atmosphere?.phaseId === 'sunrise' && s.newYear?.season, 'forced New Year sunrise', 20_000);
+  assert.equal(sunrise.newYear.forced, true);
+  if (!sunrise.outside) {
+    const atDoor = await walkTowardDoor();
+    if (atDoor.phase === 'playing') pw('press', 'KeyE');
+    await waitForState((s) => s.phase === 'menu', 'boulevard door menu', 12_000);
+    clickMenuOption('Step onto Batumi Boulevard');
+    await waitForState((s) => s.phase === 'playing' && s.outside, 'player to reach the boulevard', 12_000);
+  }
+  const show = await waitForState((s) => s.newYear?.active, 'New Year fireworks to start', 90_000);
+  assert.equal(show.atmosphere.phaseId, 'sunrise');
+  await new Promise((r) => setTimeout(r, 700));
+  pwScreenshot(path.join(shotsDir, '14_newyear_fireworks.png'));
+  const watched = await waitForState((s) => s.newYear?.awarded, 'outdoor fireworks Respect award', 60_000);
+  assert.ok(watched.respect >= FIREWORKS_WATCH_RESPECT, `watching fireworks should grant Respect, got ${watched.respect}`);
+  console.log('[ok] Forced New Year fireworks over the boulevard at sunrise');
+}
+
 async function runWineSmoke(url) {
   // Fresh 120₾ tab: the wardrobe checks above spend almost all of the cash.
   pwEval('localStorage.clear()');
@@ -2511,6 +2598,8 @@ async function runSmokeTest() {
     assertNoConsoleErrors();
     await smokeRainNight(shotsDir);
     assertNoConsoleErrors();
+    await smokeNewYearFireworks(shotsDir);
+    assertNoConsoleErrors();
     console.log(`[ok] playwright smoke passed (moved=${moved.toFixed(2)}m, consoleErrors=0, shots=${shotsDir})`);
   } finally {
     try { pw('close'); } catch {}
@@ -2802,6 +2891,7 @@ checkSpatialAudio();
 checkPartyFx();
 checkPhotoSave();
 checkAtmosphereAndMatchEvents();
+checkNewYearFireworks();
 checkRainWeather();
 checkMatchWatchBetting();
 checkBoulevardStreet();

@@ -441,6 +441,16 @@ export function createAtmosphereScheduler({
       );
       return current;
     },
+    seek(nextSec = 0) {
+      elapsedSec = Number.isFinite(nextSec) && nextSec >= 0 ? nextSec : 0;
+      current = applyRainToAtmosphere(
+        sampleAtmosphereState(elapsedSec, { phaseDurationSec }),
+        weather.getIntensity()
+      );
+      lastPhaseId = current.phaseId;
+      lastMatchBeatKey = current.match.lastBeatKey;
+      return current;
+    },
     reset(startSec = 0) {
       elapsedSec = Number.isFinite(startSec) && startSec >= 0 ? startSec : 0;
       weather.reset();

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  DEFAULT_PHASE_DURATION_SEC,
   createAtmosphereScheduler,
   getEffectiveDrinkPrice,
   shouldEmitEventPopup,
@@ -54,6 +55,11 @@ import {
   nextJohnsonLine,
 } from './boulevard_street.js';
 import { getBenchWeather, seaAirZoneLabel } from './weather.js';
+import {
+  FIREWORKS_WATCH_RESPECT,
+  createNewYearShow,
+  sunrisePhaseStartSec,
+} from './newyear.js';
 import { ATM_START_BALANCE, ATM_WITHDRAWALS, applyAtmWithdraw } from './atm.js';
 import {
   HERO_BOOTH_ID,
@@ -181,6 +187,8 @@ export class GameSimulation {
     this.photoBooth = photoBooth;
     this.atmosphereScheduler = createAtmosphereScheduler();
     this.atmosphereState = this.atmosphereScheduler.getState();
+    this.newYearShow = createNewYearShow();
+    this.newYearFx = null;
     this.matchWatch = createMatchWatchController();
     this._lastMatchBeatKey = '';
     this.progression = progression || loadProgression();
@@ -326,6 +334,7 @@ export class GameSimulation {
             raining: Boolean(this.atmosphereState.raining),
           }
         : null,
+      newYear: this.newYearShow ? this.newYearShow.getState() : null,
       matchWatch: (() => {
         const mw = this.matchWatch?.getState?.() || {};
         const crowd = this.npcs.filter((n) => (n.tvCrowdTimer || 0) > 0).length;
@@ -478,6 +487,8 @@ export class GameSimulation {
     this.bouncerChasing = false;
     this.focusOverride = null;
     this.atmosphereState = this.atmosphereScheduler.reset();
+    this.newYearShow?.reset();
+    this.newYearFx?.reset?.();
     this.boulevard?.reset?.();
     this._refundAndClearMatchWatch();
     this.bubbles = [];
@@ -4704,6 +4715,7 @@ export class GameSimulation {
       }
       this._syncMatchBeatFromState(atmState.match, { allowPopups });
       this._handleAtmosphereEvents(atmEvents);
+      this._tickNewYear(dt, { allowPopups });
     }
 
     this.supraProps?.update(this.time);
@@ -5591,6 +5603,44 @@ export class GameSimulation {
     this.atmosphereScheduler.setForceRain?.(on);
     this.atmosphereState = this.atmosphereScheduler.getState();
     return this.atmosphereState?.rainIntensity || 0;
+  }
+
+  attachNewYearFx(fx) {
+    this.newYearFx = fx || null;
+  }
+
+  setForceNewYear(on) {
+    const enabled = Boolean(on);
+    this.newYearShow.setForceSeason(enabled);
+    if (enabled) {
+      this.newYearShow.reset();
+      this.newYearShow.setForceSeason(true);
+      this.newYearFx?.reset?.();
+      this.atmosphereState = this.atmosphereScheduler.seek(
+        sunrisePhaseStartSec(DEFAULT_PHASE_DURATION_SEC) + 0.2
+      );
+    }
+    return this.newYearShow.getState();
+  }
+
+  _tickNewYear(dt, { allowPopups = false } = {}) {
+    if (!this.newYearShow) return;
+    const outside = this.boulevard ? this.boulevard.isOutside(this.playerPos) : false;
+    const step = this.newYearShow.tick(dt, {
+      phaseId: this.atmosphereState?.phaseId || '',
+      outside: outside && this.phase === 'playing',
+      allowPopups,
+    });
+    for (const ev of step.events) {
+      if (ev.kind === 'newyear_highlight' || ev.kind === 'newyear_fireworks') {
+        this.hud.pushToast(ev.label, ev.kind === 'newyear_fireworks' ? 'legend' : 'default', 3.4);
+      } else if (ev.kind === 'newyear_watch') {
+        this.addRespect(ev.respect || FIREWORKS_WATCH_RESPECT);
+        this.sound.playCheers();
+        this.hud.pushToast(ev.label, 'legend', 3.4);
+        this.spawnPlayerBubble('The Black Sea lit up for New Year. გაუმარჯოს!', 3.2);
+      }
+    }
   }
 
   _syncProgression(force = false) {
