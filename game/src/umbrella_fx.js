@@ -59,9 +59,12 @@ export function buildCoatCheckUmbrella(scene, playerRoot = null) {
   if (scene) scene.add(group);
 
   const held = makeUmbrellaMesh();
-  held.position.set(0.28, 1.72, 0.08);
+  if (scene) scene.add(held);
+  const handWorld = new THREE.Vector3();
   let handBone = null;
-  if (playerRoot) {
+
+  function resolveHandBone() {
+    if (handBone || !playerRoot) return handBone;
     playerRoot.traverse((obj) => {
       if (handBone || !obj?.isBone) return;
       const name = String(obj.name || '');
@@ -69,13 +72,7 @@ export function buildCoatCheckUmbrella(scene, playerRoot = null) {
         handBone = obj;
       }
     });
-    if (handBone) {
-      held.position.set(0.02, 0.08, 0.04);
-      held.rotation.set(0.15, 0, 0.2);
-      handBone.add(held);
-    } else {
-      playerRoot.add(held);
-    }
+    return handBone;
   }
 
   const interactable = { ...COAT_CHECK_INTERACTABLE };
@@ -84,6 +81,16 @@ export function buildCoatCheckUmbrella(scene, playerRoot = null) {
     held.visible = Boolean(holding);
     spare.visible = !holding;
     interactable.label = coatCheckLabel({ raining, holding });
+    if (!held.visible || !playerRoot) return;
+    const hand = resolveHandBone();
+    if (hand) {
+      hand.getWorldPosition(handWorld);
+      held.position.copy(handWorld);
+      held.position.y += 0.08;
+    } else {
+      held.position.set(playerRoot.position.x - 0.28, playerRoot.position.y + 1.28, playerRoot.position.z);
+    }
+    held.rotation.set(0, playerRoot.rotation.y, 0);
   }
 
   return {
