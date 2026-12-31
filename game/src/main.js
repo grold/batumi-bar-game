@@ -457,11 +457,15 @@ async function boot() {
   if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('rain') === '1') {
     sim.setForceRain(true);
   }
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('aliNino') === '1') {
+    sim.setForceAliNinoMeeting(true);
+  }
 
   // Debug/verify metadata builder (exposed once initial frames finish rendering)
   const publishWindowHooks = () => {
     window.__pintaState = () => sim.getSnapshot();
     window.__pintaForceRain = (on) => sim.setForceRain(on);
+    window.__pintaForceAliNinoMeeting = (on) => sim.setForceAliNinoMeeting(on);
     window.__pintaInfo = {
       barIsFallback: barAsset.isFallback,
       playerIsFallback: playerActor.isFallback,

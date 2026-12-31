@@ -20,6 +20,7 @@ import {
   tickStrayDog,
 } from './boulevard_street.js';
 import { RAIN_VOLUME, rainDropHitsGround } from './weather.js';
+import { sampleAliNinoPose } from './ali_nino.js';
 
 const TAU = Math.PI * 2;
 const DOOR_X = -0.2;
@@ -2714,14 +2715,14 @@ export function buildBatumiBoulevard(scene, { johnsonActor = null } = {}) {
       crown.rotation.y = t * 0.24;
       beaconMat.color.setHex(Math.sin(t * 3.8) > 0.2 ? 0xff4769 : 0x5c1122);
 
-      // Iconic Ali & Nino kinetic glide: approaching, merging/passing through, parting
-      const cycle = Math.sin(t * 0.24);
-      const sep = cycle * 1.85;
-      aliFig.position.x = -sep;
-      ninoFig.position.x = sep;
-      const proximity = 1 - clamp(Math.abs(sep) / 1.85, 0, 1);
-      mergeHaloMat.opacity = 0.08 + proximity * 0.42;
-      mergeHalo.scale.set(4.5 + proximity * 2.2, 5.4 + proximity * 1.5, 1);
+      // Idle apart; scheduled meeting approaches, merges, passes through, then parts.
+      const pose = sampleAliNinoPose(atmState?.elapsedSec ?? t, t, {
+        forceElapsed: Number.isFinite(atmState?.aliNinoForceElapsed) ? atmState.aliNinoForceElapsed : null,
+      });
+      aliFig.position.x = pose.aliX;
+      ninoFig.position.x = pose.ninoX;
+      mergeHaloMat.opacity = pose.haloOpacity;
+      mergeHalo.scale.set(pose.haloScaleX, pose.haloScaleY, 1);
 
       // Gentle coastal breeze swaying silhouette palms
       for (const p of palms) {

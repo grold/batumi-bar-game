@@ -115,6 +115,7 @@ Standard NPC options (for everyone except Boris):
 A full `9`-minute loop (`5 × 108s` phases) smoothly shifts sky, fog, window tint, and lamp balance:
 1. **Sunset** → 2. **Happy Hour (`-25%` drinks)** → 3. **Peak Night** → 4. **Afterparty** → 5. **Batumi Sunrise**.
 - **Dinamo Batumi Match** (`80s` every `210s` after `35s` offset): live match scoreboard events and **`-15%` drink promo** (popups stay suppressed while menus or mini-games are open; discounted positive prices never drop below `1₾`).
+- **Ali & Nino Meeting** (`28s` once per night cycle at `252s`, Peak Night): the waterfront figures leave their idle stance, meet, pass through, and part. Watch from the boulevard seafront (`Watch Ali & Nino`) to earn **`+12` Respect** once per meeting.
 
 ### Batumi rain nights (`weather.js`)
 Rain is a weather layer on top of the 5-phase cycle. It multiplies the current phase look; it does not add a sixth phase. Some nights stay dry. Intensity fades in and out (`0 → 1`) with no lighting pop.
@@ -193,6 +194,7 @@ Turn on Photo Mode (`P`, or **Photo Mode** in the pause menu), frame the shot, t
 Accessible via the South Door (`-10%` Buzz and `-0.35★` on exit) or by waking up after `WASTED` / `KO'D`:
 - Stone-paved seafront promenade with cream balustrade, exterior south facade, lamp posts, silhouette palms, and animated Black Sea water.
 - Night landmarks: **Alphabet Tower** (glowing DNA helix & Georgian Mkhedruli strips), **Illuminated Ferris Wheel**, **Ali & Nino** kinetic waterfront sculpture, and distant skyline / Adjara ridge.
+- **Ali & Nino meeting:** once each night cycle the figures perform their scheduled meet-and-pass on the lantern pier. Stand on the west seafront, face the sculpture, and watch the merge to earn Respect. Press `E` at **Watch Ali & Nino** to frame the pier.
 - Two seafront benches (`Breathe Sea Air (-Hangover)` and `Watch Batumi Seafront`): `-32%` Hangover, `-10%` Buzz, `-0.5★`. During Batumi rain the benches read **Wet Bench** and only cut `-12%` Hangover.
 - **Expanded Promenade Street (`boulevard_street.js`):** Walk past the terrace to the **Alphabet Tower viewpoint**, **street food stand** (`Hot Khinkali (5 pcs)` `14₾`, `Batumi Shawarma` `16₾`, `Iced Borjomi` `6₾` — restores HP and cuts Buzz/Hangover/Stars), and a patrolling **stray dog** (pet or feed for `5₾`).
 - Return door brings you straight back inside `ПИНТА БАР`.
@@ -297,6 +299,7 @@ Click the **VIP pill** to view saved progress (`localStorage` key `pinta_bar_pro
 
 - **Phases:** `title` → `playing` ↔ `menu` / `paused` → `wasting` (`1.65s` ragdoll collapse) → `wasted` (`WASTED` or `KO'D`) or `busted`.
 - **Read-only inspection hooks** (`game/src/main.js`, used by `npm run verify`):
-  - `window.__pintaState()` — phase, cash, respect, buzz, hangover, `hp`/`maxHp`/`blocking`/`dodging`/`activeFighters`, `seated`/`seatedId`/`mpPlayers`, outside, heat, stars, pintsOrdered, legendReached, bouncerChasing, `photoMode`/`photoSave`, track, heldDrink, playerPos/Yaw, cameraYaw, activePrompt, bouncerPos, NPC coordinates, `atmosphere.rainIntensity`.
+  - `window.__pintaState()` — phase, cash, respect, buzz, hangover, `hp`/`maxHp`/`blocking`/`dodging`/`activeFighters`, `seated`/`seatedId`/`mpPlayers`, outside, heat, stars, pintsOrdered, legendReached, bouncerChasing, `photoMode`/`photoSave`, track, heldDrink, playerPos/Yaw, cameraYaw, activePrompt, bouncerPos, NPC coordinates, `atmosphere.rainIntensity`, `aliNino` meeting/watch state.
   - `window.__pintaForceRain(on)` — verify/debug override that forces rain on or off.
+  - `window.__pintaForceAliNinoMeeting(on)` — verify/debug override that starts the Ali & Nino meeting immediately (`?aliNino=1` also works).
   - `window.__pintaInfo` — GLB fallback flags, `playerHasSocket`, heights, animation clip lists, and `getRenderStats()` (`calls`, `triangles`, `geometries`, `textures`).

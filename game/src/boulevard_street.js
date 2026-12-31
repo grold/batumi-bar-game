@@ -64,6 +64,13 @@ export const STREET_INTERACTABLES = [
     pos: [14.8, 1.1, 14.65],
     radius: 2.75,
   },
+  {
+    id: 'ali_nino_view',
+    type: 'ali_nino_view',
+    label: 'Watch Ali & Nino',
+    pos: [-7.2, 1.1, 15.35],
+    radius: 2.85,
+  },
 ];
 
 export const STREET_FOOD_MENU = [

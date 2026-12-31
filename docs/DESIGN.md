@@ -12,6 +12,7 @@
   - `booth_seating.js` / `booth_tables.js` — west-booth sit poses plus Booth #1/#3 table props, menus, quiet-sit, coat-check, and pub nardi state.
   - `nardi.js` — pure pub-nardi rules used by the Booth #1 mini-game and static verify checks.
   - `boulevard.js` — Batumi Boulevard seafront terrace (`isOutside`), WASTED ragdoll pose helper.
+  - `ali_nino.js` — Scheduled Ali & Nino meeting window, pose sampling, watch detection, and Respect award.
   - `minigames.js` / `minigames.css` — Darts, Beer Pong, Arm-Wrestle, Pour Shift, and Booth #1 Pub Nardi overlays.
   - `audio.js` / `hud.js` — Procedural SFX + live `cliamp` playback, DOM HUD.
 - `game/cliamp-stream.mjs` — Local `127.0.0.1:5174` PipeWire (`alsa_playback.cliamp`) → MP3 + playback control bridge proxied by Vite at `/api/cliamp/*`.
