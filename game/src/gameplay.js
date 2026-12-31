@@ -1509,7 +1509,7 @@ export class GameSimulation {
     }
     this.partyFx?.reset({ clearPhoto: true });
     this.hud.setPhotoMode(false);
-    this._markNightEvent('wasted');
+    if (kind === 'wasted') this._markNightEvent('wasted');
     this.phase = 'wasting';
     this.sound.playEndDrop('wasted');
     this.hud.setPhase('wasting');

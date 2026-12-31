@@ -1761,6 +1761,12 @@ function checkRegularsRemember() {
   });
   assert.equal(promoted.lastNight.karaoke, true);
   assert.deepEqual(promoted.currentNight, emptyNightEvents());
+  const quietFollowUp = promoteNightMemory({
+    lastNight: { wasted: true },
+    currentNight: emptyNightEvents(),
+    continuingSession: false,
+  });
+  assert.deepEqual(quietFollowUp.lastNight, emptyNightEvents(), 'a quiet night replaces the older last-night memory');
   const continued = promoteNightMemory({
     lastNight: { wasted: true },
     currentNight: { brawl: true },

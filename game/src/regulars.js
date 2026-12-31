@@ -77,7 +77,7 @@ export function promoteNightMemory({ lastNight, currentNight, continuingSession 
     return { lastNight: previous, currentNight: current };
   }
   return {
-    lastNight: nightEventsHaveAny(current) ? current : previous,
+    lastNight: current,
     currentNight: emptyNightEvents(),
   };
 }
