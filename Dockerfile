@@ -24,6 +24,7 @@ COPY --from=builder --chown=node:node /app/game/vite.config.js ./
 COPY --from=builder --chown=node:node /app/game/multiplayer-server.mjs ./
 COPY --from=builder --chown=node:node /app/game/src/mp_social.js ./src/mp_social.js
 COPY --from=builder --chown=node:node /app/game/src/progression.js ./src/progression.js
+COPY --from=builder --chown=node:node /app/game/src/regulars.js ./src/regulars.js
 COPY --from=builder --chown=node:node /app/game/cliamp-stream.mjs ./
 COPY --from=builder --chown=node:node /app/game/node_modules ./node_modules
 COPY --from=builder --chown=node:node /app/game/dist ./dist

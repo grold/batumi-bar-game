@@ -121,6 +121,13 @@ import {
   syncCosmeticUnlocks,
   toggleCosmetic as toggleCosmeticState,
 } from './progression.js';
+import {
+  NIGHT_SESSION_KEY,
+  greetingForRegular,
+  markNightEvent,
+  promoteNightMemory,
+  sanitizeNightEvents,
+} from './regulars.js';
 
 function angleLerp(current, target, alpha) {
   let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -184,6 +191,7 @@ export class GameSimulation {
     this.matchWatch = createMatchWatchController();
     this._lastMatchBeatKey = '';
     this.progression = progression || loadProgression();
+    this._initNightMemory();
     this.cosmetics = cosmetics;
     this.cosmetics?.applyEquipped(this.progression.equippedCosmetics);
     this.seatedSeat = null;
@@ -290,6 +298,8 @@ export class GameSimulation {
       equippedCosmetics: [...this.progression.equippedCosmetics],
       cosmetics: this.cosmetics ? this.cosmetics.getStatus() : null,
       playerName: this.progression.name,
+      lastNight: sanitizeNightEvents(this.lastNight),
+      currentNight: sanitizeNightEvents(this.currentNight),
       buzz: Number(this.buzz.toFixed(1)),
       hangover: Number(this.hangover.toFixed(1)),
       hp: Math.round(bs ? bs.health : 100),
@@ -408,7 +418,7 @@ export class GameSimulation {
     this.hud.setPhase('playing');
     this.hud.pushToast('გაუმარჯოს! WELCOME TO BATUMI', 'default', 2.8);
     if (this.bartender) {
-      this.spawnBubble(this.bartender, "Mikhail 'grold'", NPC_LINES.npc_bartender.greeting, 'npc', 4.0);
+      this.spawnBubble(this.bartender, "Mikhail 'grold'", this._regularGreeting('npc_bartender', NPC_LINES.npc_bartender.greeting), 'npc', 4.0);
     }
   }
 
@@ -477,6 +487,7 @@ export class GameSimulation {
     this.photoBooth?.clearWall();
     this.bouncerChasing = false;
     this.focusOverride = null;
+    this._promoteNightMemory();
     this.atmosphereState = this.atmosphereScheduler.reset();
     this.boulevard?.reset?.();
     this._refundAndClearMatchWatch();
@@ -1226,6 +1237,7 @@ export class GameSimulation {
     const line = rx.lines[Math.floor(Math.random() * rx.lines.length)];
     this.spawnBubble(hitNpc, hitNpc.name, line, hitNpc.id === 'npc_bouncer' ? 'bouncer' : 'npc', 3.4);
     this.addHeat(rx.stars, rx.toast);
+    this._markNightEvent('brawl');
 
     // Bonus outrage behaviors + BrawlSystem fighter/bystander orchestration
     this._cancelSupra('brawl');
@@ -1497,6 +1509,7 @@ export class GameSimulation {
     }
     this.partyFx?.reset({ clearPhoto: true });
     this.hud.setPhotoMode(false);
+    if (kind === 'wasted') this._markNightEvent('wasted');
     this.phase = 'wasting';
     this.sound.playEndDrop('wasted');
     this.hud.setPhase('wasting');
@@ -2179,6 +2192,7 @@ export class GameSimulation {
         }
         return;
       }
+      this._markNightEvent('karaoke');
 
       if (res.tips > 0) this.cash += res.tips;
       if (res.respectDelta > 0) this.addRespect(res.respectDelta);
@@ -2502,7 +2516,7 @@ export class GameSimulation {
         ? NPC_LINES.npc_bartender.wantedGreeting
         : this.buzz >= 45
           ? NPC_LINES.npc_bartender.drunkGreeting
-          : NPC_LINES.npc_bartender.greeting) + promoNote;
+          : this._regularGreeting('npc_bartender', NPC_LINES.npc_bartender.greeting)) + promoNote;
 
     const options = BEER_MENU.map((beer) => this._barDrinkOption(beer));
     options.push(this._wineListOption(() => this._openWineMenu()));
@@ -3686,6 +3700,7 @@ export class GameSimulation {
     }
 
     if (result.complete && result.rewards) {
+      this._markNightEvent('supra');
       this._awardSupraRewards(result.rewards);
       this.supraOverlay?.showToastFeedback({
         result,
@@ -4237,7 +4252,7 @@ export class GameSimulation {
     this.hud.openMenu({
       kicker: data.kicker,
       title: 'Lena — Chacha Hostess',
-      quote: data.greeting,
+      quote: this._regularGreeting('npc_jukebox', data.greeting),
       options,
       cash: this.cash,
     });
@@ -4470,7 +4485,7 @@ export class GameSimulation {
     this.hud.openMenu({
       kicker: data.kicker || npc.role,
       title: npc.name,
-      quote: data.greeting,
+      quote: this._regularGreeting(npc.id, data.greeting),
       options: options.slice(0, 6),
       cash: this.cash,
     });
@@ -5593,6 +5608,69 @@ export class GameSimulation {
     return this.atmosphereState?.rainIntensity || 0;
   }
 
+  _readNightSessionFlag() {
+    try {
+      return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(NIGHT_SESSION_KEY) === '1';
+    } catch {
+      return false;
+    }
+  }
+
+  _writeNightSessionFlag() {
+    try {
+      sessionStorage?.setItem(NIGHT_SESSION_KEY, '1');
+    } catch {
+      // Private-mode sessionStorage can throw; last-night memory still lives in progression.
+    }
+  }
+
+  _initNightMemory() {
+    const continuingSession = this._readNightSessionFlag();
+    const promoted = promoteNightMemory({
+      lastNight: this.progression.lastNight,
+      currentNight: this.progression.currentNight,
+      continuingSession,
+    });
+    this.lastNight = promoted.lastNight;
+    this.currentNight = promoted.currentNight;
+    this.progression = {
+      ...this.progression,
+      lastNight: this.lastNight,
+      currentNight: this.currentNight,
+    };
+    this._writeNightSessionFlag();
+    saveProgression(this.progression);
+  }
+
+  _persistNightMemory() {
+    this.progression = {
+      ...this.progression,
+      lastNight: sanitizeNightEvents(this.lastNight),
+      currentNight: sanitizeNightEvents(this.currentNight),
+    };
+    saveProgression(this.progression);
+  }
+
+  _markNightEvent(key) {
+    this.currentNight = markNightEvent(this.currentNight, key);
+    this._persistNightMemory();
+  }
+
+  _promoteNightMemory() {
+    const promoted = promoteNightMemory({
+      lastNight: this.lastNight,
+      currentNight: this.currentNight,
+      continuingSession: false,
+    });
+    this.lastNight = promoted.lastNight;
+    this.currentNight = promoted.currentNight;
+    this._persistNightMemory();
+  }
+
+  _regularGreeting(npcId, fallback) {
+    return greetingForRegular(npcId, this.lastNight, fallback);
+  }
+
   _syncProgression(force = false) {
     const cashInt = Math.max(0, Math.round(this.cash));
     const respectInt = Math.max(0, Math.round(this.respect));
@@ -5605,6 +5683,8 @@ export class GameSimulation {
       ...this.progression,
       cash: cashInt,
       respect: respectInt,
+      lastNight: this.lastNight,
+      currentNight: this.currentNight,
     });
     this.progression = state;
     if (newlyUnlocked.length > 0) {

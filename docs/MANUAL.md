@@ -275,6 +275,9 @@ Mini-games support keyboard, mouse, and touch (`Esc` cancels/forfeits). Darts, B
 - **Bottom-center:** Up to 3 stacked toasts, clickable contextual `[E]` interact prompt, and controls legend.
 - **World-space overlays:** Floating speech bubbles (clamped clear of the top-right stats panel), drunk/hangover CSS distortion layers, bouncer alert flash border, and weighted boot **loading bar overlay** (`loading.js`).
 
+### Regulars remember last night (`regulars.js`)
+Mikhail, Igor, Lena, and Boris keep a small last-night memory in the same `localStorage` bar tab. After a **WASTED** night, a **brawl**, a **supra**, or **karaoke**, their first greeting the next night (or after **Restart**) mentions what happened. Priority is WASTED → brawl → karaoke → supra. A page refresh in the same browser tab keeps the current night; a new session or Restart promotes it to last night.
+
 ### Persistent Bar Tab, Cosmetics & VIP Leaderboard (`progression.js`, `cosmetics.js`)
 Click the **VIP pill** to view saved progress (`localStorage` key `pinta_bar_progression_v1`), mini-game high scores, leaderboard (merged with `/api/mp/leaderboard`), and cosmetic wardrobe (attached to Valeko's `Head` bone / held glasses):
 - **Batumi Sunglasses (`Shades`):** Unlock free at `30` Respect, or buy early for `35₾`.

@@ -14,6 +14,7 @@
   - `boulevard.js` — Batumi Boulevard seafront terrace (`isOutside`), WASTED ragdoll pose helper.
   - `minigames.js` / `minigames.css` — Darts, Beer Pong, Arm-Wrestle, Pour Shift, and Booth #1 Pub Nardi overlays.
   - `audio.js` / `hud.js` — Procedural SFX + live `cliamp` playback, DOM HUD.
+  - `regulars.js` — last-night event memory and contextual regular greetings.
 - `game/cliamp-stream.mjs` — Local `127.0.0.1:5174` PipeWire (`alsa_playback.cliamp`) → MP3 + playback control bridge proxied by Vite at `/api/cliamp/*`.
 
 ## Coordinate & Facing Contract
