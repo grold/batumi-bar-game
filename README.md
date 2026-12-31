@@ -18,6 +18,7 @@ A GTA-inspired 3D bar hangout game set in Batumi, Georgia, built with **Blender*
 
 - **Batumi Bar & Custom Cast**: 3D Blender interior with Georgian/Batumi signage, glowing jukebox, tasting flight table, booths, and a walkable Batumi Boulevard terrace outside.
 - **Evening Cycle & Rain Nights**: A 9-minute sunset-to-sunrise loop, plus optional Batumi rain that wets the boulevard, streaks the east windows, and sends Johnson and the stray dog to shelter.
+- **New Year Fireworks**: From 24 December through 7 January, sunrise brings fireworks over the Black Sea. Watch from the boulevard for a Respect bump.
 - **Signature Props in Hands**: Igor carries a craft beer bottle, Alexey holds an Adjarian khachapuri board with a tasting shot, Mikhail `'grold'` carries a cocktail shaker and bar towel, Lena carries a Georgian **Chacha serving tray**, and Boris carries a security flashlight. Bystanders swap to `REC ●` phones during brawls.
 - **Booth Seating**: Sit down with **`E`** at the west booths (including Hero Booth #2 with a photo-angle camera overlooking the tasting flight) and sip drinks while seated. Booth #1 is the regulars’ table (table service, napkin/coasters, quiet sit, pub nardi). Booth #3 is the door table (people-watch, leftover pint, friend invite, coat-check drink, table toast).
 - **Georgian Wine List**: Mikhail `'grold'` pours **Saperavi** (`16₾`), **Rkatsiteli** (`14₾`), and a small **House Pour** (`7₾`) at the bar or over booth table service, in a stemmed glass that drains with every sip.

@@ -126,6 +126,12 @@ Rain is a weather layer on top of the 5-phase cycle. It multiplies the current p
 - Toasts announce rain start and stop, following the existing popup suppression. **Restart** resets weather, wet materials, and outdoor NPC positions.
 - Debug: `window.__pintaState().atmosphere.rainIntensity`; verify can force rain with `window.__pintaForceRain(true)` or `?rain=1`.
 
+### New Year fireworks (`newyear.js`)
+From **24 December through 7 January**, the boulevard gets a seasonal New Year beat. A toast flags the night, then **fireworks burst over the Black Sea** a few seconds into the **Sunrise** phase.
+- Watch from the boulevard to earn **`+12` Respect** once per night.
+- Indoor views still see the bursts over the water; the Respect award needs you outside.
+- Debug: `window.__pintaForceNewYear(true)` or `?newyear=1` jumps the cycle to sunrise and forces the seasonal show.
+
 ### Watch the Match on the Bar TV
 During a live fixture or the short pre-kickoff window, walk to the **brick-wall TV** (east side of the pub, near x≈`3.4`) and press **`E`** — **Watch the Dinamo Match**.
 - **Just Watch** — keep the score on the HUD badge; match drink promo still applies while the game is live.
@@ -297,6 +303,7 @@ Click the **VIP pill** to view saved progress (`localStorage` key `pinta_bar_pro
 
 - **Phases:** `title` → `playing` ↔ `menu` / `paused` → `wasting` (`1.65s` ragdoll collapse) → `wasted` (`WASTED` or `KO'D`) or `busted`.
 - **Read-only inspection hooks** (`game/src/main.js`, used by `npm run verify`):
-  - `window.__pintaState()` — phase, cash, respect, buzz, hangover, `hp`/`maxHp`/`blocking`/`dodging`/`activeFighters`, `seated`/`seatedId`/`mpPlayers`, outside, heat, stars, pintsOrdered, legendReached, bouncerChasing, `photoMode`/`photoSave`, track, heldDrink, playerPos/Yaw, cameraYaw, activePrompt, bouncerPos, NPC coordinates, `atmosphere.rainIntensity`.
+  - `window.__pintaState()` — phase, cash, respect, buzz, hangover, `hp`/`maxHp`/`blocking`/`dodging`/`activeFighters`, `seated`/`seatedId`/`mpPlayers`, outside, heat, stars, pintsOrdered, legendReached, bouncerChasing, `photoMode`/`photoSave`, track, heldDrink, playerPos/Yaw, cameraYaw, activePrompt, bouncerPos, NPC coordinates, `atmosphere.rainIntensity`, `newYear`.
   - `window.__pintaForceRain(on)` — verify/debug override that forces rain on or off.
+  - `window.__pintaForceNewYear(on)` — verify/debug override that forces the New Year fireworks show and seeks sunrise.
   - `window.__pintaInfo` — GLB fallback flags, `playerHasSocket`, heights, animation clip lists, and `getRenderStats()` (`calls`, `triangles`, `geometries`, `textures`).

@@ -30,6 +30,7 @@ import { MultiplayerClient } from './multiplayer.js';
 import { attachNpcProps } from './npc_props.js';
 import { createPartyFx } from './party_fx.js';
 import { createFrameGrabber, createPhotoBooth, createPhotoWall } from './photo_save.js';
+import { createNewYearFireworks } from './newyear_fx.js';
 import { loadProgression } from './progression.js';
 import { TouchControls } from './touch_controls.js';
 
@@ -400,6 +401,7 @@ async function boot() {
   const brawl = new BrawlSystem(scene, sound, npcProps);
   const mediaScreens = buildMediaScreens(scene, barAsset.root);
   const boulevard = buildBatumiBoulevard(scene, { johnsonActor });
+  const newYearFx = createNewYearFireworks(scene);
 
   multiplayer = new MultiplayerClient(scene, {
     name: progression.name,
@@ -454,14 +456,19 @@ async function boot() {
     progression,
     cosmetics,
   });
+  sim.attachNewYearFx(newYearFx);
   if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('rain') === '1') {
     sim.setForceRain(true);
+  }
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('newyear') === '1') {
+    sim.setForceNewYear(true);
   }
 
   // Debug/verify metadata builder (exposed once initial frames finish rendering)
   const publishWindowHooks = () => {
     window.__pintaState = () => sim.getSnapshot();
     window.__pintaForceRain = (on) => sim.setForceRain(on);
+    window.__pintaForceNewYear = (on) => sim.setForceNewYear(on);
     window.__pintaInfo = {
       barIsFallback: barAsset.isFallback,
       playerIsFallback: playerActor.isFallback,
@@ -604,6 +611,10 @@ async function boot() {
       sim.atmosphereState?.match || null
     );
     npcProps.update(tSec, npcs);
+    newYearFx.update(dt, {
+      active: Boolean(sim.newYearShow?.getState?.().active) && (sim.phase === 'playing' || sim.phase === 'menu'),
+      time: tSec,
+    });
     multiplayer.update(dt, tSec);
     touch.setGameplayActive(sim.phase === 'playing' && !minigames.isOpen() && !karaoke.isOpen() && !supraOverlay.isOpen() && !hud.isVipOpen());
     touch.setInteractHint(sim.activePrompt?.label || '');
