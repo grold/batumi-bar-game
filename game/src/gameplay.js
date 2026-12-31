@@ -20,6 +20,15 @@ import {
   pickTvCrowdSlots,
 } from './match_watch.js';
 import {
+  ALI_NINO_MEETING_TOAST,
+  ALI_NINO_POS,
+  ALI_NINO_VIEW_POS,
+  createAliNinoWatchController,
+  facingYawTowardAliNino,
+  isWatchingAliNino,
+  sampleAliNinoMeeting,
+} from './ali_nino.js';
+import {
   BEER_MENU,
   GAME_TUNING,
   JUKEBOX_TRACKS,
@@ -183,6 +192,10 @@ export class GameSimulation {
     this.atmosphereState = this.atmosphereScheduler.getState();
     this.matchWatch = createMatchWatchController();
     this._lastMatchBeatKey = '';
+    this.aliNinoWatch = createAliNinoWatchController();
+    this._aliNinoForceElapsed = null;
+    this._lastAliNinoToastKey = '';
+    this._aliNinoFocus = false;
     this.progression = progression || loadProgression();
     this.cosmetics = cosmetics;
     this.cosmetics?.applyEquipped(this.progression.equippedCosmetics);
@@ -340,6 +353,21 @@ export class GameSimulation {
           windowOpen: Boolean(this.atmosphereState?.match?.watchWindow),
         };
       })(),
+      aliNino: (() => {
+        const meeting = this._sampleAliNinoMeeting();
+        const watch = this.aliNinoWatch?.getState?.() || {};
+        return {
+          active: Boolean(meeting.active),
+          stage: meeting.stage,
+          progress: Number((meeting.progress || 0).toFixed(3)),
+          meetingKey: meeting.meetingKey,
+          watching: Boolean(watch.watching),
+          watchSec: Number((watch.watchSec || 0).toFixed(2)),
+          sawMerge: Boolean(watch.sawMerge),
+          respectGranted: Boolean(watch.respectGranted),
+          forced: this._aliNinoForceElapsed != null,
+        };
+      })(),
       dogPos: this.boulevard
         ? (() => {
             const d = this.boulevard.getDogState();
@@ -480,6 +508,10 @@ export class GameSimulation {
     this.atmosphereState = this.atmosphereScheduler.reset();
     this.boulevard?.reset?.();
     this._refundAndClearMatchWatch();
+    this.aliNinoWatch?.reset?.();
+    this._aliNinoForceElapsed = null;
+    this._lastAliNinoToastKey = '';
+    this._aliNinoFocus = false;
     this.bubbles = [];
     this.bumpCooldown.clear();
     this.hud.clearToasts();
@@ -1256,6 +1288,10 @@ export class GameSimulation {
 
   handleMouseMove(dx, dy) {
     if (this.phase !== 'playing' || this.minigames?.isOpen() || this.karaoke?.isOpen() || this.hud.isVipOpen?.()) return;
+    if (this._aliNinoFocus) {
+      this.focusOverride = null;
+      this._aliNinoFocus = false;
+    }
     const sens = 0.0046;
     this.cameraYaw -= dx * sens;
     this.cameraPitch = THREE.MathUtils.clamp(this.cameraPitch + dy * sens * 0.65, 0.04, 0.42);
@@ -2101,6 +2137,25 @@ export class GameSimulation {
         2.8
       );
       this.spawnPlayerBubble('33 Georgian letters glowing over the Black Sea... unreal.', 3.2);
+    } else if (p.type === 'ali_nino_view') {
+      const lookYaw = facingYawTowardAliNino(this.playerPos, ALI_NINO_POS);
+      this.playerYaw = lookYaw;
+      this.cameraYaw = lookYaw;
+      this.cameraPitch = 0.16;
+      this.focusOverride = new THREE.Vector3(ALI_NINO_POS.x, 2.55, ALI_NINO_POS.z);
+      this._aliNinoFocus = true;
+      const meeting = this._sampleAliNinoMeeting();
+      this.hud.pushToast(
+        meeting.active ? 'ALI & NINO • THE MEETING' : 'ALI & NINO • WAITING ON THE PIER',
+        meeting.active ? 'legend' : 'default',
+        2.6
+      );
+      this.spawnPlayerBubble(
+        meeting.active
+          ? 'They are sliding together over the Black Sea...'
+          : 'Ali and Nino wait on the lantern pier until the meeting.',
+        3.0
+      );
     } else if (p.type === 'darts') {
       this._openBetMenu('darts');
     } else if (p.type === 'beer_pong') {
@@ -4733,7 +4788,15 @@ export class GameSimulation {
         this.spawnPlayerBubble('The glass is gone. Should have stayed under two stars.', 2.8);
       }
     }
-    this.boulevard?.update(this.time, isOutside, this.hangover / 100, this.atmosphereState, dt, this.playerPos);
+    this.boulevard?.update(
+      this.time,
+      isOutside,
+      this.hangover / 100,
+      this._worldAtmosphereState(),
+      dt,
+      this.playerPos
+    );
+    this._tickAliNinoWatch(dt, isOutside);
     if (isOutside && this.phase === 'playing' && this.boulevard?.getJohnsonState) {
       const johnson = this.boulevard.getJohnsonState();
       if (
@@ -4836,6 +4899,12 @@ export class GameSimulation {
 
     // Keyboard camera turn fallback (Q / C)
     const camTurnSpeed = 2.15;
+    if (this.keys.has('KeyQ') || this.keys.has('KeyC')) {
+      if (this._aliNinoFocus) {
+        this.focusOverride = null;
+        this._aliNinoFocus = false;
+      }
+    }
     if (this.keys.has('KeyQ')) this.cameraYaw += camTurnSpeed * dt;
     if (this.keys.has('KeyC')) this.cameraYaw -= camTurnSpeed * dt;
 
@@ -5591,6 +5660,65 @@ export class GameSimulation {
     this.atmosphereScheduler.setForceRain?.(on);
     this.atmosphereState = this.atmosphereScheduler.getState();
     return this.atmosphereState?.rainIntensity || 0;
+  }
+
+  setForceAliNinoMeeting(on) {
+    this._aliNinoForceElapsed = on ? 0 : null;
+    this.aliNinoWatch?.reset?.();
+    this._lastAliNinoToastKey = '';
+    return this._sampleAliNinoMeeting();
+  }
+
+  _sampleAliNinoMeeting() {
+    return sampleAliNinoMeeting(this.atmosphereState?.elapsedSec || 0, {
+      forceElapsed: this._aliNinoForceElapsed,
+    });
+  }
+
+  _worldAtmosphereState() {
+    const base = this.atmosphereState || {};
+    if (this._aliNinoForceElapsed == null) return base;
+    return { ...base, aliNinoForceElapsed: this._aliNinoForceElapsed };
+  }
+
+  _tickAliNinoWatch(dt, isOutside) {
+    if (this._aliNinoForceElapsed != null) {
+      this._aliNinoForceElapsed += Number.isFinite(dt) && dt > 0 ? dt : 0;
+    }
+    const meeting = this._sampleAliNinoMeeting();
+    if (this._aliNinoFocus) {
+      const viewDist = Math.hypot(this.playerPos.x - ALI_NINO_VIEW_POS.x, this.playerPos.z - ALI_NINO_VIEW_POS.z);
+      if (!isOutside || viewDist > 3.8 || this.phase !== 'playing') {
+        this.focusOverride = null;
+        this._aliNinoFocus = false;
+      }
+    }
+    const watching = isWatchingAliNino({
+      playerPos: this.playerPos,
+      cameraYaw: this.cameraYaw,
+      outside: Boolean(isOutside),
+      phase: this.phase,
+    });
+    const allowPopups = shouldEmitEventPopup({
+      phase: this.phase,
+      minigameOpen: Boolean(this.minigames?.isOpen() || this.karaoke?.isOpen() || this.supraOverlay?.isOpen()),
+    });
+    const result = this.aliNinoWatch.tick({ dt, meeting, watching });
+    if (meeting.active && allowPopups && this._lastAliNinoToastKey !== meeting.meetingKey) {
+      this._lastAliNinoToastKey = meeting.meetingKey;
+      this.hud.pushToast(ALI_NINO_MEETING_TOAST, 'legend', 3.4);
+      this.spawnPlayerBubble('Ali and Nino are meeting on the pier — go watch!', 3.2);
+    }
+    if (result.respectDelta > 0) {
+      this.addRespect(result.respectDelta);
+      if (allowPopups) {
+        for (const msg of result.messages) {
+          this.hud.pushToast(msg, 'success', 3.0);
+        }
+        this.sound?.playCheers?.();
+        this.spawnPlayerBubble('They met, passed through, and the boulevard felt it.', 3.0);
+      }
+    }
   }
 
   _syncProgression(force = false) {

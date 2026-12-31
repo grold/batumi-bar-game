@@ -129,6 +129,21 @@ import {
   isNearTv,
 } from '../src/match_watch.js';
 import {
+  ALI_NINO_CYCLE_SEC,
+  ALI_NINO_IDLE_SEP,
+  ALI_NINO_MEETING_DURATION_SEC,
+  ALI_NINO_MEETING_OFFSET_SEC,
+  ALI_NINO_POS,
+  ALI_NINO_RESPECT,
+  ALI_NINO_VIEW_POS,
+  ALI_NINO_WATCH_SEC,
+  createAliNinoWatchController,
+  facingYawTowardAliNino,
+  isWatchingAliNino,
+  sampleAliNinoMeeting,
+  sampleAliNinoPose,
+} from '../src/ali_nino.js';
+import {
   DOG_FEED_COST,
   JOHNSON_AMBIENT_LINES,
   JOHNSON_INTERACT_RADIUS,
@@ -137,6 +152,7 @@ import {
   STREET_BOUNDS,
   STREET_COLLIDERS,
   STREET_FOOD_MENU,
+  STREET_INTERACTABLES,
   STRAY_DOG_WAYPOINTS,
   applyDogInteraction,
   applyJohnsonInteraction,
@@ -1156,6 +1172,100 @@ function checkMatchWatchBetting() {
   assert.ok(second.respectDelta > 0);
 
   console.log('[ok] Match watch TV proximity, betting, settlement, and refund');
+}
+
+function checkAliNinoMeeting() {
+  const before = sampleAliNinoMeeting(ALI_NINO_MEETING_OFFSET_SEC - 1);
+  assert.equal(before.active, false, 'meeting must stay idle before the scheduled offset');
+  const start = sampleAliNinoMeeting(ALI_NINO_MEETING_OFFSET_SEC + 0.2);
+  assert.equal(start.active, true);
+  assert.equal(start.stage, 'approach');
+  const merge = sampleAliNinoMeeting(ALI_NINO_MEETING_OFFSET_SEC + ALI_NINO_MEETING_DURATION_SEC * 0.4);
+  assert.equal(merge.stage, 'merge');
+  const after = sampleAliNinoMeeting(ALI_NINO_MEETING_OFFSET_SEC + ALI_NINO_MEETING_DURATION_SEC + 0.5);
+  assert.equal(after.active, false, 'meeting must end after its duration');
+  const nextNight = sampleAliNinoMeeting(ALI_NINO_CYCLE_SEC + ALI_NINO_MEETING_OFFSET_SEC + 1);
+  assert.equal(nextNight.active, true);
+  assert.notEqual(nextNight.meetingKey, start.meetingKey);
+
+  const idlePose = sampleAliNinoPose(12, 0);
+  assert.ok(Math.abs(idlePose.sep) > ALI_NINO_IDLE_SEP - 0.1, 'idle figures should stay apart');
+  const mergePose = sampleAliNinoPose(ALI_NINO_MEETING_OFFSET_SEC + ALI_NINO_MEETING_DURATION_SEC * 0.4, 0);
+  assert.ok(Math.abs(mergePose.sep) < 0.2, `merge pose should close the gap, sep=${mergePose.sep}`);
+  const passPose = sampleAliNinoPose(ALI_NINO_MEETING_OFFSET_SEC + ALI_NINO_MEETING_DURATION_SEC * 0.7, 0);
+  assert.ok(passPose.sep < 0, 'pass-through should swap Ali and Nino across the pier');
+
+  const viewPos = { x: ALI_NINO_VIEW_POS.x, z: ALI_NINO_VIEW_POS.z };
+  const lookYaw = facingYawTowardAliNino(viewPos, ALI_NINO_POS);
+  assert.equal(
+    isWatchingAliNino({ playerPos: viewPos, cameraYaw: lookYaw, outside: true, phase: 'playing' }),
+    true
+  );
+  assert.equal(
+    isWatchingAliNino({ playerPos: viewPos, cameraYaw: lookYaw + Math.PI, outside: true, phase: 'playing' }),
+    false,
+    'looking away must not count as watching'
+  );
+  assert.equal(
+    isWatchingAliNino({ playerPos: { x: 0, z: 2 }, cameraYaw: lookYaw, outside: false, phase: 'playing' }),
+    false,
+    'indoor players cannot watch the meeting'
+  );
+  assert.ok(
+    STREET_INTERACTABLES.some((item) => item.id === 'ali_nino_view'),
+    'boulevard needs an Ali & Nino watch prompt'
+  );
+
+  const watch = createAliNinoWatchController();
+  let granted = 0;
+  for (let t = 0; t < ALI_NINO_MEETING_DURATION_SEC; t += 0.25) {
+    const sample = sampleAliNinoMeeting(ALI_NINO_MEETING_OFFSET_SEC + t);
+    const result = watch.tick({ dt: 0.25, meeting: sample, watching: true });
+    granted += result.respectDelta;
+  }
+  const ended = watch.tick({
+    dt: 0.25,
+    meeting: sampleAliNinoMeeting(ALI_NINO_MEETING_OFFSET_SEC + ALI_NINO_MEETING_DURATION_SEC + 0.2),
+    watching: true,
+  });
+  granted += ended.respectDelta;
+  assert.equal(granted, ALI_NINO_RESPECT, 'watching the meeting should award Respect once');
+  const again = watch.tick({
+    dt: 0.25,
+    meeting: sampleAliNinoMeeting(ALI_NINO_MEETING_OFFSET_SEC + ALI_NINO_MEETING_DURATION_SEC + 0.4),
+    watching: true,
+  });
+  assert.equal(again.respectDelta, 0, 'Respect must not be farmed after the meeting');
+
+  const skip = createAliNinoWatchController();
+  let skipped = 0;
+  for (let t = 0; t < ALI_NINO_MEETING_DURATION_SEC; t += 0.25) {
+    skipped += skip.tick({
+      dt: 0.25,
+      meeting: sampleAliNinoMeeting(ALI_NINO_MEETING_OFFSET_SEC + t),
+      watching: false,
+    }).respectDelta;
+  }
+  skipped += skip.tick({
+    dt: 0.25,
+    meeting: sampleAliNinoMeeting(ALI_NINO_MEETING_OFFSET_SEC + ALI_NINO_MEETING_DURATION_SEC + 0.2),
+    watching: false,
+  }).respectDelta;
+  assert.equal(skipped, 0, 'missing the meeting awards no Respect');
+
+  const gameplaySrc = fs.readFileSync(path.join(GAME_DIR, 'src', 'gameplay.js'), 'utf8');
+  assert.ok(
+    gameplaySrc.includes('this.focusOverride = new THREE.Vector3(ALI_NINO_POS.x, 2.55, ALI_NINO_POS.z)'),
+    'Watch Ali & Nino must frame the sculpture so the merge stays visible'
+  );
+  const boulevardSrc = fs.readFileSync(path.join(GAME_DIR, 'src', 'boulevard.js'), 'utf8');
+  assert.ok(boulevardSrc.includes('sampleAliNinoPose'), 'boulevard must drive Ali & Nino from the scheduled pose');
+  assert.equal(
+    boulevardSrc.includes('Math.sin(t * 0.24)'),
+    false,
+    'Ali & Nino must not keep the unscheduled continuous merge loop'
+  );
+  console.log('[ok] Ali & Nino scheduled meeting, watch detection, and Respect award');
 }
 
 function checkBoulevardStreet() {
@@ -2804,6 +2914,7 @@ checkPhotoSave();
 checkAtmosphereAndMatchEvents();
 checkRainWeather();
 checkMatchWatchBetting();
+checkAliNinoMeeting();
 checkBoulevardStreet();
 checkKaraoke();
 checkSupraMode();
