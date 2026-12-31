@@ -1,3 +1,5 @@
+import { emptyNightEvents, sanitizeNightEvents } from './regulars.js';
+
 export const STORAGE_KEY = 'pinta_bar_progression_v1';
 export const PROGRESSION_VERSION = 1;
 export const DEFAULT_PLAYER_NAME = 'Valeko';
@@ -81,6 +83,8 @@ export function createDefaultProgression(overrides = {}) {
     },
     unlockedCosmetics: [],
     equippedCosmetics: [],
+    lastNight: emptyNightEvents(),
+    currentNight: emptyNightEvents(),
     updatedAt: 0,
   };
   return sanitizeProgression({ ...base, ...overrides });
@@ -134,6 +138,8 @@ export function sanitizeProgression(raw) {
     highScores,
     unlockedCosmetics: unlocked,
     equippedCosmetics: equipped,
+    lastNight: sanitizeNightEvents(src.lastNight),
+    currentNight: sanitizeNightEvents(src.currentNight),
     updatedAt,
   };
 }

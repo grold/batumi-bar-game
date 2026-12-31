@@ -198,10 +198,19 @@ import {
   purchaseCosmetic,
   recordMiniGameScore,
   sanitizePlayerName,
+  sanitizeProgression,
   saveProgression,
   syncCosmeticUnlocks,
   toggleCosmetic,
 } from '../src/progression.js';
+import {
+  LAST_NIGHT_LINES,
+  emptyNightEvents,
+  greetingForRegular,
+  pickLastNightEvent,
+  promoteNightMemory,
+  sanitizeNightEvents,
+} from '../src/regulars.js';
 import { startMultiplayerServer } from '../multiplayer-server.mjs';
 import { checkControlRequest, parseBridgeHost } from '../cliamp-stream.mjs';
 import { parseBridgeUrl, resolveAppVersion } from '../vite.config.js';
@@ -1733,6 +1742,45 @@ function makeMemoryStorage(initial = {}) {
   };
 }
 
+function checkRegularsRemember() {
+  assert.deepEqual(sanitizeNightEvents(null), emptyNightEvents());
+  assert.deepEqual(sanitizeNightEvents({ wasted: true, brawl: 'yes', karaoke: 1, extra: true }), {
+    wasted: true,
+    brawl: false,
+    supra: false,
+    karaoke: false,
+  });
+  assert.equal(pickLastNightEvent({ supra: true, karaoke: true }), 'karaoke');
+  assert.equal(pickLastNightEvent({ wasted: true, brawl: true, karaoke: true }), 'wasted');
+  assert.equal(greetingForRegular('npc_bouncer', { brawl: true }, 'fallback'), LAST_NIGHT_LINES.npc_bouncer.brawl);
+  assert.equal(greetingForRegular('npc_buddy', { wasted: true }, 'Alexey fallback'), 'Alexey fallback');
+  const promoted = promoteNightMemory({
+    lastNight: emptyNightEvents(),
+    currentNight: { karaoke: true },
+    continuingSession: false,
+  });
+  assert.equal(promoted.lastNight.karaoke, true);
+  assert.deepEqual(promoted.currentNight, emptyNightEvents());
+  const continued = promoteNightMemory({
+    lastNight: { wasted: true },
+    currentNight: { brawl: true },
+    continuingSession: true,
+  });
+  assert.equal(continued.lastNight.wasted, true);
+  assert.equal(continued.currentNight.brawl, true);
+
+  const stored = sanitizeProgression({
+    cash: 40,
+    respect: 12,
+    lastNight: { wasted: true, hack: true },
+    currentNight: { karaoke: true },
+  });
+  assert.equal(stored.lastNight.wasted, true);
+  assert.equal(stored.currentNight.karaoke, true);
+  assert.equal(stored.lastNight.hack, undefined);
+  console.log('[ok] regulars last-night memory, greeting priority, and progression sanitization');
+}
+
 function checkProgressionUnit() {
   // Missing / throwing storage falls back cleanly
   assert.deepEqual(loadProgression(null), createDefaultProgression());
@@ -2809,6 +2857,7 @@ checkKaraoke();
 checkSupraMode();
 checkMpSocial();
 await checkMultiplayerWsIntegration();
+checkRegularsRemember();
 checkProgressionUnit();
 await checkMultiplayerLeaderboardEndpoint();
 if (!staticOnly) {
