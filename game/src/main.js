@@ -10,6 +10,7 @@ import {
 } from './assets.js';
 import { SoundEngine } from './audio.js';
 import { buildTbcAtm } from './atm.js';
+import { buildCoatCheckUmbrella } from './umbrella_fx.js';
 import { buildBarMiniGameProps } from './bar_props.js';
 import { buildBarStools } from './bar_stools.js';
 import { buildBoothSeating } from './booth_seating.js';
@@ -379,6 +380,10 @@ async function boot() {
   if (Array.isArray(atm.colliders)) {
     layout.colliders.push(...atm.colliders);
   }
+  const coatCheck = buildCoatCheckUmbrella(scene, playerActor.root);
+  if (Array.isArray(coatCheck.colliders)) {
+    layout.colliders.push(...coatCheck.colliders);
+  }
   const boothSeating = buildBoothSeating(scene, layout);
   const barStools = buildBarStools(layout);
   const boothTables = buildBoothTables(scene);
@@ -437,6 +442,7 @@ async function boot() {
     karaokeProp,
     karaoke,
     atm,
+    coatCheck,
     boulevard,
     minigames,
     npcProps,

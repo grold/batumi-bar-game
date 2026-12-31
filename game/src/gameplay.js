@@ -53,7 +53,14 @@ import {
   applyStreetFoodOrder,
   nextJohnsonLine,
 } from './boulevard_street.js';
-import { getBenchWeather, seaAirZoneLabel } from './weather.js';
+import { getBenchWeather, isUnderRainShelter, seaAirZoneLabel } from './weather.js';
+import {
+  BORIS_DRIP_LINE,
+  applyCoatCheckAction,
+  createUmbrellaState,
+  isRainingEnough,
+  tickUmbrellaState,
+} from './umbrella.js';
 import { ATM_START_BALANCE, ATM_WITHDRAWALS, applyAtmWithdraw } from './atm.js';
 import {
   HERO_BOOTH_ID,
@@ -148,6 +155,7 @@ export class GameSimulation {
     boothTables = null,
     supraProps = null,
     supraOverlay = null,
+    coatCheck = null,
     brawl = null,
     mediaScreens = null,
     multiplayer = null,
@@ -172,6 +180,8 @@ export class GameSimulation {
     this.boothTables = boothTables;
     this.supraProps = supraProps;
     this.supraOverlay = supraOverlay;
+    this.coatCheck = coatCheck;
+    this.umbrella = createUmbrellaState();
     this.activeSupra = null;
     this.brawl = brawl;
     this.mediaScreens = mediaScreens;
@@ -311,6 +321,11 @@ export class GameSimulation {
         : null,
       mpPlayers: this.multiplayer ? this.multiplayer.getRemotePlayers().length : 0,
       outside: this.boulevard ? this.boulevard.isOutside(this.playerPos) : false,
+      umbrella: {
+        holding: Boolean(this.umbrella?.holding),
+        wet: Boolean(this.umbrella?.wet),
+        dripNoticed: Boolean(this.umbrella?.dripNoticed),
+      },
       atmosphere: this.atmosphereState
         ? {
             phaseId: this.atmosphereState.phaseId,
@@ -478,6 +493,8 @@ export class GameSimulation {
     this.bouncerChasing = false;
     this.focusOverride = null;
     this.atmosphereState = this.atmosphereScheduler.reset();
+    this.umbrella = createUmbrellaState();
+    this.coatCheck?.update?.(0, { holding: false, raining: false });
     this.boulevard?.reset?.();
     this._refundAndClearMatchWatch();
     this.bubbles = [];
@@ -1893,6 +1910,18 @@ export class GameSimulation {
       }
     }
 
+    // Coat-check umbrella stand by the boulevard door
+    for (const item of this.coatCheck?.interactables || []) {
+      const dx = this.playerPos.x - item.pos[0];
+      const dz = this.playerPos.z - item.pos[2];
+      const d = Math.hypot(dx, dz);
+      const r = item.radius || 1.55;
+      if (d <= r && d < bestDist) {
+        best = { ...item, dist: d };
+        bestDist = d;
+      }
+    }
+
     // TBC Bank ATM in the northwest corner, left of the bar
     for (const item of this.atm?.interactables || []) {
       const dx = this.playerPos.x - item.pos[0];
@@ -2107,6 +2136,8 @@ export class GameSimulation {
       this._openBetMenu('beer_pong');
     } else if (p.type === 'karaoke') {
       this._openKaraoke();
+    } else if (p.type === 'coat_check') {
+      this._useCoatCheck();
     } else if (p.type === 'atm') {
       this._openAtmMenu();
     } else if (p.type === 'seat') {
@@ -4734,6 +4765,7 @@ export class GameSimulation {
       }
     }
     this.boulevard?.update(this.time, isOutside, this.hangover / 100, this.atmosphereState, dt, this.playerPos);
+    this._tickUmbrella(isOutside);
     if (isOutside && this.phase === 'playing' && this.boulevard?.getJohnsonState) {
       const johnson = this.boulevard.getJohnsonState();
       if (
@@ -5591,6 +5623,46 @@ export class GameSimulation {
     this.atmosphereScheduler.setForceRain?.(on);
     this.atmosphereState = this.atmosphereScheduler.getState();
     return this.atmosphereState?.rainIntensity || 0;
+  }
+
+  _useCoatCheck() {
+    const rainIntensity = this.atmosphereState?.rainIntensity || 0;
+    const result = applyCoatCheckAction(this.umbrella, { rainIntensity });
+    this.umbrella = result.state;
+    this.coatCheck?.update?.(this.time, {
+      holding: this.umbrella.holding,
+      raining: isRainingEnough(rainIntensity),
+    });
+    this.hud.pushToast(result.toast, result.ok ? 'success' : 'default', 2.4);
+    if (result.action === 'borrow') {
+      this.spawnPlayerBubble('One umbrella. I will bring it back dry.', 2.4);
+    } else if (result.action === 'return') {
+      this.spawnPlayerBubble('Madloba. Coat-check still has my name on it.', 2.2);
+    }
+  }
+
+  _tickUmbrella(isOutside) {
+    if (this.phase !== 'playing' && this.phase !== 'menu') return;
+    const rainIntensity = this.atmosphereState?.rainIntensity || 0;
+    const stepped = tickUmbrellaState(this.umbrella, {
+      rainIntensity,
+      outside: isOutside,
+      sheltered: isUnderRainShelter(this.playerPos.x, this.playerPos.z),
+    });
+    this.umbrella = stepped.state;
+    this.coatCheck?.update?.(this.time, {
+      holding: this.umbrella.holding,
+      raining: isRainingEnough(rainIntensity),
+    });
+    for (const ev of stepped.events) {
+      if (ev.kind !== 'drip') continue;
+      this.addRespect(-Math.abs(ev.respectDelta || 0));
+      this.hud.pushToast(ev.toast, 'warning', 2.8);
+      if (this.bouncer) {
+        this.bouncer.talkingTimer = 2.8;
+        this.spawnBubble(this.bouncer, 'Boris', BORIS_DRIP_LINE, 'bouncer', 3.2);
+      }
+    }
   }
 
   _syncProgression(force = false) {
