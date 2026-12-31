@@ -90,6 +90,14 @@ import {
   seaAirZoneLabel,
   stepRainIntensity,
 } from '../src/weather.js';
+import {
+  COAT_CHECK_WORLD,
+  DRIP_RESPECT_PENALTY,
+  applyCoatCheckAction,
+  coatCheckLabel,
+  createUmbrellaState,
+  tickUmbrellaState,
+} from '../src/umbrella.js';
 import * as THREE from 'three';
 import {
   CONFETTI_BOUNDS,
@@ -960,6 +968,39 @@ function checkAtmosphereAndMatchEvents() {
   assert.ok(upcoming.fixtureKey, 'fixture key required for betting');
   assert.equal(isMatchWatchWindow(MATCH_START_OFFSET_SEC + 40), true);
   console.log('[ok] Atmosphere cycle, Happy Hour discounts, Dinamo match lifecycle, and popup gating');
+}
+
+function checkCoatCheckUmbrella() {
+  const dry = applyCoatCheckAction(createUmbrellaState(), { rainIntensity: 0 });
+  assert.equal(dry.ok, false);
+  assert.equal(dry.action, 'idle');
+  const borrowed = applyCoatCheckAction(createUmbrellaState(), { rainIntensity: 1 });
+  assert.equal(borrowed.ok, true);
+  assert.equal(borrowed.state.holding, true);
+  const returned = applyCoatCheckAction(borrowed.state, { rainIntensity: 1 });
+  assert.equal(returned.action, 'return');
+  assert.equal(returned.state.holding, false);
+
+  let state = createUmbrellaState();
+  let step = tickUmbrellaState(state, { rainIntensity: 1, outside: true });
+  assert.equal(step.state.wet, true, 'uncovered rain walk should wet Valeko');
+  step = tickUmbrellaState(step.state, { rainIntensity: 1, outside: false });
+  assert.ok(step.events.some((e) => e.kind === 'drip' && e.respectDelta === -DRIP_RESPECT_PENALTY));
+  const again = tickUmbrellaState(step.state, { rainIntensity: 1, outside: false });
+  assert.equal(again.events.length, 0, 'Boris notices the drip once per entry');
+
+  state = createUmbrellaState();
+  state.holding = true;
+  step = tickUmbrellaState(state, { rainIntensity: 1, outside: true });
+  assert.equal(step.state.wet, false, 'holding the umbrella keeps Valeko dry');
+  step = tickUmbrellaState(step.state, { rainIntensity: 1, outside: false });
+  assert.equal(step.events.length, 0);
+
+  assert.equal(coatCheckLabel({ raining: true, holding: false }), 'Borrow coat-check umbrella');
+  assert.equal(coatCheckLabel({ raining: true, holding: true }), 'Return coat-check umbrella');
+  const doorDist = Math.hypot(COAT_CHECK_WORLD.x + 0.2, COAT_CHECK_WORLD.z - 5.25);
+  assert.ok(doorDist > 1.8, `coat-check must stay clear of the boulevard door, got ${doorDist}`);
+  console.log('[ok] coat-check umbrella borrow/return, rain wetness, and Boris drip notice');
 }
 
 function checkRainWeather() {
@@ -2802,6 +2843,7 @@ checkSpatialAudio();
 checkPartyFx();
 checkPhotoSave();
 checkAtmosphereAndMatchEvents();
+checkCoatCheckUmbrella();
 checkRainWeather();
 checkMatchWatchBetting();
 checkBoulevardStreet();

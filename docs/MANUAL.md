@@ -125,6 +125,7 @@ Rain is a weather layer on top of the 5-phase cycle. It multiplies the current p
 - **Benches:** wet benches give weaker relief (`-12%` Hangover) and a **Wet Bench** label/line.
 - Toasts announce rain start and stop, following the existing popup suppression. **Restart** resets weather, wet materials, and outdoor NPC positions.
 - Debug: `window.__pintaState().atmosphere.rainIntensity`; verify can force rain with `window.__pintaForceRain(true)` or `?rain=1`.
+- **Coat-check umbrella:** during rain, use the stand inside the boulevard door to borrow an umbrella. Holding it keeps Valeko dry outside. Walking back in soaked without it drips on the floor; Boris notices and Respect dips by `4`. Return the umbrella at the same stand.
 
 ### Watch the Match on the Bar TV
 During a live fixture or the short pre-kickoff window, walk to the **brick-wall TV** (east side of the pub, near x≈`3.4`) and press **`E`** — **Watch the Dinamo Match**.
