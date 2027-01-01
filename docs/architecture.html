@@ -263,7 +263,7 @@
       'coord-offset': '<strong>MODEL_FORWARD_OFFSET:</strong> Adds <code>+Math.PI</code> to GLB root meshes so <code>+Z</code>-exported characters face <code>-Z</code> at sim <code>yaw = 0</code>.',
       'st-title': '<strong>title:</strong> Boots assets via <code>loading.js</code> weighted task progress overlay, then runs front-3/4 orbit until <code>#play-btn</code>, <code>Enter</code>, or <code>Space</code>.',
       'st-playing': '<strong>playing:</strong> Full movement, buzz/crawl (50%), hangover decay (3× faster outdoors), NPC patrol/rounds, bouncer AI, spatial audio, day cycle, and multiplayer ~12 Hz sync.',
-      'st-menu': '<strong>menu / vip / photo:</strong> Bartender, jukebox/cliamp queue, NPCs, booths (#1/#2/#3), TBC ATM, flight board. <code>P</code> toggles HUD-free Photo Mode; VIP pill opens wardrobe &amp; leaderboard.',
+      'st-menu': '<strong>menu / vip / photo:</strong> Bartender, jukebox/cliamp queue, NPCs, booths (#1/#2/#3), TBC ATM, west-wall WC, flight board. <code>P</code> toggles HUD-free Photo Mode; VIP pill opens wardrobe &amp; leaderboard.',
       'st-mini': '<strong>minigames / karaoke / supra:</strong> Modal/rhythm modes using Darts, Beer Pong, Arm-Wrestle, Pour Shift, Pub Nardi, Karaoke (jukebox corner), and Georgian Supra (45₾ Tamada mode at west booths).',
       'st-paused': '<strong>paused:</strong> Triggered by <code>Esc</code> while playing; freezes input, clears blocking, preserves seating/bar dance, shows cash/respect/buzz/stars snapshot.',
       'st-wasting': '<strong>wasting → wasted / ko:</strong> Triggered at <code>100%</code> Buzz or <code>0</code> HP in brawl. Runs <code>1.65s</code> slow-mo ragdoll collapse, then lets player Wake Up on Batumi Boulevard (with hangover) or restart.',
@@ -276,7 +276,7 @@
     };
 
     const MODULES = [
-      { name: 'gameplay.js', lines: 5121, cat: 'core', desc: 'GameSimulation loop, input, collisions, NPC AI, booth/bar actions, Supra, rounds.' },
+      { name: 'gameplay.js', lines: 5944, cat: 'core', desc: 'GameSimulation loop, input, collisions, NPC AI, booth/bar actions, Supra, rounds.' },
       { name: 'assets.js', lines: 1090, cat: 'core', desc: 'normalizeLayout, GLB loaders with procedural fallbacks, shadows, lights.' },
       { name: 'hud.js', lines: 878, cat: 'core', desc: 'DOM HUD, radar canvas, menus, toasts, VIP panel, speech bubbles.' },
       { name: 'main.js', lines: 581, cat: 'core', desc: 'Renderer boot, loading overlay, wiring, read-only __pintaState/__pintaInfo hooks.' },
@@ -294,6 +294,7 @@
       { name: 'boulevard_street.js', lines: 361, cat: 'world', desc: 'Expanded promenade bounds, Khinkali/Shawarma stand, stray dog AI.' },
       { name: 'booth_tables.js', lines: 270, cat: 'world', desc: 'Booth #1/#3 quiet-sit, coat-check parked drink, leftover pint.' },
       { name: 'atm.js', lines: 219, cat: 'world', desc: 'Northwest TBC Bank ATM (300₾ starting card, 20/50/100₾ withdrawals).' },
+      { name: 'washroom.js', lines: 341, cat: 'world', desc: 'West-wall WC door: cold-water splash, mirror check, graffiti, breath/Boris knock.' },
       { name: 'bar_stools.js', lines: 105, cat: 'world', desc: '4 bar stool seats and bar-top counter dance clamping.' },
       { name: 'hero_booth.js', lines: 51, cat: 'world', desc: 'Hero Booth #2 prompt and seated Alexey reach helpers.' },
       { name: 'minigames.js', lines: 2884, cat: 'games', desc: 'Darts, Beer Pong, Arm-Wrestle, Pour Shift, and Pub Nardi overlays.' },

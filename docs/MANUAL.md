@@ -24,7 +24,7 @@ You play as **Valeko** during an evening out at Pinta Bar in Batumi, Georgia.
 | `Q` / `C` | Rotate camera left / right |
 | Mouse drag | Orbit camera |
 | Double-click canvas | Toggle Pointer Lock camera |
-| `E` | Interact (order, talk, sit/stand, bar stool, bar dance, ATM, mini-games, doors, benches) / close active menu |
+| `E` | Interact (order, talk, sit/stand, bar stool, bar dance, ATM, WC, mini-games, doors, benches) / close active menu |
 | `F` or `Space` | Take a sip of the held drink |
 | `G` | Punch (right cross with hit-stop & knockback; disabled while seated or crawling) |
 | `H` | Wave & drop a toast bubble |
@@ -146,6 +146,14 @@ Walk up to the main bar and press `E` for **Bar • Order, Sit & Dance**.
 
 ### TBC Bank ATM
 A blue **TBC Bank** cash machine stands in the northwest corner, left of the bar. Press `E` to check the card balance or withdraw `20₾` / `50₾` / `100₾`. The card starts with `300₾` each night and resets on restart. Radar marks it with a cyan `₾`.
+
+### WC / Washroom (`washroom.js`)
+A compact **WC • ტუალეტი** door sits on the west wall between the TBC ATM and Booth #1. Press `E` for **Washroom Break**:
+- **Splash Cold Water:** free `-18%` Buzz, `-18%` Hangover, `+10` HP, then a cooldown. Borjomi & khachapuri (`6₾`, `-65%` Hangover, `+35` HP) stays the stronger sober-up.
+- **Mirror Check:** front-facing close-up camera on Valeko. **Open VIP Wardrobe** jumps to the existing VIP cosmetics panel.
+- **Read Wall Graffiti:** rotating Georgian / Russian / English pub one-liners. First read grants Respect.
+- **Catch Your Breath:** small Buzz drop when trouble is low, then a `20s` cooldown so it cannot be mashed. At `2★+`, Boris knocks, tells you to come out, and adds a little heat.
+Radar marks the door with a mint `WC`. Pause, `WASTED` / `KO'D` / `BUSTED`, and Restart clear the splash cooldown and mirror camera.
 
 ### Booth #2 Tasting Flight Board
 Walk up to Hero Booth #2 and press `E` for **Booth #2 • Flight, Alexey & Seats**. The table menu keeps flight drinks, Alexey, and sitting reachable even though the seat markers sit in the aisle.

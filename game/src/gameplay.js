@@ -56,6 +56,22 @@ import {
 import { getBenchWeather, seaAirZoneLabel } from './weather.js';
 import { ATM_START_BALANCE, ATM_WITHDRAWALS, applyAtmWithdraw } from './atm.js';
 import {
+  MIRROR_DURATION_SEC,
+  BREATH_COOLDOWN_SEC,
+  MIRROR_FACE_YAW,
+  WASHROOM_INTERACTABLE,
+  applyColdSplash,
+  applyGraffitiRead,
+  createWashroomState,
+  evaluateBreath,
+  resetWashroomState,
+  rememberWashroomCamera,
+  splashCooldownRemaining,
+  tickWashroomMirror,
+  washroomMirrorHeadY,
+  washroomSnapshot,
+} from './washroom.js';
+import {
   HERO_BOOTH_ID,
   HERO_PHOTO_SEAT_ID,
   HERO_SIDE_SEAT_ID,
@@ -140,6 +156,7 @@ export class GameSimulation {
     karaokeProp = null,
     karaoke = null,
     atm = null,
+    washroom = null,
     boulevard = null,
     minigames = null,
     npcProps = null,
@@ -156,6 +173,7 @@ export class GameSimulation {
     photoBooth = null,
     progression = null,
     cosmetics = null,
+    onOpenVip = null,
   }) {
     this.layout = layout;
     this.player = player; // { root, handSocket, height, anim, isFallback, modelOffset }
@@ -164,6 +182,9 @@ export class GameSimulation {
     this.karaokeProp = karaokeProp;
     this.karaoke = karaoke;
     this.atm = atm;
+    this.washroom = washroom;
+    this.washroomState = createWashroomState();
+    this.onOpenVip = onOpenVip;
     this.boulevard = boulevard;
     this.minigames = minigames;
     this.npcProps = npcProps;
@@ -398,6 +419,7 @@ export class GameSimulation {
         x: Number(n.pos.x.toFixed(2)),
         z: Number(n.pos.z.toFixed(2)),
       })),
+      washroom: washroomSnapshot(this.washroomState, this.time),
     };
   }
 
@@ -477,6 +499,7 @@ export class GameSimulation {
     this.photoBooth?.clearWall();
     this.bouncerChasing = false;
     this.focusOverride = null;
+    this._resetWashroom({ keepFirstRead: false, restoreCamera: false });
     this.atmosphereState = this.atmosphereScheduler.reset();
     this.boulevard?.reset?.();
     this._refundAndClearMatchWatch();
@@ -550,6 +573,7 @@ export class GameSimulation {
     this.karaoke?.close();
     this.keys.clear();
     this.setBlocking(false);
+    this._resetWashroom({ keepFirstRead: true, resetCooldown: true });
     this.phase = 'paused';
     this.hud.setPhase('paused', {
       cash: this.cash,
@@ -1044,6 +1068,7 @@ export class GameSimulation {
     this.focusOverride = null;
     this.phase = 'playing';
     this.hud.setPhase('playing');
+    this._washroomMenuOpen = false;
     this.sound.playUiTick();
   }
 
@@ -1497,6 +1522,7 @@ export class GameSimulation {
     }
     this.partyFx?.reset({ clearPhoto: true });
     this.hud.setPhotoMode(false);
+    this._resetWashroom({ keepFirstRead: false, restoreCamera: false });
     this.phase = 'wasting';
     this.sound.playEndDrop('wasted');
     this.hud.setPhase('wasting');
@@ -1536,6 +1562,7 @@ export class GameSimulation {
     this.cameraYaw = this.boulevard.wakeYaw;
     this.cameraPitch = 0.06;
     this.focusOverride = null;
+    this._resetWashroom({ keepFirstRead: false, restoreCamera: false });
     this.bubbles = [];
     this._refundAndClearMatchWatch();
     this.phase = 'playing';
@@ -1566,6 +1593,7 @@ export class GameSimulation {
     }
     this.partyFx?.reset({ clearPhoto: true });
     this.hud.setPhotoMode(false);
+    this._resetWashroom({ keepFirstRead: false, restoreCamera: false });
     this.phase = kind;
     this.keys.clear();
     this.sound.playEndDrop(kind);
@@ -1905,6 +1933,18 @@ export class GameSimulation {
       }
     }
 
+    // West-wall WC door between the ATM and Booth #1
+    for (const item of this.washroom?.interactables || []) {
+      const dx = this.playerPos.x - item.pos[0];
+      const dz = this.playerPos.z - item.pos[2];
+      const d = Math.hypot(dx, dz);
+      const r = item.radius || WASHROOM_INTERACTABLE.radius;
+      if (d <= r && d < bestDist) {
+        best = { ...item, dist: d };
+        bestDist = d;
+      }
+    }
+
     // Bar mini-game prop interactables (Dartboard & Beer Pong table)
     for (const item of this.barProps?.interactables || []) {
       const dx = this.playerPos.x - item.pos[0];
@@ -2109,6 +2149,8 @@ export class GameSimulation {
       this._openKaraoke();
     } else if (p.type === 'atm') {
       this._openAtmMenu();
+    } else if (p.type === 'washroom') {
+      this._openWashroomMenu();
     } else if (p.type === 'seat') {
       const seat = this._getSeat(p.seatId);
       if (seat) this.sitInSeat(seat);
@@ -2323,6 +2365,198 @@ export class GameSimulation {
       options,
       cash: this.cash,
     });
+  }
+
+  _resetWashroom({ keepFirstRead = false, restoreCamera = true } = {}) {
+    const wasMirroring = (this.washroomState?.mirrorTimer || 0) > 0;
+    this.washroomState = resetWashroomState(this.washroomState, { keepFirstRead });
+    if (restoreCamera && wasMirroring) this._restoreWashroomCamera();
+    else this._washroomPrevCam = null;
+  }
+
+  _restoreWashroomCamera() {
+    if (!this._washroomPrevCam) return;
+    this.cameraYaw = this._washroomPrevCam.yaw;
+    this.cameraPitch = this._washroomPrevCam.pitch;
+    this._washroomPrevCam = null;
+  }
+
+  _openWashroomMenu() {
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    this._washroomMenuOpen = true;
+    this.focusOverride = new THREE.Vector3(WASHROOM_INTERACTABLE.pos[0], 1.22, WASHROOM_INTERACTABLE.pos[2]);
+    const remaining = splashCooldownRemaining(this.washroomState.lastSplashAt, this.time);
+    const splashReady = remaining <= 0;
+    const breathRemaining = splashCooldownRemaining(
+      this.washroomState.lastBreathAt,
+      this.time,
+      BREATH_COOLDOWN_SEC
+    );
+    this._washroomSplashWasCooling = !splashReady;
+    this._washroomBreathWasCooling = breathRemaining > 0 && this.heat < 2;
+    const options = [
+      {
+        title: 'Splash Cold Water',
+        subtitle: splashReady
+          ? 'Free -18% Buzz, -18% Hangover, +10 HP • weaker than Borjomi'
+          : `Tap still running cold • ${remaining.toFixed(0)}s cooldown`,
+        swatch: '#8fd5ff',
+        badge: splashReady ? 'FREE' : `${Math.ceil(remaining)}s`,
+        disabled: !splashReady,
+        onSelect: () => this._washroomSplash(),
+      },
+      {
+        title: 'Mirror Check',
+        subtitle: 'Front-facing close-up of Valeko • jump to VIP Wardrobe',
+        badge: 'LOOK',
+        onSelect: () => this._washroomMirror(),
+      },
+      {
+        title: 'Open VIP Wardrobe',
+        subtitle: 'Jump straight to cosmetics from the cracked mirror',
+        badge: 'VIP',
+        onSelect: () => {
+          this.closeMenu();
+          this._washroomOpenVip();
+        },
+      },
+      {
+        title: 'Read Wall Graffiti',
+        subtitle: this.washroomState.firstReadRewarded
+          ? 'Another Batumi WC one-liner'
+          : 'First read grants Respect',
+        badge: 'READ',
+        onSelect: () => this._washroomGraffiti(),
+      },
+      {
+        title: 'Catch Your Breath',
+        subtitle:
+          this.heat >= 2
+            ? 'High trouble — Boris may knock'
+            : breathRemaining > 0
+              ? `Still settling • ${Math.ceil(breathRemaining)}s`
+              : 'Brief calm pause • small Buzz drop',
+        badge: breathRemaining > 0 && this.heat < 2 ? `${Math.ceil(breathRemaining)}s` : 'CALM',
+        disabled: breathRemaining > 0 && this.heat < 2,
+        onSelect: () => this._washroomBreath(),
+      },
+    ];
+    this.hud.openMenu({
+      kicker: 'WEST WALL • WC • ტუალეტი',
+      title: 'Washroom Break',
+      quote: 'Cold tap, cracked mirror, and graffiti older than the jukebox.',
+      options,
+      cash: this.cash,
+    });
+  }
+
+  _refreshWashroomMenuIfNeeded() {
+    if (!this._washroomMenuOpen || this.phase !== 'menu' || !this.washroomState) return;
+    const splashReady = splashCooldownRemaining(this.washroomState.lastSplashAt, this.time) <= 0;
+    const breathReady =
+      this.heat >= 2 ||
+      splashCooldownRemaining(this.washroomState.lastBreathAt, this.time, BREATH_COOLDOWN_SEC) <= 0;
+    if ((this._washroomSplashWasCooling && splashReady) || (this._washroomBreathWasCooling && breathReady)) {
+      this._openWashroomMenu();
+    }
+  }
+
+  _washroomSplash() {
+    const hp = this.brawl ? this.brawl.getState().health : 100;
+    const maxHp = this.brawl ? this.brawl.getState().maxHealth : 100;
+    const result = applyColdSplash({
+      buzz: this.buzz,
+      hangover: this.hangover,
+      hp,
+      maxHp,
+      lastSplashAt: this.washroomState.lastSplashAt,
+      now: this.time,
+    });
+    if (!result.ok) {
+      this.hud.pushToast(`COLD TAP COOLDOWN • ${Math.ceil(result.remaining)}s`, 'warning', 2.2);
+      this.closeMenu();
+      return;
+    }
+    this.buzz = result.buzz;
+    this.hangover = result.hangover;
+    this.washroomState.lastSplashAt = result.lastSplashAt;
+    this.brawl?.heal(result.hpDelta);
+    this.sound.playGulp();
+    this.hud.pushToast('COLD WATER SPLASH • -18% BUZZ • -18% HANGOVER • +10 HP', 'success', 2.8);
+    this.spawnPlayerBubble('Freezing tap water. Still better than last night.', 2.8);
+    this.closeMenu();
+  }
+
+  _washroomMirror() {
+    this.closeMenu();
+    this.standUp(true);
+    this._washroomPrevCam = rememberWashroomCamera(
+      this._washroomPrevCam,
+      this.cameraYaw,
+      this.cameraPitch,
+      (this.washroomState?.mirrorTimer || 0) > 0
+    );
+    this.playerYaw = MIRROR_FACE_YAW;
+    this.cameraYaw = MIRROR_FACE_YAW;
+    this.washroomState.mirrorTimer = MIRROR_DURATION_SEC;
+    this.hud.pushToast('MIRROR CHECK • LOOKING SHARP?', 'default', 2.2);
+    this.spawnPlayerBubble('Sunglasses straight. Papakha optional.', 2.4);
+  }
+
+  _washroomOpenVip() {
+    this.washroomState.mirrorTimer = 0;
+    this._restoreWashroomCamera();
+    this.onOpenVip?.();
+  }
+
+  _washroomGraffiti() {
+    const result = applyGraffitiRead(this.washroomState);
+    this.washroomState.graffitiIndex = result.graffitiIndex;
+    this.washroomState.graffitiReads = result.graffitiReads;
+    this.washroomState.firstReadRewarded = result.firstReadRewarded;
+    this.washroomState.lastGraffiti = result.line.text;
+    if (result.respectDelta > 0) this.addRespect(result.respectDelta);
+    this.hud.pushToast(
+      result.respectDelta > 0
+        ? `WC GRAFFITI • +${result.respectDelta} RESPECT`
+        : 'WC GRAFFITI',
+      result.respectDelta > 0 ? 'legend' : 'default',
+      3.2
+    );
+    this.spawnPlayerBubble(result.line.text, 3.6);
+    this.closeMenu();
+  }
+
+  _washroomBreath() {
+    const result = evaluateBreath({
+      heat: this.heat,
+      lastBreathAt: this.washroomState.lastBreathAt,
+      now: this.time,
+    });
+    this.washroomState.lastBreath = result.kind;
+    if (result.kind === 'cooldown') {
+      this.hud.pushToast(`STILL CATCHING YOUR BREATH • ${Math.ceil(result.cooldown)}s`, 'default', 2.0);
+      this.closeMenu();
+      return;
+    }
+    if (result.kind === 'calm') this.washroomState.lastBreathAt = result.lastBreathAt;
+    if (result.kind === 'boris_knock') {
+      this.addHeat(result.heatDelta);
+      if (this.bouncer) {
+        this.bouncer.talkingTimer = 2.8;
+        this.spawnBubble(this.bouncer, 'Boris', result.borisLine, 'bouncer', 3.2);
+      }
+      this.hud.pushToast('BORIS KNOCKS • COME OUT OF THE WC', 'danger', 2.8);
+      this.spawnPlayerBubble('Okay, okay — coming out!', 2.4);
+      this.playerPos.x = Math.min(-5.85, this.playerPos.x + 0.55);
+      this.closeMenu();
+      return;
+    }
+    this.buzz = Math.max(0, this.buzz + result.buzzDelta);
+    this.hud.pushToast('CAUGHT YOUR BREATH • -8% BUZZ', 'success', 2.4);
+    this.spawnPlayerBubble('Quiet corner. Heart slows down.', 2.6);
+    this.closeMenu();
   }
 
   _openAtmMenu() {
@@ -4638,6 +4872,7 @@ export class GameSimulation {
       this.barProps?.update(this.time, this.playerPos);
       this.karaokeProp?.update(this.time, this.playerPos, this.sound?.beatEnergy || 0, dt);
       this.atm?.update(this.time, this.playerPos);
+      this.washroom?.update(this.time, this.playerPos);
       const wastingOutside = this.boulevard ? this.boulevard.isOutside(this.playerPos) : false;
       this.boulevard?.update(this.time, wastingOutside, this.hangover / 100, this.atmosphereState);
       this._updateSpatialAudio(dt, wastingOutside);
@@ -4711,6 +4946,12 @@ export class GameSimulation {
     this.barProps?.update(this.time, this.playerPos);
     this.karaokeProp?.update(this.time, this.playerPos, this.sound?.beatEnergy || 0, dt);
     this.atm?.update(this.time, this.playerPos);
+    this.washroom?.update(this.time, this.playerPos);
+    this._refreshWashroomMenuIfNeeded();
+    if (this.washroomState?.mirrorTimer > 0) {
+      this.washroomState.mirrorTimer = tickWashroomMirror(this.washroomState.mirrorTimer, dt);
+      if (this.washroomState.mirrorTimer <= 0) this._restoreWashroomCamera();
+    }
     this.boothSeating?.update(this.time, this.playerPos, this.seatedSeat?.id || null);
     this.boothTables?.update(this.time, this.playerPos, this.boothTables.state);
     const isOutside = this.boulevard ? this.boulevard.isOutside(this.playerPos) : false;
@@ -4892,7 +5133,7 @@ export class GameSimulation {
 
     // Movement input relative to camera yaw (keyboard + mobile touch joystick)
     const { inFwd, inRight, moving: rawMoving, sprinting } = this._getCombinedMoveInput();
-    const moving = !this.seatedSeat && rawMoving;
+    const moving = !this.seatedSeat && rawMoving && !(this.washroomState?.mirrorTimer > 0);
     const drunkNorm = Math.min(1, this.buzz / 100);
     const bsNow = this.brawl ? this.brawl.getState() : null;
 
@@ -5504,6 +5745,27 @@ export class GameSimulation {
         this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 7.5));
         this.camera.updateProjectionMatrix();
       }
+    }
+
+    if ((this.washroomState?.mirrorTimer || 0) > 0) {
+      const headY = washroomMirrorHeadY({
+        height: this.player.height,
+        isCrawling: this.isCrawling,
+        crawlPoseBlend: this.crawlPoseBlend,
+      });
+      const fwdX = -Math.sin(this.playerYaw);
+      const fwdZ = -Math.cos(this.playerYaw);
+      const desired = new THREE.Vector3(
+        this.playerPos.x + fwdX * 1.12,
+        headY + 0.04,
+        this.playerPos.z + fwdZ * 1.12
+      );
+      const lookPos = new THREE.Vector3(this.playerPos.x, headY, this.playerPos.z);
+      const smooth = Math.min(1, dt * 7.2);
+      this.camera.position.lerp(desired, smooth);
+      this.camera.up.set(0, 1, 0);
+      this.camera.lookAt(lookPos);
+      return;
     }
 
     // Photo-angle camera override when sitting in a booth (especially Hero Booth #2!)

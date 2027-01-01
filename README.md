@@ -20,6 +20,7 @@ A GTA-inspired 3D bar hangout game set in Batumi, Georgia, built with **Blender*
 - **Evening Cycle & Rain Nights**: A 9-minute sunset-to-sunrise loop, plus optional Batumi rain that wets the boulevard, streaks the east windows, and sends Johnson and the stray dog to shelter.
 - **Signature Props in Hands**: Igor carries a craft beer bottle, Alexey holds an Adjarian khachapuri board with a tasting shot, Mikhail `'grold'` carries a cocktail shaker and bar towel, Lena carries a Georgian **Chacha serving tray**, and Boris carries a security flashlight. Bystanders swap to `REC ●` phones during brawls.
 - **Booth Seating**: Sit down with **`E`** at the west booths (including Hero Booth #2 with a photo-angle camera overlooking the tasting flight) and sip drinks while seated. Booth #1 is the regulars’ table (table service, napkin/coasters, quiet sit, pub nardi). Booth #3 is the door table (people-watch, leftover pint, friend invite, coat-check drink, table toast).
+- **WC / Washroom Break**: A west-wall **WC • ტუალეტი** door between the TBC ATM and Booth #1. Press `E` to splash cold water (free, weaker than Borjomi, on cooldown), check the mirror, read rotating graffiti, or catch your breath — Boris knocks if you hide there at 2★+.
 - **Georgian Wine List**: Mikhail `'grold'` pours **Saperavi** (`16₾`), **Rkatsiteli** (`14₾`), and a small **House Pour** (`7₾`) at the bar or over booth table service, in a stemmed glass that drains with every sip.
 - **Chacha Rounds & Bar Parties**: Lena roams the bar offering Chacha shots (`10₾`) and rounds (`35₾`). Ordering a whole-bar round (from Lena or Mikhail `'grold'`) gathers everyone around Valeko to toast, drink, and dance to the beat.
 - **Mini-Games & Pour Shift**: Play **Darts**, **Beer Pong**, **Arm-Wrestling**, and Booth #1 **Pub Nardi** for `₾` bets, or work a pour shift behind the bar with Mikhail `'grold'` when you run low on cash.
@@ -34,7 +35,7 @@ A GTA-inspired 3D bar hangout game set in Batumi, Georgia, built with **Blender*
 | --- | --- |
 | `WASD` / Left Joystick | Walk (`Shift` or outer ring to sprint) |
 | `Q` / `C` / Mouse or Touch Drag | Orbit camera |
-| `E` | Interact, order, sit/stand in booths, Chacha & jukebox |
+| `E` | Interact, order, sit/stand in booths, ATM, WC, Chacha & jukebox |
 | `F` / `Space` | Drink / sip held beverage |
 | `G` | Punch |
 | `V` | Tap while moving to dodge, hold to block |

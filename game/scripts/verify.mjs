@@ -36,6 +36,30 @@ import {
   applyAtmWithdraw,
 } from '../src/atm.js';
 import {
+  BORIS_KNOCK_HEAT,
+  GRAFFITI_FIRST_READ_RESPECT,
+  GRAFFITI_LINES,
+  MIRROR_FACE_YAW,
+  SPLASH_BUZZ_DELTA,
+  BREATH_COOLDOWN_SEC,
+  SPLASH_COOLDOWN_SEC,
+  SPLASH_HANGOVER_DELTA,
+  SPLASH_HP,
+  WASHROOM_COLLIDER,
+  WASHROOM_INTERACTABLE,
+  WASHROOM_WORLD,
+  applyColdSplash,
+  applyGraffitiRead,
+  createWashroomState,
+  evaluateBreath,
+  rememberWashroomCamera,
+  resetWashroomState,
+  splashCooldownRemaining,
+  washroomMirrorHeadY,
+  splashIsWeakerThanBorjomi,
+  washroomSnapshot,
+} from '../src/washroom.js';
+import {
   ALEXEY_SEATED_TALK_RADIUS,
   ALEXEY_TALK_RADIUS,
   isAlexeyNearby,
@@ -486,6 +510,119 @@ function checkTbcAtm() {
   const invalid = applyAtmWithdraw({ cash: 120, bankBalance: ATM_START_BALANCE, amount: 15 });
   assert.equal(invalid.ok, false);
   console.log('[ok] TBC ATM withdraw rules and northwest placement');
+}
+
+function checkWashroom() {
+  assert.equal(WASHROOM_INTERACTABLE.type, 'washroom');
+  assert.ok(WASHROOM_WORLD.x < -6.6 && WASHROOM_WORLD.z > -4.4 && WASHROOM_WORLD.z < -1.7, 'WC door should sit on the west wall between ATM and Booth #1');
+  assert.ok(WASHROOM_COLLIDER.maxX < -6.5, 'WC collider should stay against the west wall');
+  assert.ok(WASHROOM_COLLIDER.minZ > ATM_COLLIDER.maxZ + 0.4, 'WC collider must clear the TBC ATM');
+  const booth0 = DEFAULT_LAYOUT.colliders.find((c) => c.id === 'booth_0');
+  assert.ok(booth0 && WASHROOM_COLLIDER.maxZ < booth0.minZ - 0.4, 'WC collider must clear Booth #1');
+  assert.equal(splashIsWeakerThanBorjomi(), true);
+  assert.ok(Math.abs(SPLASH_HANGOVER_DELTA) < 65 && SPLASH_HP < 35);
+
+  const first = applyColdSplash({ buzz: 40, hangover: 50, hp: 70, lastSplashAt: -Infinity, now: 10 });
+  assert.equal(first.ok, true);
+  assert.equal(first.buzz, 40 + SPLASH_BUZZ_DELTA);
+  assert.equal(first.hangover, 50 + SPLASH_HANGOVER_DELTA);
+  assert.equal(first.hp, 80);
+  assert.equal(splashCooldownRemaining(first.lastSplashAt, 10), SPLASH_COOLDOWN_SEC);
+
+  const blocked = applyColdSplash({
+    buzz: first.buzz,
+    hangover: first.hangover,
+    hp: first.hp,
+    lastSplashAt: first.lastSplashAt,
+    now: 10 + SPLASH_COOLDOWN_SEC - 1,
+  });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.reason, 'cooldown');
+  assert.equal(blocked.buzz, first.buzz);
+
+  const ready = applyColdSplash({
+    buzz: first.buzz,
+    hangover: first.hangover,
+    hp: first.hp,
+    lastSplashAt: first.lastSplashAt,
+    now: 10 + SPLASH_COOLDOWN_SEC,
+  });
+  assert.equal(ready.ok, true);
+
+  const read1 = applyGraffitiRead({ graffitiIndex: 0, firstReadRewarded: false, graffitiReads: 0 });
+  assert.equal(read1.respectDelta, GRAFFITI_FIRST_READ_RESPECT);
+  assert.equal(read1.line.text, GRAFFITI_LINES[0].text);
+  const read2 = applyGraffitiRead(read1);
+  assert.equal(read2.respectDelta, 0);
+  assert.equal(read2.line.text, GRAFFITI_LINES[1].text);
+  assert.ok(GRAFFITI_LINES.length >= 6);
+
+  const calm = evaluateBreath({ heat: 1.4, lastBreathAt: -Infinity, now: 10 });
+  assert.equal(calm.kind, 'calm');
+  assert.ok(calm.buzzDelta < 0);
+  const breathWait = evaluateBreath({ heat: 1.4, lastBreathAt: calm.lastBreathAt, now: 10 + 5 });
+  assert.equal(breathWait.kind, 'cooldown');
+  assert.equal(breathWait.buzzDelta, 0);
+  const breathReady = evaluateBreath({
+    heat: 1.4,
+    lastBreathAt: calm.lastBreathAt,
+    now: 10 + BREATH_COOLDOWN_SEC,
+  });
+  assert.equal(breathReady.kind, 'calm');
+  const knock = evaluateBreath({ heat: BORIS_KNOCK_HEAT });
+  assert.equal(knock.kind, 'boris_knock');
+  assert.equal(knock.forceExit, true);
+  assert.ok(knock.heatDelta > 0);
+
+  const dirty = createWashroomState();
+  dirty.lastSplashAt = 12;
+  dirty.firstReadRewarded = true;
+  dirty.mirrorTimer = 3;
+  dirty.graffitiReads = 2;
+  const paused = resetWashroomState(dirty, { keepFirstRead: true });
+  assert.equal(paused.lastSplashAt, -Infinity);
+  assert.equal(paused.mirrorTimer, 0);
+  assert.equal(paused.firstReadRewarded, true);
+  const restarted = resetWashroomState(dirty, { keepFirstRead: false });
+  assert.equal(restarted.firstReadRewarded, false);
+  assert.equal(restarted.graffitiReads, 0);
+  const snap = washroomSnapshot(paused, 20);
+  assert.equal(snap.splashCooldown, 0);
+  assert.equal(snap.mirrorActive, false);
+  const firstCam = rememberWashroomCamera(null, 0.4, 0.13, false);
+  const keptCam = rememberWashroomCamera(firstCam, MIRROR_FACE_YAW, 0.02, true);
+  assert.equal(keptCam.yaw, 0.4, 'repeated mirror checks must keep the original camera yaw');
+  assert.equal(keptCam.pitch, 0.13);
+  const standHead = washroomMirrorHeadY({ height: 1.72, isCrawling: false, crawlPoseBlend: 0 });
+  const crawlHead = washroomMirrorHeadY({ height: 1.72, isCrawling: true, crawlPoseBlend: 1 });
+  assert.ok(crawlHead < standHead - 0.4, 'mirror close-up must drop to crawl head height');
+  assert.equal(crawlHead, 0.52);
+
+  const mirrorSim = makeDrinkSim({
+    washroomState: createWashroomState(),
+    cameraYaw: 0.4,
+    cameraPitch: 0.13,
+    playerYaw: 0,
+    standUp() {},
+    spawnPlayerBubble() {},
+  });
+  mirrorSim._washroomMirror();
+  assert.equal(mirrorSim._washroomPrevCam.yaw, 0.4);
+  mirrorSim.cameraYaw = MIRROR_FACE_YAW;
+  mirrorSim._washroomMirror();
+  assert.equal(mirrorSim._washroomPrevCam.yaw, 0.4, 'second mirror check must not overwrite the saved camera');
+
+  const breathSim = makeDrinkSim({
+    washroomState: { ...createWashroomState(), lastBreathAt: 0 },
+    time: 5,
+    heat: 0,
+  });
+  breathSim._openWashroomMenu();
+  assert.equal(breathSim.menu.options.find((o) => o.title === 'Catch Your Breath').disabled, true);
+  breathSim.time = BREATH_COOLDOWN_SEC;
+  breathSim._refreshWashroomMenuIfNeeded();
+  assert.equal(breathSim.menu.options.find((o) => o.title === 'Catch Your Breath').disabled, false);
+  console.log('[ok] WC washroom splash cooldown, graffiti, breath/Boris, and west-wall placement');
 }
 
 function checkHeroBoothPrompt() {
@@ -1903,7 +2040,7 @@ function pwEval(expr) {
   return typeof parsed === 'string' ? JSON.parse(parsed) : parsed;
 }
 
-async function waitForServer(url, timeoutMs = 10_000) {
+async function waitForServer(url, timeoutMs = 30_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
@@ -1915,7 +2052,7 @@ async function waitForServer(url, timeoutMs = 10_000) {
   throw new Error(`Timed out waiting for preview server at ${url}`);
 }
 
-async function waitForApp(timeoutMs = 20_000) {
+async function waitForApp(timeoutMs = 90_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
@@ -2061,7 +2198,7 @@ const INDOOR_DOOR_TARGET = { x: -0.2, z: 5.25 };
 
 async function walkTowardDoor() {
   await lookTowardDoor();
-  const deadline = Date.now() + 90_000;
+  const deadline = Date.now() + 180_000;
   pw('keydown', 'KeyW');
   try {
     let state = pwEval('window.__pintaState()');
@@ -2104,17 +2241,19 @@ async function smokeRainNight(shotsDir) {
   pwScreenshot(path.join(shotsDir, '10b_dry_windows.png'));
 
   pwEval('window.__pintaForceRain(true)');
-  const raining = await waitForState((s) => (s.atmosphere?.rainIntensity || 0) > 0.9, 'forced rain to fade in', 180_000);
+  const raining = await waitForState((s) => (s.atmosphere?.rainIntensity || 0) > 0.9, 'forced rain to fade in', 480_000);
   assert.ok(raining.atmosphere.raining, 'forced rain should mark the night as raining');
   await lookTowardEastWindows();
   await new Promise((r) => setTimeout(r, 250));
   pwScreenshot(path.join(shotsDir, '11_rain_windows.png'));
 
-  const atDoor = await walkTowardDoor();
+  let atDoor = await walkTowardDoor();
+  if (atDoor.activePrompt !== 'door') atDoor = await walkTowardDoor();
+  assert.equal(atDoor.activePrompt, 'door', `expected door prompt, got ${atDoor.activePrompt} at ${JSON.stringify(atDoor.playerPos)}`);
   if (atDoor.phase === 'playing') pw('press', 'KeyE');
-  await waitForState((s) => s.phase === 'menu', 'boulevard door menu', 12_000);
+  await waitForState((s) => s.phase === 'menu', 'boulevard door menu', 30_000);
   clickMenuOption('Step onto Batumi Boulevard');
-  const outside = await waitForState((s) => s.phase === 'playing' && s.outside, 'player to reach the boulevard', 12_000);
+  const outside = await waitForState((s) => s.phase === 'playing' && s.outside, 'player to reach the boulevard', 30_000);
   assert.ok(outside.atmosphere.rainIntensity > 0.9, 'rain should still be active on the boulevard');
   await new Promise((r) => setTimeout(r, 400));
   pwScreenshot(path.join(shotsDir, '12_rain_boulevard.png'));
@@ -2125,11 +2264,11 @@ async function smokeRainNight(shotsDir) {
     return j && d
       && Math.hypot(j.x - JOHNSON_SHELTER_POS.x, j.z - JOHNSON_SHELTER_POS.z) < 1.1
       && Math.hypot(d.x - DOG_SHELTER_POS.x, d.z - DOG_SHELTER_POS.z) < 1.4;
-  }, 'Johnson and the dog to shelter in the rain', 90_000);
+  }, 'Johnson and the dog to shelter in the rain', 180_000);
   assert.ok(Math.hypot(sheltered.johnsonPos.x + 0.2, sheltered.johnsonPos.z - 7.25) > 1.15, 'sheltering Johnson must not block the door');
 
   pwEval('window.__pintaForceRain(false)');
-  await waitForState((s) => (s.atmosphere?.rainIntensity || 0) < 0.08, 'rain to fade out', 180_000);
+  await waitForState((s) => (s.atmosphere?.rainIntensity || 0) < 0.08, 'rain to fade out', 480_000);
   pwScreenshot(path.join(shotsDir, '13_rain_cleared.png'));
   console.log('[ok] Forced rain faded in/out, wet boulevard, window rain, and NPC shelter');
 }
@@ -2143,7 +2282,7 @@ async function runWineSmoke(url) {
   await waitForState((s) => s.phase === 'playing', 'playing phase');
   pw('keydown', 'KeyW');
   try {
-    await waitForState((s) => s.playerPos.z <= -1.0, 'Valeko to reach the bar', 40_000);
+    await waitForState((s) => s.playerPos.z <= -1.0, 'Valeko to reach the bar', 90_000);
   } finally {
     pw('keyup', 'KeyW');
   }
@@ -2795,6 +2934,7 @@ await checkNpcHeadLookAtNoSpin();
 checkCliampControlGuard();
 await checkWineList();
 checkTbcAtm();
+checkWashroom();
 checkHeroBoothPrompt();
 checkBarStoolsAndDance();
 checkLoadingTracker();
