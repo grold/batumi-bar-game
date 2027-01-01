@@ -56,6 +56,16 @@ import {
 import { getBenchWeather, seaAirZoneLabel } from './weather.js';
 import { ATM_START_BALANCE, ATM_WITHDRAWALS, applyAtmWithdraw } from './atm.js';
 import {
+  applyCashToTab,
+  canChargeTab,
+  chargeTab,
+  creditLimit,
+  remainingCredit,
+  sanitizeUnpaidTab,
+  settleTab,
+  slipOutUnpaid,
+} from './bar_tab.js';
+import {
   HERO_BOOTH_ID,
   HERO_PHOTO_SEAT_ID,
   HERO_SIDE_SEAT_ID,
@@ -221,6 +231,9 @@ export class GameSimulation {
     this.cash = this.progression.cash;
     this.bankBalance = ATM_START_BALANCE;
     this.respect = this.progression.respect;
+    this.barTab = sanitizeUnpaidTab(this.progression.unpaidTab);
+    this.payDrinksOnTab = false;
+    this.tabSlippedOut = Boolean(this.progression.tabSlippedOut) && this.barTab > 0;
     this.buzz = 0; // 0..100
     this.hangover = 0; // 0..100 (after waking up on Batumi Boulevard!)
     this.wastingTimer = 0;
@@ -231,6 +244,8 @@ export class GameSimulation {
     this.lastCoolTime = 0;
     this._lastSavedCash = Math.round(this.cash);
     this._lastSavedRespect = Math.round(this.respect);
+    this._lastSavedTab = this.barTab;
+    this._lastSavedSlipped = Boolean(this.tabSlippedOut);
 
     // Held beer state
     this.heldDrink = null; // { id, name, sipsLeft, maxSips, buzzPerSip, respectPerSip, liquidColor, starsDelta, isWater, instance }
@@ -284,6 +299,14 @@ export class GameSimulation {
       phase: this.phase,
       cash: this.cash,
       bankBalance: this.bankBalance,
+      barTab: {
+        balance: this._tabBalance(),
+        creditLimit: creditLimit(this.respect),
+        remainingCredit: remainingCredit(this._tabBalance(), this.respect),
+        unpaid: this._tabBalance() > 0,
+        slippedOut: Boolean(this.tabSlippedOut),
+        payOnTab: Boolean(this.payDrinksOnTab),
+      },
       respect: Math.round(this.respect),
       highScores: { ...this.progression.highScores },
       unlockedCosmetics: [...this.progression.unlockedCosmetics],
@@ -423,6 +446,9 @@ export class GameSimulation {
     this.cash = this.progression.cash;
     this.bankBalance = ATM_START_BALANCE;
     this.respect = this.progression.respect;
+    this.barTab = sanitizeUnpaidTab(this.progression.unpaidTab);
+    this.payDrinksOnTab = false;
+    this.tabSlippedOut = Boolean(this.progression.tabSlippedOut) && this.barTab > 0;
     this.buzz = 0;
     this.hangover = 0;
     this.wastingTimer = 0;
@@ -492,7 +518,13 @@ export class GameSimulation {
 
     this.phase = 'playing';
     this.hud.setPhase('playing');
-    this.hud.pushToast('FRESH TAB • ROUND TWO', 'success', 2.4);
+    this.hud.pushToast(
+      this._tabBalance() > 0
+        ? `FRESH NIGHT • MIKHAIL STILL HAS YOUR ${this._tabBalance()}₾ TAB`
+        : 'FRESH TAB • ROUND TWO',
+      this._tabBalance() > 0 ? 'warning' : 'success',
+      2.8
+    );
   }
 
   setPhotoMode(active) {
@@ -553,6 +585,7 @@ export class GameSimulation {
     this.phase = 'paused';
     this.hud.setPhase('paused', {
       cash: this.cash,
+      tab: this._tabBalance(),
       respect: Math.round(this.respect),
       buzz: this.buzz,
       starsInt: Math.floor(this.heat),
@@ -1486,6 +1519,7 @@ export class GameSimulation {
     this.keys.clear();
     this.isCrawling = false;
     this.crawlPoseBlend = 0;
+    this._collectTabOnKnockout();
     this.wastingKind = kind;
     this.koBy = koBy || '';
     this.wastingTimer = 0;
@@ -1566,6 +1600,7 @@ export class GameSimulation {
     }
     this.partyFx?.reset({ clearPhoto: true });
     this.hud.setPhotoMode(false);
+    this._collectTabOnKnockout();
     this.phase = kind;
     this.keys.clear();
     this.sound.playEndDrop(kind);
@@ -2371,7 +2406,10 @@ export class GameSimulation {
     this.hud.openMenu({
       kicker: 'TBC BANK • ATM',
       title: 'Cash Machine',
-      quote: 'Blue TBC terminal in the corner left of the bar. Withdraw lari for tonight.',
+      quote:
+        this._tabBalance() > 0
+          ? `Mikhail's tab is ${this._tabBalance()}₾. Withdraw lari, then settle at the bar.`
+          : 'Blue TBC terminal in the corner left of the bar. Withdraw lari for tonight.',
       options,
       cash: this.cash,
     });
@@ -2417,6 +2455,209 @@ export class GameSimulation {
       })),
       cash: this.cash,
     });
+  }
+
+  _tabBalance() {
+    return sanitizeUnpaidTab(this.barTab);
+  }
+
+  _persistBarTab() {
+    this.barTab = this._tabBalance();
+    if (!this.progression) return;
+    this._syncProgression(true);
+  }
+
+  _collectTabOnKnockout() {
+    const collected = applyCashToTab({ tab: this._tabBalance(), cash: this.cash });
+    if (collected.paid <= 0 && collected.tab === this._tabBalance()) return collected;
+    this.cash = collected.cash;
+    this.barTab = collected.tab;
+    this.tabSlippedOut = collected.tab > 0 ? Boolean(this.tabSlippedOut) : false;
+    this.payDrinksOnTab = false;
+    this._persistBarTab();
+    if (collected.paid > 0) {
+      this.hud?.pushToast?.(
+        collected.tab > 0
+          ? `TAB PARTIAL • ${collected.paid}₾ APPLIED • ${collected.tab}₾ STILL OPEN`
+          : `TAB SETTLED FROM CASH • ${collected.paid}₾`,
+        collected.tab > 0 ? 'warning' : 'success',
+        3.0
+      );
+    }
+    return collected;
+  }
+
+  _canAffordDrink(price) {
+    if (!this.payDrinksOnTab && this.cash >= price) return true;
+    return canChargeTab({ tab: this._tabBalance(), price, respect: this.respect });
+  }
+
+  _payForDrink(price) {
+    const preferTab = Boolean(this.payDrinksOnTab) || this.cash < price;
+    if (preferTab && canChargeTab({ tab: this._tabBalance(), price, respect: this.respect })) {
+      const charged = chargeTab({ tab: this._tabBalance(), price, respect: this.respect });
+      if (!charged.ok) return null;
+      this.barTab = charged.tab;
+      this._persistBarTab();
+      return 'tab';
+    }
+    if (this.cash >= price) {
+      this.cash -= price;
+      return 'cash';
+    }
+    return null;
+  }
+
+  _drinkPayMeta(price) {
+    const cashOk = this.cash >= price;
+    const tabOk = canChargeTab({ tab: this._tabBalance(), price, respect: this.respect });
+    const preferTab = Boolean(this.payDrinksOnTab) || !cashOk;
+    const onTab = preferTab && tabOk;
+    return {
+      disabled: !(cashOk || tabOk),
+      onTab,
+      suffix: onTab ? ' • put it on my tab' : !cashOk && !tabOk ? ' • tab limit reached' : '',
+    };
+  }
+
+  _barTabMenuExtras(reopen) {
+    const tab = this._tabBalance();
+    const limit = creditLimit(this.respect);
+    return [
+      {
+        title: 'Tab →',
+        subtitle:
+          tab > 0
+            ? `Open tab ${tab}₾ of ${limit}₾ • settle or keep charging`
+            : this.payDrinksOnTab
+              ? `Tab mode on • ${remainingCredit(tab, this.respect)}₾ credit left`
+              : `Charge Mikhail's tab • ${remainingCredit(tab, this.respect)}₾ credit left`,
+        swatch: '#ffb070',
+        badge: tab > 0 ? `${tab}₾` : this.payDrinksOnTab ? 'ON' : 'TAB',
+        badgeClass: 'gold',
+        onSelect: () => this._openBarTabMenu(reopen),
+      },
+    ];
+  }
+
+  _openBarTabMenu(reopen) {
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    const tab = this._tabBalance();
+    const limit = creditLimit(this.respect);
+    const options = [
+      {
+        title: this.payDrinksOnTab ? 'Pay Cash for Drinks' : 'Put it on my tab',
+        subtitle: this.payDrinksOnTab
+          ? `Tab mode on • ${tab}₾ open of ${limit}₾ credit`
+          : `Charge Mikhail's tab • ${remainingCredit(tab, this.respect)}₾ credit left`,
+        swatch: '#ffb070',
+        badge: this.payDrinksOnTab ? 'CASH' : 'TAB',
+        badgeClass: 'gold',
+        onSelect: () => {
+          this.payDrinksOnTab = !this.payDrinksOnTab;
+          this.sound.playUiTick();
+          this._openBarTabMenu(reopen);
+        },
+      },
+    ];
+    if (tab > 0) {
+      options.push({
+        title: 'Settle Tab',
+        subtitle:
+          this.cash < tab
+            ? `Need ${tab - this.cash}₾ more • TBC Bank ATM is in the northwest corner`
+            : `Pay ${tab}₾ in full${this.tabSlippedOut ? '' : ' • small Respect bonus'}`,
+        swatch: '#6dff8e',
+        badge: `${tab}₾`,
+        badgeClass: 'gold',
+        onSelect: () => this._settleBarTab(reopen),
+      });
+    }
+    options.push({
+      title: '← Back',
+      subtitle: 'Return to the drink menu',
+      badge: 'BACK',
+      onSelect: () => reopen(),
+    });
+    this.hud.openMenu({
+      kicker: 'MIKHAIL • NIGHT TAB',
+      title: 'Put It on the Tab',
+      quote:
+        tab > 0
+          ? `Open tab ${tab}₾. Settle in full, or keep charging until the credit runs out.`
+          : `Credit ${limit}₾. Charge a pour now, or settle later at the bar.`,
+      options,
+      cash: this.cash,
+      tab,
+    });
+  }
+
+  _settleBarTab(reopen) {
+    const result = settleTab({
+      tab: this._tabBalance(),
+      cash: this.cash,
+      slippedOut: Boolean(this.tabSlippedOut),
+    });
+    if (!result.ok) {
+      if (result.reason === 'insufficient') {
+        this.hud.pushToast(
+          `TAB ${result.tab}₾ • NEED ${result.shortfall}₾ MORE • USE THE TBC ATM`,
+          'warning',
+          3.2
+        );
+        this.spawnPlayerBubble('Need more cash from the TBC ATM to settle Mikhail.', 2.8);
+      }
+      if (typeof reopen === 'function') reopen();
+      else this.closeMenu();
+      return result;
+    }
+    this.cash = result.cash;
+    this.barTab = 0;
+    this.tabSlippedOut = false;
+    this.payDrinksOnTab = false;
+    if (result.respectDelta) this.addRespect(result.respectDelta);
+    this._persistBarTab();
+    this.sound.playCashDing();
+    this.hud.pushToast(
+      result.respectDelta
+        ? `TAB SETTLED • ${result.paid}₾ • +${result.respectDelta} RESPECT`
+        : `TAB SETTLED • ${result.paid}₾`,
+      'success',
+      2.8
+    );
+    if (this.bartender) {
+      this.bartender.talkingTimer = 2.2;
+      this.spawnBubble(this.bartender, "Mikhail 'grold'", 'Paid in full. I remember the clean ones.', 'npc', 3.0);
+    }
+    this.closeMenu();
+    return result;
+  }
+
+  _slipOutUnpaid() {
+    const result = slipOutUnpaid({ tab: this._tabBalance(), heat: this.heat });
+    if (!result.ok) return result;
+    this.barTab = result.tab;
+    this.tabSlippedOut = true;
+    const heatDelta = Math.max(0, result.heat - this.heat);
+    if (heatDelta > 0) this.addHeat(heatDelta);
+    this.bouncerChasing = this.heat >= 2.0 && Boolean(this.bouncer);
+    this._persistBarTab();
+    if (this.boulevard) {
+      this.playerPos.set(...this.boulevard.doorOutsidePos);
+      this.playerYaw = Math.PI;
+      this.cameraYaw = Math.PI;
+      this.cameraPitch = 0.06;
+    }
+    this.sound.playBouncerAlert();
+    this.hud.pushToast(`SLIPPED OUT UNPAID • ${result.tab}₾ TAB • BORIS ALERTED`, 'danger', 3.4);
+    this.spawnPlayerBubble('Mikhail will remember this tab...', 3.0);
+    if (this.bouncer) {
+      this.bouncer.talkingTimer = 2.8;
+      this.spawnBubble(this.bouncer, 'Boris', 'Tab skipper! Get back here, Valeko!', 'bouncer', 3.2);
+    }
+    this.closeMenu();
+    return result;
   }
 
   _getDrinkPrice(basePrice) {
@@ -2506,6 +2747,7 @@ export class GameSimulation {
 
     const options = BEER_MENU.map((beer) => this._barDrinkOption(beer));
     options.push(this._wineListOption(() => this._openWineMenu()));
+    options.push(...this._barTabMenuExtras(() => this._openBartenderMenu()));
 
     if (this.minigames) {
       options.push({
@@ -2527,26 +2769,28 @@ export class GameSimulation {
     this.hud.openMenu({
       kicker: 'BARTENDER • DRAFT MENU (GEL)',
       title: "Mikhail aka 'grold' — ბათუმი",
-      quote,
+      quote: `${quote}${this._tabBalance() > 0 ? ` • Open tab ${this._tabBalance()}₾` : ''}`,
       options,
       cash: this.cash,
+      tab: this._tabBalance(),
     });
   }
 
   _barDrinkOption(beer) {
     const pm = this._promoPriceMeta(beer.price);
+    const pay = this._drinkPayMeta(pm.price);
     return {
       title: beer.name,
-      subtitle: `${beer.subtitle}${pm.suffix}`,
+      subtitle: `${beer.subtitle}${pm.suffix}${pay.suffix}`,
       swatch: beer.liquidColor,
-      badge: pm.badge,
+      badge: pay.onTab ? `TAB ${pm.badge}` : pm.badge,
       badgeClass: pm.badgeClass,
-      disabled: this.cash < pm.price,
+      disabled: pay.disabled,
       onSelect: () => {
-        if (this.cash < pm.price) return;
-        this.cash -= pm.price;
+        const paid = this._payForDrink(pm.price);
+        if (!paid) return;
         this.pintsOrdered += beer.isWater ? 0 : 1;
-        this.sound.playCashDing();
+        if (paid === 'cash') this.sound.playCashDing();
         setTimeout(() => this.sound.playBeerPour(), 90);
         this.equipDrink(beer);
         this.addRespect(beer.isWater ? 4 : 8);
@@ -2562,7 +2806,13 @@ export class GameSimulation {
             this.hud.pushToast('BORJOMI & KHACHAPURI! +35 HP', 'success', 2.4);
           }
         } else {
-          this.hud.pushToast(`ORDER PLACED: ${beer.name.toUpperCase()}`, 'success', 2.4);
+          this.hud.pushToast(
+            paid === 'tab'
+              ? `ON THE TAB: ${beer.name.toUpperCase()} • ${this._tabBalance()}₾`
+              : `ORDER PLACED: ${beer.name.toUpperCase()}`,
+            'success',
+            2.4
+          );
         }
         if (this.bartender) {
           this.bartender.talkingTimer = 2.0;
@@ -2605,14 +2855,16 @@ export class GameSimulation {
       badge: 'BACK',
       onSelect: () => (toBooth ? this._openBoothTableOrderMenu() : this._openBartenderMenu()),
     });
+    options.push(...this._barTabMenuExtras(() => this._openWineMenu(toBooth)));
     this.hud.openMenu({
       kicker: toBooth ? 'TABLE SERVICE • WINE LIST (GEL)' : 'BARTENDER • WINE LIST (GEL)',
       title: 'Georgian Wine — ღვინო',
       quote: `Saperavi for the brave, Rkatsiteli for the patient, house pour for the rent.${
         this.atmosphereState?.promoLabel ? ` (${this.atmosphereState.promoLabel}!)` : ''
-      }`,
+      }${this._tabBalance() > 0 ? ` • Open tab ${this._tabBalance()}₾` : ''}`,
       options,
       cash: this.cash,
+      tab: this._tabBalance(),
     });
   }
 
@@ -3052,34 +3304,40 @@ export class GameSimulation {
     this.hud.setPhase('menu');
     const options = BEER_MENU.map((beer) => this._boothDrinkOption(beer));
     options.push(this._wineListOption(() => this._openWineMenu(true)));
+    options.push(...this._barTabMenuExtras(() => this._openBoothTableOrderMenu()));
     this.hud.openMenu({
       kicker: 'BOOTH #1 • TABLE SERVICE',
       title: "Mikhail 'grold' Runs It Over",
-      quote: 'Stay seated. The pint comes to the candle.',
+      quote: `Stay seated. The pint comes to the candle.${
+        this._tabBalance() > 0 ? ` Open tab ${this._tabBalance()}₾.` : ''
+      }`,
       options,
       cash: this.cash,
+      tab: this._tabBalance(),
     });
   }
 
   _boothDrinkOption(beer) {
     const pm = this._promoPriceMeta(beer.price);
+    const pay = this._drinkPayMeta(pm.price);
     return {
       title: beer.name,
-      subtitle: `${beer.subtitle} • table service${pm.suffix}`,
+      subtitle: `${beer.subtitle} • table service${pm.suffix}${pay.suffix}`,
       swatch: beer.liquidColor,
-      badge: pm.badge,
+      badge: pay.onTab ? `TAB ${pm.badge}` : pm.badge,
       badgeClass: pm.badgeClass,
-      disabled: this.cash < pm.price,
+      disabled: pay.disabled,
       onSelect: () => this._orderDrinkToBooth(beer),
     };
   }
 
   _orderDrinkToBooth(beer) {
     const price = this._getDrinkPrice(beer?.price ?? 0);
-    if (!beer || this.cash < price) return;
-    this.cash -= price;
+    if (!beer) return;
+    const paid = this._payForDrink(price);
+    if (!paid) return;
     this.pintsOrdered += beer.isWater ? 0 : 1;
-    this.sound.playCashDing();
+    if (paid === 'cash') this.sound.playCashDing();
     setTimeout(() => this.sound.playBeerPour(), 90);
     this.equipDrink(beer);
     this.addRespect(beer.isWater ? 6 : 10);
@@ -3100,7 +3358,13 @@ export class GameSimulation {
         3.2
       );
     }
-    this.hud.pushToast(`TABLE SERVICE: ${beer.name.toUpperCase()}`, 'success', 2.4);
+    this.hud.pushToast(
+      paid === 'tab'
+        ? `TABLE TAB: ${beer.name.toUpperCase()} • ${this._tabBalance()}₾`
+        : `TABLE SERVICE: ${beer.name.toUpperCase()}`,
+      'success',
+      2.4
+    );
     this.closeMenu();
   }
 
@@ -4093,39 +4357,74 @@ export class GameSimulation {
   _openDoorMenu() {
     this.phase = 'menu';
     this.hud.setPhase('menu');
+    const tab = this._tabBalance();
+    const options = [];
+    if (tab > 0) {
+      options.push({
+        title: 'Settle Tab with Mikhail',
+        subtitle:
+          this.cash < tab
+            ? `Open tab ${tab}₾ • need ${tab - this.cash}₾ more from the TBC ATM`
+            : `Open tab ${tab}₾ • pay Mikhail at the bar before you leave`,
+        swatch: '#f2be60',
+        badge: 'TAB',
+        badgeClass: 'gold',
+        onSelect: () => {
+          this.hud.pushToast(
+            this.cash < tab
+              ? `SETTLE ${tab}₾ WITH MIKHAIL • TBC ATM IF YOU'RE SHORT`
+              : `SETTLE ${tab}₾ WITH MIKHAIL AT THE BAR`,
+            'warning',
+            3.0
+          );
+          this.closeMenu();
+        },
+      });
+      options.push({
+        title: 'Slip Out Unpaid',
+        subtitle: `Leave the ${tab}₾ tab • Trouble Stars, Boris chase, debt stays flagged`,
+        swatch: '#e85d4c',
+        badge: 'RISKY',
+        onSelect: () => this._slipOutUnpaid(),
+      });
+    } else {
+      options.push({
+        title: 'Step onto Batumi Boulevard',
+        subtitle: 'Walk the seafront terrace: Black Sea, Alphabet Tower, Ferris Wheel & benches',
+        swatch: '#4cc2c9',
+        badge: 'OUTSIDE',
+        badgeClass: 'gold',
+        onSelect: () => {
+          if (this.boulevard) {
+            this.playerPos.set(...this.boulevard.doorOutsidePos);
+            this.playerYaw = Math.PI;
+            this.cameraYaw = Math.PI;
+            this.cameraPitch = 0.06;
+          }
+          this.buzz = Math.max(0, this.buzz - 10);
+          this.heat = Math.max(0, this.heat - 0.35);
+          this.hud.pushToast('BATUMI BOULEVARD • BLACK SEA BREEZE', 'success', 2.4);
+          this.spawnPlayerBubble('Whoa, crisp Batumi sea air helps.');
+          this.closeMenu();
+        },
+      });
+    }
+    options.push({
+      title: 'Stay Inside & Keep Vibing',
+      subtitle: 'Not leaving before closing time!',
+      badge: 'STAY',
+      onSelect: () => this.closeMenu(),
+    });
     this.hud.openMenu({
       kicker: 'BATUMI BOULEVARD DOOR',
       title: 'Black Sea Evening Breeze',
-      quote: 'Palms sway outside under the Alphabet Tower — or stay inside for one more pint!',
-      options: [
-        {
-          title: 'Step onto Batumi Boulevard',
-          subtitle: 'Walk the seafront terrace: Black Sea, Alphabet Tower, Ferris Wheel & benches',
-          swatch: '#4cc2c9',
-          badge: 'OUTSIDE',
-          badgeClass: 'gold',
-          onSelect: () => {
-            if (this.boulevard) {
-              this.playerPos.set(...this.boulevard.doorOutsidePos);
-              this.playerYaw = Math.PI;
-              this.cameraYaw = Math.PI;
-              this.cameraPitch = 0.06;
-            }
-            this.buzz = Math.max(0, this.buzz - 10);
-            this.heat = Math.max(0, this.heat - 0.35);
-            this.hud.pushToast('BATUMI BOULEVARD • BLACK SEA BREEZE', 'success', 2.4);
-            this.spawnPlayerBubble('Whoa, crisp Batumi sea air helps.');
-            this.closeMenu();
-          },
-        },
-        {
-          title: 'Stay Inside & Keep Vibing',
-          subtitle: 'Not leaving before closing time!',
-          badge: 'STAY',
-          onSelect: () => this.closeMenu(),
-        },
-      ],
+      quote:
+        tab > 0
+          ? `Mikhail still has your ${tab}₾ tab. Settle at the bar, or slip out and hope Boris is looking the other way.`
+          : 'Palms sway outside under the Alphabet Tower — or stay inside for one more pint!',
+      options,
       cash: this.cash,
+      tab,
     });
   }
 
@@ -5594,17 +5893,30 @@ export class GameSimulation {
   }
 
   _syncProgression(force = false) {
+    if (!this.progression) return;
     const cashInt = Math.max(0, Math.round(this.cash));
     const respectInt = Math.max(0, Math.round(this.respect));
-    if (!force && cashInt === this._lastSavedCash && respectInt === this._lastSavedRespect) {
+    const tabInt = this._tabBalance();
+    const slipped = Boolean(this.tabSlippedOut) && tabInt > 0;
+    if (
+      !force &&
+      cashInt === this._lastSavedCash &&
+      respectInt === this._lastSavedRespect &&
+      tabInt === this._lastSavedTab &&
+      slipped === this._lastSavedSlipped
+    ) {
       return;
     }
     this._lastSavedCash = cashInt;
     this._lastSavedRespect = respectInt;
+    this._lastSavedTab = tabInt;
+    this._lastSavedSlipped = slipped;
     const { state, newlyUnlocked } = syncCosmeticUnlocks({
       ...this.progression,
       cash: cashInt,
       respect: respectInt,
+      unpaidTab: tabInt,
+      tabSlippedOut: slipped,
     });
     this.progression = state;
     if (newlyUnlocked.length > 0) {
@@ -5625,6 +5937,8 @@ export class GameSimulation {
       ...this.progression,
       cash: Math.max(0, Math.round(this.cash)),
       respect: Math.max(0, Math.round(this.respect)),
+      unpaidTab: this._tabBalance(),
+      tabSlippedOut: Boolean(this.tabSlippedOut) && this._tabBalance() > 0,
       highScores: { ...this.progression.highScores },
       unlockedCosmetics: [...this.progression.unlockedCosmetics],
       equippedCosmetics: [...this.progression.equippedCosmetics],

@@ -9,6 +9,7 @@ export const MAX_DARTS_SCORE = 180;
 export const MAX_BEER_PONG_SCORE = 4;
 export const MAX_ARM_WRESTLING_SCORE = 999;
 export const MAX_LEADERBOARD_ENTRIES = 20;
+export const MAX_UNPAID_TAB = 90;
 
 const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F-\u009F\u2028\u2029\u202A-\u202E\u2066-\u2069]/g;
 const HTML_TAGS_RE = /<[^>]*>/g;
@@ -81,6 +82,8 @@ export function createDefaultProgression(overrides = {}) {
     },
     unlockedCosmetics: [],
     equippedCosmetics: [],
+    unpaidTab: 0,
+    tabSlippedOut: false,
     updatedAt: 0,
   };
   return sanitizeProgression({ ...base, ...overrides });
@@ -125,6 +128,8 @@ export function sanitizeProgression(raw) {
 
   const equipped = sanitizeIdList(src.equippedCosmetics, unlockedSet);
   const updatedAt = clampInt(src.updatedAt, 0, Number.MAX_SAFE_INTEGER, 0);
+  const unpaidTab = clampInt(src.unpaidTab, 0, MAX_UNPAID_TAB, 0);
+  const tabSlippedOut = unpaidTab > 0 && src.tabSlippedOut === true;
 
   return {
     version: PROGRESSION_VERSION,
@@ -134,6 +139,8 @@ export function sanitizeProgression(raw) {
     highScores,
     unlockedCosmetics: unlocked,
     equippedCosmetics: equipped,
+    unpaidTab,
+    tabSlippedOut,
     updatedAt,
   };
 }
