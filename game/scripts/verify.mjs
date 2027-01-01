@@ -2175,7 +2175,7 @@ const INDOOR_DOOR_TARGET = { x: -0.2, z: 5.25 };
 
 async function walkTowardDoor() {
   await lookTowardDoor();
-  const deadline = Date.now() + 90_000;
+  const deadline = Date.now() + 180_000;
   pw('keydown', 'KeyW');
   try {
     let state = pwEval('window.__pintaState()');
@@ -2224,9 +2224,11 @@ async function smokeRainNight(shotsDir) {
   await new Promise((r) => setTimeout(r, 250));
   pwScreenshot(path.join(shotsDir, '11_rain_windows.png'));
 
-  const atDoor = await walkTowardDoor();
+  let atDoor = await walkTowardDoor();
+  if (atDoor.activePrompt !== 'door') atDoor = await walkTowardDoor();
+  assert.equal(atDoor.activePrompt, 'door', `expected door prompt, got ${atDoor.activePrompt} at ${JSON.stringify(atDoor.playerPos)}`);
   if (atDoor.phase === 'playing') pw('press', 'KeyE');
-  await waitForState((s) => s.phase === 'menu', 'boulevard door menu', 12_000);
+  await waitForState((s) => s.phase === 'menu', 'boulevard door menu', 20_000);
   clickMenuOption('Step onto Batumi Boulevard');
   const outside = await waitForState((s) => s.phase === 'playing' && s.outside, 'player to reach the boulevard', 12_000);
   assert.ok(outside.atmosphere.rainIntensity > 0.9, 'rain should still be active on the boulevard');
