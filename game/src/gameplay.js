@@ -57,6 +57,7 @@ import { getBenchWeather, seaAirZoneLabel } from './weather.js';
 import { ATM_START_BALANCE, ATM_WITHDRAWALS, applyAtmWithdraw } from './atm.js';
 import {
   MIRROR_DURATION_SEC,
+  BREATH_COOLDOWN_SEC,
   MIRROR_FACE_YAW,
   WASHROOM_INTERACTABLE,
   applyColdSplash,
@@ -2383,6 +2384,11 @@ export class GameSimulation {
     this.focusOverride = new THREE.Vector3(WASHROOM_INTERACTABLE.pos[0], 1.22, WASHROOM_INTERACTABLE.pos[2]);
     const remaining = splashCooldownRemaining(this.washroomState.lastSplashAt, this.time);
     const splashReady = remaining <= 0;
+    const breathRemaining = splashCooldownRemaining(
+      this.washroomState.lastBreathAt,
+      this.time,
+      BREATH_COOLDOWN_SEC
+    );
     const options = [
       {
         title: 'Splash Cold Water',
@@ -2422,8 +2428,11 @@ export class GameSimulation {
         subtitle:
           this.heat >= 2
             ? 'High trouble — Boris may knock'
-            : 'Brief calm pause • small Buzz drop',
-        badge: 'CALM',
+            : breathRemaining > 0
+              ? `Still settling • ${Math.ceil(breathRemaining)}s`
+              : 'Brief calm pause • small Buzz drop',
+        badge: breathRemaining > 0 && this.heat < 2 ? `${Math.ceil(breathRemaining)}s` : 'CALM',
+        disabled: breathRemaining > 0 && this.heat < 2,
         onSelect: () => this._washroomBreath(),
       },
     ];
@@ -2465,7 +2474,9 @@ export class GameSimulation {
   _washroomMirror() {
     this.closeMenu();
     this.standUp(true);
-    this._washroomPrevCam = { yaw: this.cameraYaw, pitch: this.cameraPitch };
+    if (!((this.washroomState?.mirrorTimer || 0) > 0) || !this._washroomPrevCam) {
+      this._washroomPrevCam = { yaw: this.cameraYaw, pitch: this.cameraPitch };
+    }
     this.playerYaw = MIRROR_FACE_YAW;
     this.cameraYaw = MIRROR_FACE_YAW;
     this.washroomState.mirrorTimer = MIRROR_DURATION_SEC;
@@ -2498,8 +2509,18 @@ export class GameSimulation {
   }
 
   _washroomBreath() {
-    const result = evaluateBreath({ heat: this.heat });
+    const result = evaluateBreath({
+      heat: this.heat,
+      lastBreathAt: this.washroomState.lastBreathAt,
+      now: this.time,
+    });
     this.washroomState.lastBreath = result.kind;
+    if (result.kind === 'cooldown') {
+      this.hud.pushToast(`STILL CATCHING YOUR BREATH • ${Math.ceil(result.cooldown)}s`, 'default', 2.0);
+      this.closeMenu();
+      return;
+    }
+    if (result.kind === 'calm') this.washroomState.lastBreathAt = result.lastBreathAt;
     if (result.kind === 'boris_knock') {
       this.addHeat(result.heatDelta);
       if (this.bouncer) {
@@ -5706,7 +5727,10 @@ export class GameSimulation {
     }
 
     if ((this.washroomState?.mirrorTimer || 0) > 0) {
-      const headY = (this.player.height || 1.72) * 0.90;
+      const standHead = (this.player.height || 1.72) * 0.90;
+      const crawlHead = 0.52;
+      const crawlBlend = Math.max(0, Math.min(1, this.crawlPoseBlend || (this.isCrawling ? 1 : 0)));
+      const headY = standHead + (crawlHead - standHead) * crawlBlend;
       const fwdX = -Math.sin(this.playerYaw);
       const fwdZ = -Math.cos(this.playerYaw);
       const desired = new THREE.Vector3(

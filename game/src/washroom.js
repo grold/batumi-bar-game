@@ -32,6 +32,7 @@ export const BORJOMI_HANGOVER_DELTA = -65;
 export const BORJOMI_HP = 35;
 export const GRAFFITI_FIRST_READ_RESPECT = 8;
 export const BREATH_BUZZ_DELTA = -8;
+export const BREATH_COOLDOWN_SEC = 20;
 export const BORIS_KNOCK_HEAT = 2;
 export const BORIS_KNOCK_HEAT_DELTA = 0.28;
 export const MIRROR_DURATION_SEC = 4.6;
@@ -51,6 +52,7 @@ export const GRAFFITI_LINES = [
 export function createWashroomState() {
   return {
     lastSplashAt: -Infinity,
+    lastBreathAt: -Infinity,
     graffitiIndex: 0,
     graffitiReads: 0,
     firstReadRewarded: false,
@@ -122,7 +124,7 @@ export function applyGraffitiRead({ graffitiIndex = 0, firstReadRewarded = false
   };
 }
 
-export function evaluateBreath({ heat = 0 } = {}) {
+export function evaluateBreath({ heat = 0, lastBreathAt = -Infinity, now = 0 } = {}) {
   const wanted = Number(heat) || 0;
   if (wanted >= BORIS_KNOCK_HEAT) {
     return {
@@ -130,7 +132,21 @@ export function evaluateBreath({ heat = 0 } = {}) {
       heatDelta: BORIS_KNOCK_HEAT_DELTA,
       buzzDelta: 0,
       forceExit: true,
+      cooldown: 0,
+      lastBreathAt,
       borisLine: 'Valeko! Come out. I can hear you hiding in the WC.',
+    };
+  }
+  const remaining = splashCooldownRemaining(lastBreathAt, now, BREATH_COOLDOWN_SEC);
+  if (remaining > 0) {
+    return {
+      kind: 'cooldown',
+      heatDelta: 0,
+      buzzDelta: 0,
+      forceExit: false,
+      cooldown: remaining,
+      lastBreathAt,
+      borisLine: null,
     };
   }
   return {
@@ -138,6 +154,8 @@ export function evaluateBreath({ heat = 0 } = {}) {
     heatDelta: 0,
     buzzDelta: BREATH_BUZZ_DELTA,
     forceExit: false,
+    cooldown: 0,
+    lastBreathAt: Number.isFinite(now) ? now : 0,
     borisLine: null,
   };
 }
@@ -160,6 +178,7 @@ export function washroomSnapshot(state, now = 0) {
   const src = state || createWashroomState();
   return {
     splashCooldown: Number(splashCooldownRemaining(src.lastSplashAt, now).toFixed(2)),
+    breathCooldown: Number(splashCooldownRemaining(src.lastBreathAt, now, BREATH_COOLDOWN_SEC).toFixed(2)),
     graffitiReads: src.graffitiReads || 0,
     firstReadRewarded: Boolean(src.firstReadRewarded),
     lastGraffiti: src.lastGraffiti || null,

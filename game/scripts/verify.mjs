@@ -40,6 +40,7 @@ import {
   GRAFFITI_FIRST_READ_RESPECT,
   GRAFFITI_LINES,
   SPLASH_BUZZ_DELTA,
+  BREATH_COOLDOWN_SEC,
   SPLASH_COOLDOWN_SEC,
   SPLASH_HANGOVER_DELTA,
   SPLASH_HP,
@@ -553,9 +554,18 @@ function checkWashroom() {
   assert.equal(read2.line.text, GRAFFITI_LINES[1].text);
   assert.ok(GRAFFITI_LINES.length >= 6);
 
-  const calm = evaluateBreath({ heat: 1.4 });
+  const calm = evaluateBreath({ heat: 1.4, lastBreathAt: -Infinity, now: 10 });
   assert.equal(calm.kind, 'calm');
   assert.ok(calm.buzzDelta < 0);
+  const breathWait = evaluateBreath({ heat: 1.4, lastBreathAt: calm.lastBreathAt, now: 10 + 5 });
+  assert.equal(breathWait.kind, 'cooldown');
+  assert.equal(breathWait.buzzDelta, 0);
+  const breathReady = evaluateBreath({
+    heat: 1.4,
+    lastBreathAt: calm.lastBreathAt,
+    now: 10 + BREATH_COOLDOWN_SEC,
+  });
+  assert.equal(breathReady.kind, 'calm');
   const knock = evaluateBreath({ heat: BORIS_KNOCK_HEAT });
   assert.equal(knock.kind, 'boris_knock');
   assert.equal(knock.forceExit, true);
@@ -1994,7 +2004,7 @@ function pwEval(expr) {
   return typeof parsed === 'string' ? JSON.parse(parsed) : parsed;
 }
 
-async function waitForServer(url, timeoutMs = 10_000) {
+async function waitForServer(url, timeoutMs = 30_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {

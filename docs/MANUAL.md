@@ -152,7 +152,7 @@ A compact **WC • ტუალეტი** door sits on the west wall between th
 - **Splash Cold Water:** free `-18%` Buzz, `-18%` Hangover, `+10` HP, then a cooldown. Borjomi & khachapuri (`6₾`, `-65%` Hangover, `+35` HP) stays the stronger sober-up.
 - **Mirror Check:** front-facing close-up camera on Valeko. **Open VIP Wardrobe** jumps to the existing VIP cosmetics panel.
 - **Read Wall Graffiti:** rotating Georgian / Russian / English pub one-liners. First read grants Respect.
-- **Catch Your Breath:** small Buzz drop when trouble is low. At `2★+`, Boris knocks, tells you to come out, and adds a little heat.
+- **Catch Your Breath:** small Buzz drop when trouble is low, then a `20s` cooldown so it cannot be mashed. At `2★+`, Boris knocks, tells you to come out, and adds a little heat.
 Radar marks the door with a mint `WC`. Pause, `WASTED` / `KO'D` / `BUSTED`, and Restart clear the splash cooldown and mirror camera.
 
 ### Booth #2 Tasting Flight Board
