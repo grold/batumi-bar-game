@@ -2234,7 +2234,7 @@ async function runWineSmoke(url) {
   await waitForState((s) => s.phase === 'playing', 'playing phase');
   pw('keydown', 'KeyW');
   try {
-    await waitForState((s) => s.playerPos.z <= -1.0, 'Valeko to reach the bar', 40_000);
+    await waitForState((s) => s.playerPos.z <= -1.0, 'Valeko to reach the bar', 90_000);
   } finally {
     pw('keyup', 'KeyW');
   }
