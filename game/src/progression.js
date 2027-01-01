@@ -83,6 +83,7 @@ export function createDefaultProgression(overrides = {}) {
     unlockedCosmetics: [],
     equippedCosmetics: [],
     unpaidTab: 0,
+    tabSlippedOut: false,
     updatedAt: 0,
   };
   return sanitizeProgression({ ...base, ...overrides });
@@ -128,6 +129,7 @@ export function sanitizeProgression(raw) {
   const equipped = sanitizeIdList(src.equippedCosmetics, unlockedSet);
   const updatedAt = clampInt(src.updatedAt, 0, Number.MAX_SAFE_INTEGER, 0);
   const unpaidTab = clampInt(src.unpaidTab, 0, MAX_UNPAID_TAB, 0);
+  const tabSlippedOut = unpaidTab > 0 && src.tabSlippedOut === true;
 
   return {
     version: PROGRESSION_VERSION,
@@ -138,6 +140,7 @@ export function sanitizeProgression(raw) {
     unlockedCosmetics: unlocked,
     equippedCosmetics: equipped,
     unpaidTab,
+    tabSlippedOut,
     updatedAt,
   };
 }

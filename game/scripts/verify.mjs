@@ -390,14 +390,14 @@ async function checkWineList() {
     const rootTitles = [
       ...BEER_MENU.map((b) => b.name),
       'Wine List →',
-      'Put it on my tab',
+      'Tab →',
       ...(booth ? [] : ['Work a Pour Shift (+₾)']),
     ];
     openRoot();
     assert.deepEqual(sim.menu.options.map((o) => o.title), rootTitles, `${where} menu lost an existing choice`);
     pickMenuOption(sim, 'Wine List');
     assert.deepEqual(sim.menu.options.slice(0, 3).map((o) => o.title), WINE_MENU.map((w) => w.name));
-    assert.ok(sim.menu.options.some((o) => o.title === 'Put it on my tab'), `${where} wine menu missing tab option`);
+    assert.ok(sim.menu.options.some((o) => o.title === 'Tab →'), `${where} wine menu missing tab option`);
     assert.ok(sim.menu.options.length <= 6, 'wine menu should fit the 6-row menu');
     pickMenuOption(sim, '← Back');
     assert.deepEqual(sim.menu.options.map((o) => o.title), rootTitles, `${where} wine menu does not lead back`);
@@ -1851,8 +1851,14 @@ function checkProgressionUnit() {
   assert.equal(merged.filter((e) => e.name.toLowerCase() === 'valeko').length, 1);
   const legacy = sanitizeProgression({ name: 'Valeko', cash: 80, respect: 10 });
   assert.equal(legacy.unpaidTab, 0, 'legacy saves without unpaidTab must default to 0');
+  assert.equal(legacy.tabSlippedOut, false, 'legacy saves without tabSlippedOut must default to false');
   const owing = sanitizeProgression({ cash: 40, unpaidTab: 18.4 });
   assert.equal(owing.unpaidTab, 18);
+  assert.equal(owing.tabSlippedOut, false, 'an unpaid tab without a slip-out must keep the clean-settle flag');
+  const slippedSave = sanitizeProgression({ unpaidTab: 18, tabSlippedOut: true });
+  assert.equal(slippedSave.tabSlippedOut, true);
+  const clearedSlip = sanitizeProgression({ unpaidTab: 0, tabSlippedOut: true });
+  assert.equal(clearedSlip.tabSlippedOut, false, 'a cleared tab cannot stay marked as slipped out');
   const clampedTab = sanitizeProgression({ unpaidTab: 999 });
   assert.equal(clampedTab.unpaidTab, 90);
   const tabStore = makeMemoryStorage();
@@ -1897,7 +1903,9 @@ function checkBarTabUnit() {
   assert.equal(slipped.ok, true);
   assert.equal(slipped.unpaidTab, 18);
   assert.equal(slipped.alertBoris, true);
-  assert.ok(Math.abs(slipped.heat - (0.4 + TAB_SLIP_HEAT)) < 1e-9);
+  assert.ok(slipped.heat >= 2, 'slip-out must reach the Boris chase threshold');
+  const coldSlip = slipOutUnpaid({ tab: 18, heat: 0 });
+  assert.equal(coldSlip.heat, 2);
   assert.equal(slipOutUnpaid({ tab: 0, heat: 1 }).ok, false);
 
   const collected = applyCashToTab({ tab: 30, cash: 12 });
@@ -1907,19 +1915,35 @@ function checkBarTabUnit() {
 
   const sim = makeDrinkSim({ cash: 200, respect: 0 });
   sim._openBartenderMenu();
+  assert.ok(sim.menu.options.length <= 9, 'bartender menu must stay within numbered shortcuts 1-9');
+  pickMenuOption(sim, 'Tab →');
   pickMenuOption(sim, 'Put it on my tab');
+  pickMenuOption(sim, '← Back');
   assert.equal(sim.payDrinksOnTab, true);
   pickMenuOption(sim, BEER_MENU[0].name);
   assert.equal(sim.cash, 200, 'tab-by-choice should not spend cash');
   assert.equal(sim.barTab, BEER_MENU[0].price);
   sim.cash = 200;
   sim._openBartenderMenu();
+  assert.ok(sim.menu.options.length <= 9, 'open tab must not push pour shift past shortcut 9');
+  pickMenuOption(sim, 'Tab →');
   pickMenuOption(sim, 'Settle Tab');
   assert.equal(sim.barTab, 0);
   assert.equal(sim.cash, 200 - BEER_MENU[0].price);
   assert.equal(sim.respect, 8 + TAB_SETTLE_RESPECT);
 
-  const door = makeDrinkSim({ cash: 5, barTab: 18, boulevard: { doorOutsidePos: [1, 2, 3] } });
+  const door = makeDrinkSim({
+    cash: 5,
+    barTab: 18,
+    heat: 0,
+    peakStars: 0,
+    time: 0,
+    bouncer: { talkingTimer: 0, pos: { x: 10, z: 10 } },
+    npcs: [],
+    bubbles: [],
+    spawnBubble() {},
+    boulevard: { doorOutsidePos: [1, 2, 3] },
+  });
   door.playerPos = { set() {}, x: 0, z: 0 };
   door._openDoorMenu();
   assert.ok(door.menu.options.some((o) => o.title === 'Slip Out Unpaid'));
@@ -1927,8 +1951,9 @@ function checkBarTabUnit() {
   pickMenuOption(door, 'Slip Out Unpaid');
   assert.equal(door.barTab, 18);
   assert.equal(door.tabSlippedOut, true);
-  assert.ok(door.heat >= 1 + TAB_SLIP_HEAT - 0.01);
-  assert.equal(door.bouncerChasing, true);
+  assert.ok(door.heat >= 2, 'slip-out from a clean night must start Boris chase heat');
+  door._updateNpcs(0.016);
+  assert.equal(door.bouncerChasing, true, 'Boris chase must survive the next NPC update');
 
   const ko = makeDrinkSim({ cash: 10, barTab: 22 });
   ko._collectTabOnKnockout();
@@ -2276,7 +2301,7 @@ async function runWineSmoke(url) {
   };
 
   await openBartenderMenu();
-  const rootTitles = [...BEER_MENU.map((b) => b.name), 'Wine List →', 'Put it on my tab', 'Work a Pour Shift (+₾)'];
+  const rootTitles = [...BEER_MENU.map((b) => b.name), 'Wine List →', 'Tab →', 'Work a Pour Shift (+₾)'];
   assert.deepEqual(menuTitles(), rootTitles, 'bartender menu choices');
   const overflow = pwEval("Math.max(...['#menu-options', '#menu-panel'].map((q) => document.querySelector(q)).map((o) => o.scrollHeight - o.clientHeight))");
   assert.ok(overflow <= 1, `bartender menu should show every row at 1280x720 (hidden px: ${overflow})`);

@@ -75,10 +75,10 @@ Ordering grants `+8` Respect (`+4` for Borjomi & Khachapuri), or `+16` when orde
 
 ### Night Bar Tab (`bar_tab.js`)
 Mikhail `'grold'` will run a **night tab** separate from the VIP panel's saved-progress "Persistent Bar Tab".
-- **Put it on my tab:** extra choice on the draft, wine, and Booth #1 table-service menus. You can charge the tab by choice, or automatically when cash is short. Credit is `60₾`, or `90₾` at Batumi Legend (`200` Respect). Charges that would exceed remaining credit are refused.
+- **Tab →:** opens Mikhail's night-tab submenu from the draft, wine, and Booth #1 table-service menus so those menus stay within the `1–9` shortcuts. **Put it on my tab** charges by choice; cash-short pours also go on the tab automatically. Credit is `60₾`, or `90₾` at Batumi Legend (`200` Respect). Charges that would exceed remaining credit are refused.
 - **HUD / pause / menus:** when the open tab is `> 0₾`, a **TAB** row appears on the HUD and pause card, and bar menus show `Tab: N₾`.
-- **Settle Tab:** pay the full balance from cash at Mikhail's menus. A clean settle (no slip-out) grants `+8` Respect. If cash is short, the toast points you to the TBC Bank ATM.
-- **South Door:** an unpaid tab replaces a quiet exit with **Settle Tab with Mikhail** and **Slip Out Unpaid**. Slipping out adds `+1.5` Trouble, alerts Boris, and keeps the debt flagged in `pinta_bar_progression_v1` (`unpaidTab`) for the next night or visit.
+- **Settle Tab:** pay the full balance from cash at Mikhail's menus. A clean settle (no slip-out, including after a reload) grants `+8` Respect. If cash is short, the toast points you to the TBC Bank ATM.
+- **South Door:** an unpaid tab replaces a quiet exit with **Settle Tab with Mikhail** and **Slip Out Unpaid**. Slipping out adds Trouble up to the Boris chase threshold (`2★`), alerts Boris, and keeps the debt flagged in `pinta_bar_progression_v1` (`unpaidTab`, `tabSlippedOut`) for the next night or visit.
 - **WASTED / KO'D / BUSTED:** remaining cash is applied to the tab automatically. Leftover debt stays flagged. Movement and menus stay available — the tab never soft-locks a night. **Restart** restores playable cash from saved progress and keeps any unpaid tab.
 
 ### Buzz Thresholds

@@ -233,7 +233,7 @@ export class GameSimulation {
     this.respect = this.progression.respect;
     this.barTab = sanitizeUnpaidTab(this.progression.unpaidTab);
     this.payDrinksOnTab = false;
-    this.tabSlippedOut = this.barTab > 0;
+    this.tabSlippedOut = Boolean(this.progression.tabSlippedOut) && this.barTab > 0;
     this.buzz = 0; // 0..100
     this.hangover = 0; // 0..100 (after waking up on Batumi Boulevard!)
     this.wastingTimer = 0;
@@ -245,6 +245,7 @@ export class GameSimulation {
     this._lastSavedCash = Math.round(this.cash);
     this._lastSavedRespect = Math.round(this.respect);
     this._lastSavedTab = this.barTab;
+    this._lastSavedSlipped = Boolean(this.tabSlippedOut);
 
     // Held beer state
     this.heldDrink = null; // { id, name, sipsLeft, maxSips, buzzPerSip, respectPerSip, liquidColor, starsDelta, isWater, instance }
@@ -447,7 +448,7 @@ export class GameSimulation {
     this.respect = this.progression.respect;
     this.barTab = sanitizeUnpaidTab(this.progression.unpaidTab);
     this.payDrinksOnTab = false;
-    this.tabSlippedOut = this.barTab > 0;
+    this.tabSlippedOut = Boolean(this.progression.tabSlippedOut) && this.barTab > 0;
     this.buzz = 0;
     this.hangover = 0;
     this.wastingTimer = 0;
@@ -2520,25 +2521,48 @@ export class GameSimulation {
   }
 
   _barTabMenuExtras(reopen) {
-    const extras = [];
     const tab = this._tabBalance();
     const limit = creditLimit(this.respect);
-    extras.push({
-      title: this.payDrinksOnTab ? 'Pay Cash for Drinks' : 'Put it on my tab',
-      subtitle: this.payDrinksOnTab
-        ? `Tab mode on • ${tab}₾ open of ${limit}₾ credit`
-        : `Charge Mikhail's tab • ${remainingCredit(tab, this.respect)}₾ credit left`,
-      swatch: '#ffb070',
-      badge: this.payDrinksOnTab ? 'CASH' : 'TAB',
-      badgeClass: 'gold',
-      onSelect: () => {
-        this.payDrinksOnTab = !this.payDrinksOnTab;
-        this.sound.playUiTick();
-        reopen();
+    return [
+      {
+        title: 'Tab →',
+        subtitle:
+          tab > 0
+            ? `Open tab ${tab}₾ of ${limit}₾ • settle or keep charging`
+            : this.payDrinksOnTab
+              ? `Tab mode on • ${remainingCredit(tab, this.respect)}₾ credit left`
+              : `Charge Mikhail's tab • ${remainingCredit(tab, this.respect)}₾ credit left`,
+        swatch: '#ffb070',
+        badge: tab > 0 ? `${tab}₾` : this.payDrinksOnTab ? 'ON' : 'TAB',
+        badgeClass: 'gold',
+        onSelect: () => this._openBarTabMenu(reopen),
       },
-    });
+    ];
+  }
+
+  _openBarTabMenu(reopen) {
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    const tab = this._tabBalance();
+    const limit = creditLimit(this.respect);
+    const options = [
+      {
+        title: this.payDrinksOnTab ? 'Pay Cash for Drinks' : 'Put it on my tab',
+        subtitle: this.payDrinksOnTab
+          ? `Tab mode on • ${tab}₾ open of ${limit}₾ credit`
+          : `Charge Mikhail's tab • ${remainingCredit(tab, this.respect)}₾ credit left`,
+        swatch: '#ffb070',
+        badge: this.payDrinksOnTab ? 'CASH' : 'TAB',
+        badgeClass: 'gold',
+        onSelect: () => {
+          this.payDrinksOnTab = !this.payDrinksOnTab;
+          this.sound.playUiTick();
+          this._openBarTabMenu(reopen);
+        },
+      },
+    ];
     if (tab > 0) {
-      extras.push({
+      options.push({
         title: 'Settle Tab',
         subtitle:
           this.cash < tab
@@ -2550,7 +2574,23 @@ export class GameSimulation {
         onSelect: () => this._settleBarTab(reopen),
       });
     }
-    return extras;
+    options.push({
+      title: '← Back',
+      subtitle: 'Return to the drink menu',
+      badge: 'BACK',
+      onSelect: () => reopen(),
+    });
+    this.hud.openMenu({
+      kicker: 'MIKHAIL • NIGHT TAB',
+      title: 'Put It on the Tab',
+      quote:
+        tab > 0
+          ? `Open tab ${tab}₾. Settle in full, or keep charging until the credit runs out.`
+          : `Credit ${limit}₾. Charge a pour now, or settle later at the bar.`,
+      options,
+      cash: this.cash,
+      tab,
+    });
   }
 
   _settleBarTab(reopen) {
@@ -2599,8 +2639,9 @@ export class GameSimulation {
     if (!result.ok) return result;
     this.barTab = result.tab;
     this.tabSlippedOut = true;
-    this.heat = result.heat;
-    this.bouncerChasing = true;
+    const heatDelta = Math.max(0, result.heat - this.heat);
+    if (heatDelta > 0) this.addHeat(heatDelta);
+    this.bouncerChasing = this.heat >= 2.0 && Boolean(this.bouncer);
     this._persistBarTab();
     if (this.boulevard) {
       this.playerPos.set(...this.boulevard.doorOutsidePos);
@@ -5856,22 +5897,26 @@ export class GameSimulation {
     const cashInt = Math.max(0, Math.round(this.cash));
     const respectInt = Math.max(0, Math.round(this.respect));
     const tabInt = this._tabBalance();
+    const slipped = Boolean(this.tabSlippedOut) && tabInt > 0;
     if (
       !force &&
       cashInt === this._lastSavedCash &&
       respectInt === this._lastSavedRespect &&
-      tabInt === this._lastSavedTab
+      tabInt === this._lastSavedTab &&
+      slipped === this._lastSavedSlipped
     ) {
       return;
     }
     this._lastSavedCash = cashInt;
     this._lastSavedRespect = respectInt;
     this._lastSavedTab = tabInt;
+    this._lastSavedSlipped = slipped;
     const { state, newlyUnlocked } = syncCosmeticUnlocks({
       ...this.progression,
       cash: cashInt,
       respect: respectInt,
       unpaidTab: tabInt,
+      tabSlippedOut: slipped,
     });
     this.progression = state;
     if (newlyUnlocked.length > 0) {
@@ -5893,6 +5938,7 @@ export class GameSimulation {
       cash: Math.max(0, Math.round(this.cash)),
       respect: Math.max(0, Math.round(this.respect)),
       unpaidTab: this._tabBalance(),
+      tabSlippedOut: Boolean(this.tabSlippedOut) && this._tabBalance() > 0,
       highScores: { ...this.progression.highScores },
       unlockedCosmetics: [...this.progression.unlockedCosmetics],
       equippedCosmetics: [...this.progression.equippedCosmetics],

@@ -5,6 +5,7 @@ export const TAB_CREDIT_LEGEND = 90;
 export const TAB_LEGEND_RESPECT = 200;
 export const TAB_SETTLE_RESPECT = 8;
 export const TAB_SLIP_HEAT = 1.5;
+export const TAB_SLIP_CHASE_HEAT = 2;
 export const MAX_TAB = TAB_CREDIT_LEGEND;
 
 function asInt(raw, fallback = 0) {
@@ -85,7 +86,7 @@ export function slipOutUnpaid({ tab = 0, heat = 0 } = {}) {
     ok: true,
     tab: owed,
     unpaidTab: owed,
-    heat: Math.min(5, currentHeat + TAB_SLIP_HEAT),
+    heat: Math.min(5, Math.max(TAB_SLIP_CHASE_HEAT, currentHeat + TAB_SLIP_HEAT)),
     alertBoris: true,
     reason: 'slipped',
   };
