@@ -39,6 +39,7 @@ import {
   BORIS_KNOCK_HEAT,
   GRAFFITI_FIRST_READ_RESPECT,
   GRAFFITI_LINES,
+  MIRROR_FACE_YAW,
   SPLASH_BUZZ_DELTA,
   BREATH_COOLDOWN_SEC,
   SPLASH_COOLDOWN_SEC,
@@ -51,8 +52,10 @@ import {
   applyGraffitiRead,
   createWashroomState,
   evaluateBreath,
+  rememberWashroomCamera,
   resetWashroomState,
   splashCooldownRemaining,
+  washroomMirrorHeadY,
   splashIsWeakerThanBorjomi,
   washroomSnapshot,
 } from '../src/washroom.js';
@@ -586,6 +589,39 @@ function checkWashroom() {
   const snap = washroomSnapshot(paused, 20);
   assert.equal(snap.splashCooldown, 0);
   assert.equal(snap.mirrorActive, false);
+  const firstCam = rememberWashroomCamera(null, 0.4, 0.13, false);
+  const keptCam = rememberWashroomCamera(firstCam, MIRROR_FACE_YAW, 0.02, true);
+  assert.equal(keptCam.yaw, 0.4, 'repeated mirror checks must keep the original camera yaw');
+  assert.equal(keptCam.pitch, 0.13);
+  const standHead = washroomMirrorHeadY({ height: 1.72, isCrawling: false, crawlPoseBlend: 0 });
+  const crawlHead = washroomMirrorHeadY({ height: 1.72, isCrawling: true, crawlPoseBlend: 1 });
+  assert.ok(crawlHead < standHead - 0.4, 'mirror close-up must drop to crawl head height');
+  assert.equal(crawlHead, 0.52);
+
+  const mirrorSim = makeDrinkSim({
+    washroomState: createWashroomState(),
+    cameraYaw: 0.4,
+    cameraPitch: 0.13,
+    playerYaw: 0,
+    standUp() {},
+    spawnPlayerBubble() {},
+  });
+  mirrorSim._washroomMirror();
+  assert.equal(mirrorSim._washroomPrevCam.yaw, 0.4);
+  mirrorSim.cameraYaw = MIRROR_FACE_YAW;
+  mirrorSim._washroomMirror();
+  assert.equal(mirrorSim._washroomPrevCam.yaw, 0.4, 'second mirror check must not overwrite the saved camera');
+
+  const breathSim = makeDrinkSim({
+    washroomState: { ...createWashroomState(), lastBreathAt: 0 },
+    time: 5,
+    heat: 0,
+  });
+  breathSim._openWashroomMenu();
+  assert.equal(breathSim.menu.options.find((o) => o.title === 'Catch Your Breath').disabled, true);
+  breathSim.time = BREATH_COOLDOWN_SEC;
+  breathSim._refreshWashroomMenuIfNeeded();
+  assert.equal(breathSim.menu.options.find((o) => o.title === 'Catch Your Breath').disabled, false);
   console.log('[ok] WC washroom splash cooldown, graffiti, breath/Boris, and west-wall placement');
 }
 
@@ -2211,7 +2247,9 @@ async function smokeRainNight(shotsDir) {
   await new Promise((r) => setTimeout(r, 250));
   pwScreenshot(path.join(shotsDir, '11_rain_windows.png'));
 
-  const atDoor = await walkTowardDoor();
+  let atDoor = await walkTowardDoor();
+  if (atDoor.activePrompt !== 'door') atDoor = await walkTowardDoor();
+  assert.equal(atDoor.activePrompt, 'door', `expected door prompt, got ${atDoor.activePrompt} at ${JSON.stringify(atDoor.playerPos)}`);
   if (atDoor.phase === 'playing') pw('press', 'KeyE');
   await waitForState((s) => s.phase === 'menu', 'boulevard door menu', 30_000);
   clickMenuOption('Step onto Batumi Boulevard');

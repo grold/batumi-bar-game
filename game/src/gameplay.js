@@ -65,8 +65,10 @@ import {
   createWashroomState,
   evaluateBreath,
   resetWashroomState,
+  rememberWashroomCamera,
   splashCooldownRemaining,
   tickWashroomMirror,
+  washroomMirrorHeadY,
   washroomSnapshot,
 } from './washroom.js';
 import {
@@ -1066,6 +1068,7 @@ export class GameSimulation {
     this.focusOverride = null;
     this.phase = 'playing';
     this.hud.setPhase('playing');
+    this._washroomMenuOpen = false;
     this.sound.playUiTick();
   }
 
@@ -2381,6 +2384,7 @@ export class GameSimulation {
   _openWashroomMenu() {
     this.phase = 'menu';
     this.hud.setPhase('menu');
+    this._washroomMenuOpen = true;
     this.focusOverride = new THREE.Vector3(WASHROOM_INTERACTABLE.pos[0], 1.22, WASHROOM_INTERACTABLE.pos[2]);
     const remaining = splashCooldownRemaining(this.washroomState.lastSplashAt, this.time);
     const splashReady = remaining <= 0;
@@ -2389,6 +2393,8 @@ export class GameSimulation {
       this.time,
       BREATH_COOLDOWN_SEC
     );
+    this._washroomSplashWasCooling = !splashReady;
+    this._washroomBreathWasCooling = breathRemaining > 0 && this.heat < 2;
     const options = [
       {
         title: 'Splash Cold Water',
@@ -2445,6 +2451,17 @@ export class GameSimulation {
     });
   }
 
+  _refreshWashroomMenuIfNeeded() {
+    if (!this._washroomMenuOpen || this.phase !== 'menu' || !this.washroomState) return;
+    const splashReady = splashCooldownRemaining(this.washroomState.lastSplashAt, this.time) <= 0;
+    const breathReady =
+      this.heat >= 2 ||
+      splashCooldownRemaining(this.washroomState.lastBreathAt, this.time, BREATH_COOLDOWN_SEC) <= 0;
+    if ((this._washroomSplashWasCooling && splashReady) || (this._washroomBreathWasCooling && breathReady)) {
+      this._openWashroomMenu();
+    }
+  }
+
   _washroomSplash() {
     const hp = this.brawl ? this.brawl.getState().health : 100;
     const maxHp = this.brawl ? this.brawl.getState().maxHealth : 100;
@@ -2474,9 +2491,12 @@ export class GameSimulation {
   _washroomMirror() {
     this.closeMenu();
     this.standUp(true);
-    if (!((this.washroomState?.mirrorTimer || 0) > 0) || !this._washroomPrevCam) {
-      this._washroomPrevCam = { yaw: this.cameraYaw, pitch: this.cameraPitch };
-    }
+    this._washroomPrevCam = rememberWashroomCamera(
+      this._washroomPrevCam,
+      this.cameraYaw,
+      this.cameraPitch,
+      (this.washroomState?.mirrorTimer || 0) > 0
+    );
     this.playerYaw = MIRROR_FACE_YAW;
     this.cameraYaw = MIRROR_FACE_YAW;
     this.washroomState.mirrorTimer = MIRROR_DURATION_SEC;
@@ -4927,6 +4947,7 @@ export class GameSimulation {
     this.karaokeProp?.update(this.time, this.playerPos, this.sound?.beatEnergy || 0, dt);
     this.atm?.update(this.time, this.playerPos);
     this.washroom?.update(this.time, this.playerPos);
+    this._refreshWashroomMenuIfNeeded();
     if (this.washroomState?.mirrorTimer > 0) {
       this.washroomState.mirrorTimer = tickWashroomMirror(this.washroomState.mirrorTimer, dt);
       if (this.washroomState.mirrorTimer <= 0) this._restoreWashroomCamera();
@@ -5727,10 +5748,11 @@ export class GameSimulation {
     }
 
     if ((this.washroomState?.mirrorTimer || 0) > 0) {
-      const standHead = (this.player.height || 1.72) * 0.90;
-      const crawlHead = 0.52;
-      const crawlBlend = Math.max(0, Math.min(1, this.crawlPoseBlend || (this.isCrawling ? 1 : 0)));
-      const headY = standHead + (crawlHead - standHead) * crawlBlend;
+      const headY = washroomMirrorHeadY({
+        height: this.player.height,
+        isCrawling: this.isCrawling,
+        crawlPoseBlend: this.crawlPoseBlend,
+      });
       const fwdX = -Math.sin(this.playerYaw);
       const fwdZ = -Math.cos(this.playerYaw);
       const desired = new THREE.Vector3(

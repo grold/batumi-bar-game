@@ -174,6 +174,21 @@ export function tickWashroomMirror(timer, dt) {
   return Math.max(0, (Number(timer) || 0) - Math.max(0, Number(dt) || 0));
 }
 
+export function rememberWashroomCamera(prevCam, cameraYaw, cameraPitch, mirrorActive) {
+  if (mirrorActive && prevCam && Number.isFinite(prevCam.yaw) && Number.isFinite(prevCam.pitch)) {
+    return prevCam;
+  }
+  return { yaw: Number(cameraYaw) || 0, pitch: Number(cameraPitch) || 0 };
+}
+
+export function washroomMirrorHeadY({ height = 1.72, isCrawling = false, crawlPoseBlend = 0 } = {}) {
+  const standHead = (Number(height) || 1.72) * 0.9;
+  const crawlHead = 0.52;
+  const rawBlend = Number(crawlPoseBlend);
+  const blend = Math.max(0, Math.min(1, Number.isFinite(rawBlend) && rawBlend > 0 ? rawBlend : isCrawling ? 1 : 0));
+  return standHead + (crawlHead - standHead) * blend;
+}
+
 export function washroomSnapshot(state, now = 0) {
   const src = state || createWashroomState();
   return {
