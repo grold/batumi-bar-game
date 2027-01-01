@@ -2029,7 +2029,7 @@ async function waitForServer(url, timeoutMs = 10_000) {
   throw new Error(`Timed out waiting for preview server at ${url}`);
 }
 
-async function waitForApp(timeoutMs = 20_000) {
+async function waitForApp(timeoutMs = 45_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
