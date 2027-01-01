@@ -876,8 +876,8 @@ kbd {
 
 #menu-panel {
   width: min(430px, 92vw);
-  max-height: 86vh;
-  max-height: 86dvh;
+  max-height: 92vh;
+  max-height: 92dvh;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -966,11 +966,11 @@ kbd {
 }
 
 .menu-options.compact {
-  gap: 4px;
+  gap: 3px;
 }
 
 .menu-options.compact .menu-option-btn {
-  padding: 4px 12px;
+  padding: 3px 12px;
 }
 
 @media (pointer: coarse) {
