@@ -854,6 +854,11 @@ export class HudController {
     ctx.font = 'bold 11px sans-serif';
     ctx.fillText('₾', atmX, atmY);
 
+    const [wcX, wcY] = toRadar(-6.42, -3.2);
+    ctx.fillStyle = '#9ee0c8';
+    ctx.font = 'bold 10px sans-serif';
+    ctx.fillText('WC', wcX, wcY);
+
     // Dartboard station (south wall x=-3.4, z=5.42) & Beer Pong cups (x=5.15, z=4.55)
     const [dbX, dbY] = toRadar(-3.4, 5.15);
     ctx.beginPath();

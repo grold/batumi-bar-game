@@ -10,6 +10,7 @@ import {
 } from './assets.js';
 import { SoundEngine } from './audio.js';
 import { buildTbcAtm } from './atm.js';
+import { buildWashroom } from './washroom.js';
 import { buildBarMiniGameProps } from './bar_props.js';
 import { buildBarStools } from './bar_stools.js';
 import { buildBoothSeating } from './booth_seating.js';
@@ -379,6 +380,10 @@ async function boot() {
   if (Array.isArray(atm.colliders)) {
     layout.colliders.push(...atm.colliders);
   }
+  const washroom = buildWashroom(scene);
+  if (Array.isArray(washroom.colliders)) {
+    layout.colliders.push(...washroom.colliders);
+  }
   const boothSeating = buildBoothSeating(scene, layout);
   const barStools = buildBarStools(layout);
   const boothTables = buildBoothTables(scene);
@@ -437,6 +442,7 @@ async function boot() {
     karaokeProp,
     karaoke,
     atm,
+    washroom,
     boulevard,
     minigames,
     npcProps,
@@ -453,6 +459,17 @@ async function boot() {
     photoBooth,
     progression,
     cosmetics,
+    onOpenVip: () => {
+      if (!sim) return;
+      if (document.pointerLockElement) document.exitPointerLock?.();
+      sim.keys.clear();
+      sim.setBlocking(false);
+      hud.openVipPanel(sim.getProgression(), {
+        remoteEntries: [],
+        remoteOnline: Boolean(multiplayer?.connected),
+      });
+      syncRemoteLeaderboard(hud);
+    },
   });
   if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('rain') === '1') {
     sim.setForceRain(true);
