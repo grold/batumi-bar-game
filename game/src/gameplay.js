@@ -41,6 +41,9 @@ import {
 import { applyRagdollPose, resetRagdollPose } from './boulevard.js';
 import {
   ALPHABET_TOWER_POS,
+  CART_INTERACT_RADIUS,
+  CART_MENU,
+  CART_POS,
   DOG_FEED_COST,
   DOG_INTERACT_RADIUS,
   FOOD_STAND_POS,
@@ -48,6 +51,7 @@ import {
   JOHNSON_TIP_COST,
   STREET_BOUNDS,
   STREET_FOOD_MENU,
+  applyCartOrder,
   applyDogInteraction,
   applyJohnsonInteraction,
   applyStreetFoodOrder,
@@ -227,6 +231,7 @@ export class GameSimulation {
     this.heat = 0; // 0..5.0 (Wanted/Trouble stars)
     this.peakStars = 0;
     this.pintsOrdered = 0;
+    this.churchkhelaBought = 0;
     this.legendReached = this.respect >= GAME_TUNING.legendRespect;
     this.lastCoolTime = 0;
     this._lastSavedCash = Math.round(this.cash);
@@ -365,6 +370,14 @@ export class GameSimulation {
             };
           })()
         : null,
+      churchkhelaCart: (() => {
+        const outside = this.boulevard ? this.boulevard.isOutside(this.playerPos) : false;
+        const near = Boolean(
+          outside &&
+            Math.hypot(this.playerPos.x - CART_POS.x, this.playerPos.z - 8.42) <= CART_INTERACT_RADIUS
+        );
+        return { near, bought: this.churchkhelaBought || 0 };
+      })(),
       partyActive: this.partyTimer > 0,
       partyDancing: Boolean(this.partyFx?.getState?.().dancing),
       partyShots: this.partyFx ? this.partyFx.getState().activeShots : [],
@@ -440,6 +453,7 @@ export class GameSimulation {
     resetRagdollPose(this.player);
     this.peakStars = 0;
     this.pintsOrdered = 0;
+    this.churchkhelaBought = 0;
     this.legendReached = this.respect >= GAME_TUNING.legendRespect;
     this.cosmetics?.applyEquipped(this.progression.equippedCosmetics);
     this._syncProgression(true);
@@ -2081,6 +2095,8 @@ export class GameSimulation {
       );
     } else if (p.type === 'street_food') {
       this._openStreetFoodMenu();
+    } else if (p.type === 'churchkhela_cart') {
+      this._openCartMenu();
     } else if (p.type === 'stray_dog') {
       this._openDogMenu();
     } else if (p.type === 'johnson') {
@@ -3923,6 +3939,72 @@ export class GameSimulation {
       kicker: 'BATUMI BOULEVARD • 24H STREET FOOD',
       title: 'Khinkali & Shawarma Stand',
       quote: `Steaming copper pots and char-grilled shawarma right off the seafront. (HP ${Math.round(hp)}/${maxHp})`,
+      options,
+      cash: this.cash,
+    });
+  }
+
+  _openCartMenu() {
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    this.focusOverride = new THREE.Vector3(CART_POS.x, 1.28, CART_POS.z + 0.08);
+    const bs = this.brawl ? this.brawl.getState() : null;
+    const hp = bs ? bs.health : 100;
+    const maxHp = bs ? bs.maxHealth : 100;
+
+    const options = CART_MENU.map((item) => ({
+      title: item.name,
+      subtitle: item.subtitle,
+      swatch: item.swatch,
+      badge: `${item.price}₾`,
+      disabled: this.cash < item.price,
+      onSelect: () => {
+        const curHp = this.brawl ? this.brawl.getState().health : 100;
+        const curMaxHp = this.brawl ? this.brawl.getState().maxHealth : 100;
+        const res = applyCartOrder({
+          cash: this.cash,
+          hp: curHp,
+          maxHp: curMaxHp,
+          buzz: this.buzz,
+          hangover: this.hangover,
+          respect: this.respect,
+          heat: this.heat,
+          item,
+        });
+        if (!res.ok) {
+          this.hud.pushToast('NOT ENOUGH ₾!', 'danger', 2.0);
+          return;
+        }
+        this.cash = res.cash;
+        this.buzz = res.buzz;
+        this.hangover = res.hangover;
+        this.heat = res.heat;
+        this.churchkhelaBought = (this.churchkhelaBought || 0) + 1;
+        if (item.hpRestore > 0) this.brawl?.heal(item.hpRestore);
+        if (item.respectDelta > 0) this.addRespect(item.respectDelta);
+        this.sound.playCashDing();
+        setTimeout(() => this.sound.playGulp(), 120);
+        this.hud.pushToast(
+          `${item.name.toUpperCase()} • +${item.hpRestore} HP ${item.hangoverDelta}% HANGOVER`,
+          'success',
+          2.8
+        );
+        if (this.boulevard?.cartVendorPos) {
+          this.spawnWorldBubble('cart_vendor', 'Nino (Cart)', item.vendorLine, 'npc', 3.4, () => ({
+            x: this.boulevard.cartVendorPos[0],
+            y: this.boulevard.cartVendorPos[1],
+            z: this.boulevard.cartVendorPos[2],
+          }));
+        }
+        this.spawnPlayerBubble(item.playerLine, 2.8);
+        this.closeMenu();
+      },
+    }));
+
+    this.hud.openMenu({
+      kicker: 'BATUMI BOULEVARD • SWEET CART',
+      title: 'ჩურჩხელა • Churchkhela Cart',
+      quote: `Hanging walnut strings and a warm pelamushi pot beside the khinkali stand. (HP ${Math.round(hp)}/${maxHp})`,
       options,
       cash: this.cash,
     });

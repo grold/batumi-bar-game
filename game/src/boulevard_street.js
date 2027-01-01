@@ -29,6 +29,8 @@ export const DOOR_INSIDE_POS = [-0.2, 0, 4.35];
 export const WAKE_POS = [-0.2, 0, 8.2];
 
 export const FOOD_STAND_POS = { x: -11.4, z: 7.15 };
+export const CART_POS = { x: -8.0, z: 7.2 };
+export const CART_INTERACT_RADIUS = 2.15;
 export const ALPHABET_VIEWPOINT_POS = { x: 14.8, z: 15.65 };
 export const ALPHABET_TOWER_POS = { x: 18.2, z: 29.8 };
 export const LIGHTHOUSE_POS = { x: -22.5, z: 33.5 };
@@ -39,6 +41,7 @@ export const STREET_COLLIDERS = [
   { id: 'bench_west_outer', minX: -13.62, maxX: -11.98, minZ: 14.44, maxZ: 15.16 },
   { id: 'bench_east_outer', minX: 9.78, maxX: 11.42, minZ: 14.44, maxZ: 15.16 },
   { id: 'food_stand', minX: -13.25, maxX: -9.55, minZ: 6.15, maxZ: 8.15 },
+  { id: 'churchkhela_cart', minX: -8.88, maxX: -7.12, minZ: 6.48, maxZ: 7.92 },
   { id: 'viewpoint_pedestal', minX: 14.35, maxX: 15.25, minZ: 15.2, maxZ: 16.1 },
 ];
 
@@ -56,6 +59,13 @@ export const STREET_INTERACTABLES = [
     label: 'Khinkali & Shawarma Stand',
     pos: [-11.4, 1.1, 8.65],
     radius: 2.95,
+  },
+  {
+    id: 'churchkhela_cart',
+    type: 'churchkhela_cart',
+    label: 'Churchkhela & Pelamushi Cart',
+    pos: [CART_POS.x, 1.1, 8.42],
+    radius: CART_INTERACT_RADIUS,
   },
   {
     id: 'alphabet_viewpoint',
@@ -108,6 +118,37 @@ export const STREET_FOOD_MENU = [
     swatch: '#78d4ff',
     vendorLine: 'Straight from the fridge — cold Borjomi saves mornings!',
     playerLine: 'Cold sparkling mineral water... brain rebooting.',
+  },
+];
+
+export const CART_MENU = [
+  {
+    id: 'churchkhela',
+    name: 'Churchkhela Stick',
+    subtitle: 'Walnut & grape must • +22 HP, -8% Buzz, -16% Hangover',
+    price: 8,
+    hpRestore: 22,
+    buzzDelta: -8,
+    hangoverDelta: -16,
+    respectDelta: 5,
+    starsDelta: -0.15,
+    swatch: '#8a4a28',
+    vendorLine: 'Fresh churchkhela — walnuts dipped in grape must! ჩურჩხელა!',
+    playerLine: 'Chewy, sweet, and just enough to keep walking.',
+  },
+  {
+    id: 'pelamushi',
+    name: 'Pelamushi Cup',
+    subtitle: 'Warm grape pudding • +18 HP, -6% Buzz, -20% Hangover',
+    price: 7,
+    hpRestore: 18,
+    buzzDelta: -6,
+    hangoverDelta: -20,
+    respectDelta: 4,
+    starsDelta: -0.12,
+    swatch: '#6b2a4a',
+    vendorLine: 'Pelamushi still warm from the pot — sweet Adjara grapes!',
+    playerLine: 'Thick grape pudding. The hangover loosens a little.',
   },
 ];
 
@@ -182,7 +223,7 @@ export function clampToStreetBounds(pos, radius = 0, colliders = STREET_COLLIDER
   return pos;
 }
 
-export function applyStreetFoodOrder({
+function applyMenuOrder(menu, {
   cash = 0,
   hp = 100,
   maxHp = 100,
@@ -191,10 +232,10 @@ export function applyStreetFoodOrder({
   respect = 0,
   heat = 0,
   item = null,
-}) {
+} = {}) {
   const menuItem =
     typeof item === 'string'
-      ? STREET_FOOD_MENU.find((m) => m.id === item) || null
+      ? menu.find((m) => m.id === item) || null
       : item && Number.isFinite(item.price)
         ? item
         : null;
@@ -216,6 +257,14 @@ export function applyStreetFoodOrder({
     respect: respect + (menuItem.respectDelta || 0),
     heat: clamp(heat + (menuItem.starsDelta || 0), 0, 5),
   };
+}
+
+export function applyStreetFoodOrder(args) {
+  return applyMenuOrder(STREET_FOOD_MENU, args);
+}
+
+export function applyCartOrder(args) {
+  return applyMenuOrder(CART_MENU, args);
 }
 
 export function createStrayDogState() {

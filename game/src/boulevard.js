@@ -7,6 +7,7 @@ import {
   DECK_BOUNDS,
   DOOR_INSIDE_POS,
   DOOR_OUTSIDE_POS,
+  CART_POS,
   FOOD_STAND_POS,
   LIGHTHOUSE_POS,
   SEA_AIR_ZONES,
@@ -523,6 +524,50 @@ function makeFoodSignTexture(disposables) {
   return registerTexture(new THREE.CanvasTexture(canvas), disposables);
 }
 
+function makeCartSignTexture(disposables) {
+  const [canvas, ctx] = makeCanvas(768, 224);
+  const bg = ctx.createLinearGradient(0, 0, 0, 224);
+  bg.addColorStop(0, '#3a1a12');
+  bg.addColorStop(1, '#22100c');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 768, 224);
+
+  ctx.strokeStyle = '#d4a05a';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(10, 10, 748, 204);
+
+  ctx.save();
+  ctx.shadowColor = '#c45a2a';
+  ctx.shadowBlur = 16;
+  ctx.strokeStyle = '#f0c27a';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(22, 22, 724, 180);
+  ctx.restore();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '800 62px "Noto Sans Georgian", "DejaVu Sans", sans-serif';
+  ctx.save();
+  ctx.shadowColor = '#d45a22';
+  ctx.shadowBlur = 20;
+  ctx.fillStyle = '#ffd089';
+  ctx.fillText('ჩურჩხელა', 384, 88);
+  ctx.shadowBlur = 8;
+  ctx.fillStyle = '#fff4dc';
+  ctx.fillText('ჩურჩხელა', 384, 88);
+  ctx.restore();
+
+  ctx.font = '700 30px "DejaVu Sans", sans-serif';
+  ctx.save();
+  ctx.shadowColor = '#c45ad4';
+  ctx.shadowBlur = 12;
+  ctx.fillStyle = '#f0b4e8';
+  ctx.fillText('CHURCHKHELA  •  PELAMUSHI', 384, 158);
+  ctx.restore();
+
+  return registerTexture(new THREE.CanvasTexture(canvas), disposables);
+}
+
 function makeAwningStripeTexture(disposables) {
   const [canvas, ctx] = makeCanvas(256, 128);
   const stripes = 8;
@@ -811,6 +856,221 @@ function createStreetFoodStand(disposables, mats, textures) {
   stand.add(light);
 
   return { group: stand, spitGroup, steamPuffs, vendor, vArmR, ringMat, light };
+}
+
+function createChurchkhelaCart(disposables, mats, textures) {
+  const { creamStoneMat, trimWoodMat, oakBenchMat, ironMat, brassMat, lampGlassMat } = mats;
+  const { cartSignTex, warmHaloTex, spillTex } = textures;
+  const trackGeo = (g) => {
+    disposables.geometries.push(g);
+    return g;
+  };
+  const trackMat = (m) => {
+    disposables.materials.push(m);
+    return m;
+  };
+
+  const cart = new THREE.Group();
+  cart.position.set(CART_POS.x, 0, CART_POS.z);
+
+  const woodMat = oakBenchMat;
+  const darkWoodMat = trimWoodMat;
+  const wheelMat = trackMat(new THREE.MeshStandardMaterial({ color: '#2a221c', roughness: 0.72, metalness: 0.18 }));
+  const churchkhelaMat = trackMat(new THREE.MeshStandardMaterial({ color: '#7a3d22', roughness: 0.78, metalness: 0.04 }));
+  const walnutMat = trackMat(new THREE.MeshStandardMaterial({ color: '#c4a06a', roughness: 0.7 }));
+  const pelamushiMat = trackMat(new THREE.MeshStandardMaterial({ color: '#5a2140', roughness: 0.42, metalness: 0.08 }));
+  const potMat = trackMat(new THREE.MeshStandardMaterial({ color: '#8a4a32', roughness: 0.38, metalness: 0.55 }));
+  const canopyMat = trackMat(new THREE.MeshStandardMaterial({ color: '#8c2f3a', roughness: 0.8, side: THREE.DoubleSide }));
+
+  const bed = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.62, 0.16, 1.08)), woodMat);
+  bed.position.set(0, 0.62, 0);
+  bed.castShadow = true;
+  bed.receiveShadow = true;
+  cart.add(bed);
+
+  const apron = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.58, 0.42, 0.08)), darkWoodMat);
+  apron.position.set(0, 0.38, 0.52);
+  cart.add(apron);
+
+  const sideL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.38, 1.02)), darkWoodMat);
+  sideL.position.set(-0.78, 0.38, 0);
+  cart.add(sideL);
+  const sideR = sideL.clone();
+  sideR.position.x = 0.78;
+  cart.add(sideR);
+
+  const counter = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.72, 0.06, 1.18)), creamStoneMat);
+  counter.position.set(0, 0.73, 0.02);
+  counter.castShadow = true;
+  cart.add(counter);
+
+  const wheelGeo = trackGeo(new THREE.CylinderGeometry(0.28, 0.28, 0.08, 14));
+  const hubGeo = trackGeo(new THREE.CylinderGeometry(0.07, 0.07, 0.1, 10));
+  for (const wx of [-0.72, 0.72]) {
+    const wheel = new THREE.Mesh(wheelGeo, wheelMat);
+    wheel.rotation.z = Math.PI * 0.5;
+    wheel.position.set(wx, 0.28, 0.18);
+    wheel.castShadow = true;
+    cart.add(wheel);
+    const hub = new THREE.Mesh(hubGeo, brassMat);
+    hub.rotation.z = Math.PI * 0.5;
+    hub.position.set(wx, 0.28, 0.18);
+    cart.add(hub);
+  }
+
+  const handle = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.08, 0.72)), woodMat);
+  handle.position.set(0, 0.78, -0.82);
+  handle.rotation.x = 0.28;
+  cart.add(handle);
+
+  const postGeo = trackGeo(new THREE.BoxGeometry(0.06, 1.72, 0.06));
+  for (const px of [-0.72, 0.72]) {
+    const post = new THREE.Mesh(postGeo, ironMat);
+    post.position.set(px, 1.52, -0.38);
+    post.castShadow = true;
+    cart.add(post);
+  }
+
+  const canopy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.78, 0.06, 1.22)), canopyMat);
+  canopy.position.set(0, 2.38, -0.08);
+  canopy.rotation.x = 0.12;
+  canopy.castShadow = true;
+  cart.add(canopy);
+
+  const rail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.48, 0.04, 0.04)), brassMat);
+  rail.position.set(0, 2.18, 0.18);
+  cart.add(rail);
+
+  const hangGroup = new THREE.Group();
+  hangGroup.position.set(0, 2.16, 0.18);
+  const stringGeo = trackGeo(new THREE.CylinderGeometry(0.018, 0.022, 0.62, 7));
+  const beadGeo = trackGeo(new THREE.SphereGeometry(0.028, 7, 6));
+  const hangers = [];
+  for (let i = 0; i < 7; i++) {
+    const hanger = new THREE.Group();
+    hanger.position.set(-0.54 + i * 0.18, 0, (i % 2) * 0.04);
+    const stick = new THREE.Mesh(stringGeo, churchkhelaMat);
+    stick.position.y = -0.34;
+    hanger.add(stick);
+    const bead = new THREE.Mesh(beadGeo, walnutMat);
+    bead.position.y = -0.66;
+    hanger.add(bead);
+    hangGroup.add(hanger);
+    hangers.push(hanger);
+  }
+  cart.add(hangGroup);
+
+  const pot = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.15, 0.2, 12)), potMat);
+  pot.position.set(0.42, 0.86, 0.18);
+  cart.add(pot);
+  const pudding = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.15, 0.15, 0.05, 12)), pelamushiMat);
+  pudding.position.set(0.42, 0.96, 0.18);
+  cart.add(pudding);
+  const spoon = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.03, 0.22, 0.03)), woodMat);
+  spoon.position.set(0.52, 1.04, 0.18);
+  spoon.rotation.z = 0.4;
+  cart.add(spoon);
+
+  const tray = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.52, 0.03, 0.28)), woodMat);
+  tray.position.set(-0.38, 0.78, 0.28);
+  cart.add(tray);
+  for (let i = 0; i < 3; i++) {
+    const sample = new THREE.Mesh(stringGeo, churchkhelaMat);
+    sample.rotation.z = Math.PI * 0.5;
+    sample.scale.set(1, 0.55, 1);
+    sample.position.set(-0.5 + i * 0.12, 0.82, 0.28);
+    cart.add(sample);
+  }
+
+  const signBack = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.42, 0.48, 0.08)), ironMat);
+  signBack.position.set(0, 2.62, 0.42);
+  cart.add(signBack);
+  const signFace = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(1.34, 0.42)),
+    trackMat(new THREE.MeshBasicMaterial({ map: cartSignTex, fog: false }))
+  );
+  signFace.position.set(0, 2.62, 0.465);
+  cart.add(signFace);
+
+  const signHalo = new THREE.Sprite(
+    trackMat(
+      new THREE.SpriteMaterial({
+        map: warmHaloTex,
+        color: '#ffb070',
+        transparent: true,
+        opacity: 0.2,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        fog: false,
+      })
+    )
+  );
+  signHalo.position.set(0, 2.62, 0.56);
+  signHalo.scale.set(2.4, 1.05, 1);
+  cart.add(signHalo);
+
+  const vendor = new THREE.Group();
+  vendor.position.set(-0.08, 0, -0.42);
+  const shirtMat = trackMat(new THREE.MeshStandardMaterial({ color: '#6a2d3c', roughness: 0.78 }));
+  const apronMat = trackMat(new THREE.MeshStandardMaterial({ color: '#efe2c8', roughness: 0.86 }));
+  const skinMat = trackMat(new THREE.MeshStandardMaterial({ color: '#d2a07c', roughness: 0.72 }));
+  const scarfMat = trackMat(new THREE.MeshStandardMaterial({ color: '#c45a3a', roughness: 0.82 }));
+  const vTorso = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.17, 0.5, 10)), shirtMat);
+  vTorso.position.y = 1.18;
+  vendor.add(vTorso);
+  const vApron = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 0.46, 0.1)), apronMat);
+  vApron.position.set(0, 1.12, 0.14);
+  vendor.add(vApron);
+  const vHead = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.145, 12, 10)), skinMat);
+  vHead.position.y = 1.58;
+  vendor.add(vHead);
+  const vScarf = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.155, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55)), scarfMat);
+  vScarf.position.y = 1.62;
+  vendor.add(vScarf);
+  const vArmR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.32, 0.08)), shirtMat);
+  vArmR.position.set(0.24, 1.22, 0.1);
+  vArmR.rotation.x = -0.55;
+  vendor.add(vArmR);
+  cart.add(vendor);
+
+  const bulb = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.05, 8, 6)), lampGlassMat);
+  bulb.position.set(0.62, 2.22, 0.28);
+  cart.add(bulb);
+
+  const spillMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: spillTex,
+      color: '#ffb070',
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    })
+  );
+  const spill = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(2.6, 2.1)), spillMat);
+  spill.rotation.x = -Math.PI * 0.5;
+  spill.position.set(0, 0.014, 1.35);
+  cart.add(spill);
+
+  const ringMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: '#e8a05a',
+      transparent: true,
+      opacity: 0.14,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  const ring = new THREE.Mesh(trackGeo(new THREE.RingGeometry(0.5, 0.6, 32)), ringMat);
+  ring.rotation.x = -Math.PI * 0.5;
+  ring.position.set(0, 0.018, 1.22);
+  cart.add(ring);
+
+  const light = new THREE.PointLight('#ffb06a', 0, 8.4, 1.5);
+  light.position.set(0, 2.05, 0.55);
+  cart.add(light);
+
+  return { group: cart, hangGroup, hangers, vendor, vArmR, ringMat, light };
 }
 
 function createStrayDog(disposables) {
@@ -1423,6 +1683,7 @@ export function buildBatumiBoulevard(scene, { johnsonActor = null } = {}) {
   const warmHaloTex = makeSoftGlowSpriteTexture(disposables, 'rgba(255,222,146,0.95)', 'rgba(255,148,40,0)');
   const coolHaloTex = makeSoftGlowSpriteTexture(disposables, 'rgba(130,224,255,0.95)', 'rgba(28,96,210,0)');
   const foodSignTex = makeFoodSignTexture(disposables);
+  const cartSignTex = makeCartSignTexture(disposables);
   const awningTex = makeAwningStripeTexture(disposables);
   const viewpointPlaqueTex = makeViewpointPlaqueTexture(disposables);
   const lighthouseStripeTex = makeLighthouseStripeTexture(disposables);
@@ -2041,6 +2302,13 @@ export function buildBatumiBoulevard(scene, { johnsonActor = null } = {}) {
   );
   group.add(foodStand.group);
 
+  const churchkhelaCart = createChurchkhelaCart(
+    disposables,
+    { creamStoneMat, trimWoodMat, oakBenchMat, ironMat, brassMat, lampGlassMat },
+    { cartSignTex, warmHaloTex, spillTex }
+  );
+  group.add(churchkhelaCart.group);
+
   const viewpoint = createViewpointPedestal(disposables, ironMat, brassMat, viewpointPlaqueTex);
   group.add(viewpoint.group);
 
@@ -2518,6 +2786,7 @@ export function buildBatumiBoulevard(scene, { johnsonActor = null } = {}) {
     seaAirZones: SEA_AIR_ZONES,
     interactables: STREET_INTERACTABLES,
     vendorPos: [FOOD_STAND_POS.x, 2.05, FOOD_STAND_POS.z - 0.3],
+    cartVendorPos: [CART_POS.x, 1.72, CART_POS.z - 0.28],
     getDogState() {
       return dogState;
     },
@@ -2579,6 +2848,7 @@ export function buildBatumiBoulevard(scene, { johnsonActor = null } = {}) {
         }
       }
       foodStand.light.intensity = active ? 8.8 * (0.95 + Math.sin(t * 3.1) * 0.05) : 0;
+      churchkhelaCart.light.intensity = active ? 6.4 * (0.94 + Math.sin(t * 2.7) * 0.06) : 0;
       if (!active) {
         tickStrayDog(dogState, dt, playerPos, atmState);
         tickJohnson(johnsonState, dt, playerPos, atmState);
@@ -2621,10 +2891,20 @@ export function buildBatumiBoulevard(scene, { johnsonActor = null } = {}) {
       foodStand.vendor.rotation.y = Math.sin(t * 0.9) * 0.14;
       foodStand.vArmR.rotation.x = -0.6 + Math.sin(t * 2.4) * 0.18;
 
+      churchkhelaCart.hangGroup.rotation.z = Math.sin(t * 1.35) * 0.07;
+      for (let i = 0; i < churchkhelaCart.hangers.length; i++) {
+        churchkhelaCart.hangers[i].rotation.z = Math.sin(t * 1.8 + i * 0.55) * 0.1;
+      }
+      churchkhelaCart.vendor.rotation.y = Math.sin(t * 0.75) * 0.12;
+      churchkhelaCart.vArmR.rotation.x = -0.55 + Math.sin(t * 2.1) * 0.14;
+
       if (playerPos) {
         const dFood = Math.hypot(playerPos.x - FOOD_STAND_POS.x, playerPos.z - (FOOD_STAND_POS.z + 1.5));
         const foodNear = clamp(1 - dFood / 4.2, 0, 1);
         foodStand.ringMat.opacity = 0.12 + foodNear * (0.28 + Math.sin(t * 4.0) * 0.08);
+        const dCart = Math.hypot(playerPos.x - CART_POS.x, playerPos.z - (CART_POS.z + 1.22));
+        const cartNear = clamp(1 - dCart / 3.6, 0, 1);
+        churchkhelaCart.ringMat.opacity = 0.12 + cartNear * (0.26 + Math.sin(t * 3.8) * 0.08);
         const dVp = Math.hypot(playerPos.x - ALPHABET_VIEWPOINT_POS.x, playerPos.z - (ALPHABET_VIEWPOINT_POS.z - 0.9));
         const vpNear = clamp(1 - dVp / 3.8, 0, 1);
         viewpoint.ringMat.opacity = 0.14 + vpNear * (0.34 + Math.sin(t * 4.2) * 0.08);

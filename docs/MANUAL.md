@@ -194,7 +194,7 @@ Accessible via the South Door (`-10%` Buzz and `-0.35★` on exit) or by waking 
 - Stone-paved seafront promenade with cream balustrade, exterior south facade, lamp posts, silhouette palms, and animated Black Sea water.
 - Night landmarks: **Alphabet Tower** (glowing DNA helix & Georgian Mkhedruli strips), **Illuminated Ferris Wheel**, **Ali & Nino** kinetic waterfront sculpture, and distant skyline / Adjara ridge.
 - Two seafront benches (`Breathe Sea Air (-Hangover)` and `Watch Batumi Seafront`): `-32%` Hangover, `-10%` Buzz, `-0.5★`. During Batumi rain the benches read **Wet Bench** and only cut `-12%` Hangover.
-- **Expanded Promenade Street (`boulevard_street.js`):** Walk past the terrace to the **Alphabet Tower viewpoint**, **street food stand** (`Hot Khinkali (5 pcs)` `14₾`, `Batumi Shawarma` `16₾`, `Iced Borjomi` `6₾` — restores HP and cuts Buzz/Hangover/Stars), and a patrolling **stray dog** (pet or feed for `5₾`).
+- **Expanded Promenade Street (`boulevard_street.js`):** Walk past the terrace to the **Alphabet Tower viewpoint**, **street food stand** (`Hot Khinkali (5 pcs)` `14₾`, `Batumi Shawarma` `16₾`, `Iced Borjomi` `6₾` — restores HP and cuts Buzz/Hangover/Stars), a **churchkhela / pelamushi cart** just east of that stand (`Churchkhela Stick` `8₾`, `Pelamushi Cup` `7₾` — cheaper sweets that restore a little HP and cut hangover modestly), and a patrolling **stray dog** (pet or feed for `5₾`).
 - Return door brings you straight back inside `ПИНТА БАР`.
 - Indoor fog (`0.022`) smoothly clears to seafront haze (`0.0038`) outside.
 

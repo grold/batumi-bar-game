@@ -129,6 +129,8 @@ import {
   isNearTv,
 } from '../src/match_watch.js';
 import {
+  CART_MENU,
+  CART_POS,
   DOG_FEED_COST,
   JOHNSON_AMBIENT_LINES,
   JOHNSON_INTERACT_RADIUS,
@@ -137,7 +139,9 @@ import {
   STREET_BOUNDS,
   STREET_COLLIDERS,
   STREET_FOOD_MENU,
+  STREET_INTERACTABLES,
   STRAY_DOG_WAYPOINTS,
+  applyCartOrder,
   applyDogInteraction,
   applyJohnsonInteraction,
   applyStreetFoodOrder,
@@ -1198,6 +1202,55 @@ function checkBoulevardStreet() {
   assert.equal(brokeFood.reason, 'insufficient_cash');
   assert.equal(brokeFood.cash, 2);
 
+  const cartBox = STREET_COLLIDERS.find((c) => c.id === 'churchkhela_cart');
+  assert.ok(cartBox, 'missing churchkhela_cart collider');
+  assert.ok(cartBox.minX > foodBox.maxX, 'churchkhela cart should sit east of the khinkali stand');
+  assert.ok(CART_POS.x > foodBox.maxX && CART_POS.x < -0.2, 'cart should sit between the food stand and the door');
+  const cartInteract = STREET_INTERACTABLES.find((i) => i.id === 'churchkhela_cart');
+  assert.ok(cartInteract, 'missing churchkhela_cart interactable');
+  assert.equal(cartInteract.type, 'churchkhela_cart');
+  const insideCart = clampToStreetBounds(
+    { x: (cartBox.minX + cartBox.maxX) * 0.5, z: (cartBox.minZ + cartBox.maxZ) * 0.5 },
+    0.36
+  );
+  const stillInsideCart =
+    insideCart.x > cartBox.minX &&
+    insideCart.x < cartBox.maxX &&
+    insideCart.z > cartBox.minZ &&
+    insideCart.z < cartBox.maxZ;
+  assert.equal(stillInsideCart, false, 'clampToStreetBounds did not eject from churchkhela_cart collider');
+  const doorClear = clampToStreetBounds({ x: -0.2, z: 7.25 }, 0.36);
+  assert.ok(Math.hypot(doorClear.x + 0.2, doorClear.z - 7.25) < 0.05, 'cart collider must not shove the player off the door');
+
+  const churchkhela = CART_MENU.find((m) => m.id === 'churchkhela');
+  const pelamushi = CART_MENU.find((m) => m.id === 'pelamushi');
+  assert.ok(churchkhela, 'missing churchkhela menu item');
+  assert.ok(pelamushi, 'missing pelamushi menu item');
+  assert.equal(churchkhela.price, 8);
+  assert.equal(pelamushi.price, 7);
+  assert.ok(churchkhela.hpRestore < khinkali.hpRestore, 'churchkhela should restore less HP than khinkali');
+  assert.ok(pelamushi.price < khinkali.price && churchkhela.price < khinkali.price, 'cart sweets should be cheaper than khinkali');
+  const sweet = applyCartOrder({
+    cash: 20,
+    hp: 40,
+    maxHp: 100,
+    buzz: 55,
+    hangover: 70,
+    respect: 4,
+    heat: 1.2,
+    item: churchkhela,
+  });
+  assert.equal(sweet.ok, true);
+  assert.equal(sweet.cash, 20 - churchkhela.price);
+  assert.ok(sweet.hp > 40 && sweet.hangover < 70, 'churchkhela did not restore HP / cut hangover');
+  const pudding = applyCartOrder({ cash: 20, hp: 50, hangover: 60, item: 'pelamushi' });
+  assert.equal(pudding.ok, true);
+  assert.equal(pudding.cash, 20 - pelamushi.price);
+  const brokeCart = applyCartOrder({ cash: 3, hp: 50, buzz: 40, hangover: 40, item: churchkhela });
+  assert.equal(brokeCart.ok, false);
+  assert.equal(brokeCart.reason, 'insufficient_cash');
+  assert.equal(brokeCart.cash, 3);
+
   // Stray dog patrol stays inside bounds and clears all colliders
   const dog = createStrayDogState();
   assert.ok(STRAY_DOG_WAYPOINTS.length >= 4, 'expected stray dog patrol waypoints');
@@ -1225,7 +1278,7 @@ function checkBoulevardStreet() {
   assert.equal(feedRes.ok, true);
   assert.equal(feedRes.cash, 20 - DOG_FEED_COST);
   assert.ok(feedRes.respect > 8 && feedRes.buzz < 40 && feedRes.hangover < 50);
-  console.log('[ok] Batumi Boulevard bounds, street food stand, and stray dog helpers');
+  console.log('[ok] Batumi Boulevard bounds, street food stand, churchkhela cart, and stray dog helpers');
 
   // Harry Johnson boulevard patrol stays inside bounds and handles chat/photo/tip safely
   const johnson = createJohnsonState();
