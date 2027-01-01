@@ -73,6 +73,14 @@ Happy Hour and Dinamo match promos discount wine like every other drink. The Gol
 
 Ordering grants `+8` Respect (`+4` for Borjomi & Khachapuri), or `+16` when ordering your own flight at Booth #2.
 
+### Night Bar Tab (`bar_tab.js`)
+Mikhail `'grold'` will run a **night tab** separate from the VIP panel's saved-progress "Persistent Bar Tab".
+- **Put it on my tab:** extra choice on the draft, wine, and Booth #1 table-service menus. You can charge the tab by choice, or automatically when cash is short. Credit is `60₾`, or `90₾` at Batumi Legend (`200` Respect). Charges that would exceed remaining credit are refused.
+- **HUD / pause / menus:** when the open tab is `> 0₾`, a **TAB** row appears on the HUD and pause card, and bar menus show `Tab: N₾`.
+- **Settle Tab:** pay the full balance from cash at Mikhail's menus. A clean settle (no slip-out) grants `+8` Respect. If cash is short, the toast points you to the TBC Bank ATM.
+- **South Door:** an unpaid tab replaces a quiet exit with **Settle Tab with Mikhail** and **Slip Out Unpaid**. Slipping out adds `+1.5` Trouble, alerts Boris, and keeps the debt flagged in `pinta_bar_progression_v1` (`unpaidTab`) for the next night or visit.
+- **WASTED / KO'D / BUSTED:** remaining cash is applied to the tab automatically. Leftover debt stays flagged. Movement and menus stay available — the tab never soft-locks a night. **Restart** restores playable cash from saved progress and keeps any unpaid tab.
+
 ### Buzz Thresholds
 - **Passive decay:** `-0.22% / s`.
 - **`>= 24%`:** Drunken camera sway, dutch roll, and CSS vignette/ghost overlay scale with Buzz.
@@ -145,7 +153,7 @@ Walk up to the main bar and press `E` for **Bar • Order, Sit & Dance**.
 - Dancing auto-ends on crawl, pause, `WASTED`, `KO'D`, or `BUSTED`.
 
 ### TBC Bank ATM
-A blue **TBC Bank** cash machine stands in the northwest corner, left of the bar. Press `E` to check the card balance or withdraw `20₾` / `50₾` / `100₾`. The card starts with `300₾` each night and resets on restart. Radar marks it with a cyan `₾`.
+A blue **TBC Bank** cash machine stands in the northwest corner, left of the bar. Press `E` to check the card balance or withdraw `20₾` / `50₾` / `100₾`. The card starts with `300₾` each night and resets on restart. Radar marks it with a cyan `₾`. If Mikhail's night tab is open and cash is short, the ATM quote reminds you to withdraw before settling.
 
 ### Booth #2 Tasting Flight Board
 Walk up to Hero Booth #2 and press `E` for **Booth #2 • Flight, Alexey & Seats**. The table menu keeps flight drinks, Alexey, and sitting reachable even though the seat markers sit in the aisle.
@@ -270,13 +278,13 @@ Mini-games support keyboard, mouse, and touch (`Esc` cancels/forfeits). Darts, B
 ## 10. HUD & Circular Radar
 
 - **Top-left:** Dynamic zone badge (`MAIN BAR`, `WEST BOOTHS`, `JUKEBOX CORNER`, `BOULEVARD DOOR`, `BATUMI BOULEVARD`), active track badge, and multiplayer pill (click to change nickname, max 18 chars, saved in `localStorage` as `pinta_mp_name`).
-- **Top-right stats panel:** Cash (`₾`), HP bar, 5 Trouble Stars (flashing during chase), Respect, Buzz meter, conditional Hangover meter (shown when `> 0%`), and Held Drink card (live liquid fill + remaining sips).
+- **Top-right stats panel:** Cash (`₾`), conditional **TAB** row (shown when Mikhail's night tab is `> 0₾`), HP bar, 5 Trouble Stars (flashing during chase), Respect, Buzz meter, conditional Hangover meter (shown when `> 0%`), and Held Drink card (live liquid fill + remaining sips).
 - **Bottom-left camera-up radar:** Room & walls, Batumi Boulevard terrace/benches/Black Sea, east twilight windows, furniture/colliders, beer tap (`🍺`), flight dot, jukebox (`♪`), dartboard & beer pong icons, NPC blips (Boris blinks red/blue during chase), remote player diamonds, directional player arrow, and North compass badge (`N`).
 - **Bottom-center:** Up to 3 stacked toasts, clickable contextual `[E]` interact prompt, and controls legend.
 - **World-space overlays:** Floating speech bubbles (clamped clear of the top-right stats panel), drunk/hangover CSS distortion layers, bouncer alert flash border, and weighted boot **loading bar overlay** (`loading.js`).
 
-### Persistent Bar Tab, Cosmetics & VIP Leaderboard (`progression.js`, `cosmetics.js`)
-Click the **VIP pill** to view saved progress (`localStorage` key `pinta_bar_progression_v1`), mini-game high scores, leaderboard (merged with `/api/mp/leaderboard`), and cosmetic wardrobe (attached to Valeko's `Head` bone / held glasses):
+### Saved Progress, Cosmetics & VIP Leaderboard (`progression.js`, `cosmetics.js`)
+The VIP panel kicker still reads **PERSISTENT BAR TAB**, which means saved career progress — not Mikhail's night tab. Click the **VIP pill** to view saved progress (`localStorage` key `pinta_bar_progression_v1`, including `unpaidTab` when a night tab is still open), mini-game high scores, leaderboard (merged with `/api/mp/leaderboard`), and cosmetic wardrobe (attached to Valeko's `Head` bone / held glasses):
 - **Batumi Sunglasses (`Shades`):** Unlock free at `30` Respect, or buy early for `35₾`.
 - **Georgian Papakha (`Papakha`):** Unlock free at `80` Respect, or buy early for `75₾`.
 - **Golden Pint Mug (`Gold Mug`):** Unlock free at `140` Respect, or buy early for `120₾`.
@@ -297,6 +305,6 @@ Click the **VIP pill** to view saved progress (`localStorage` key `pinta_bar_pro
 
 - **Phases:** `title` → `playing` ↔ `menu` / `paused` → `wasting` (`1.65s` ragdoll collapse) → `wasted` (`WASTED` or `KO'D`) or `busted`.
 - **Read-only inspection hooks** (`game/src/main.js`, used by `npm run verify`):
-  - `window.__pintaState()` — phase, cash, respect, buzz, hangover, `hp`/`maxHp`/`blocking`/`dodging`/`activeFighters`, `seated`/`seatedId`/`mpPlayers`, outside, heat, stars, pintsOrdered, legendReached, bouncerChasing, `photoMode`/`photoSave`, track, heldDrink, playerPos/Yaw, cameraYaw, activePrompt, bouncerPos, NPC coordinates, `atmosphere.rainIntensity`.
+  - `window.__pintaState()` — phase, cash, respect, buzz, hangover, `hp`/`maxHp`/`blocking`/`dodging`/`activeFighters`, `seated`/`seatedId`/`mpPlayers`, outside, heat, stars, pintsOrdered, legendReached, bouncerChasing, `photoMode`/`photoSave`, track, heldDrink, playerPos/Yaw, cameraYaw, activePrompt, bouncerPos, NPC coordinates, `atmosphere.rainIntensity`, read-only `barTab` (`balance`, `creditLimit`, `remainingCredit`, `unpaid`, `slippedOut`, `payOnTab`).
   - `window.__pintaForceRain(on)` — verify/debug override that forces rain on or off.
   - `window.__pintaInfo` — GLB fallback flags, `playerHasSocket`, heights, animation clip lists, and `getRenderStats()` (`calls`, `triangles`, `geometries`, `textures`).

@@ -11,6 +11,7 @@
   - `bar_props.js` — 3D dartboard cabinet and Beer Pong table props + colliders appended at boot.
   - `booth_seating.js` / `booth_tables.js` — west-booth sit poses plus Booth #1/#3 table props, menus, quiet-sit, coat-check, and pub nardi state.
   - `nardi.js` — pure pub-nardi rules used by the Booth #1 mini-game and static verify checks.
+  - `bar_tab.js` — pure night-tab credit limit, charge, settle, slip-out, and knockout collection (no Three.js / DOM).
   - `boulevard.js` — Batumi Boulevard seafront terrace (`isOutside`), WASTED ragdoll pose helper.
   - `minigames.js` / `minigames.css` — Darts, Beer Pong, Arm-Wrestle, Pour Shift, and Booth #1 Pub Nardi overlays.
   - `audio.js` / `hud.js` — Procedural SFX + live `cliamp` playback, DOM HUD.

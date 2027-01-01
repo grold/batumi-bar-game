@@ -41,6 +41,8 @@ export class HudController {
     this.endScreen = document.getElementById('end-screen');
 
     this.cashEl = document.getElementById('hud-cash');
+    this.tabRow = document.getElementById('hud-tab-row');
+    this.tabEl = document.getElementById('hud-tab');
     this.respectEl = document.getElementById('hud-respect');
     this.starsRow = document.getElementById('hud-stars');
     this.starEls = [...document.querySelectorAll('#hud-stars .star')];
@@ -112,6 +114,8 @@ export class HudController {
     this.radarAlertTag = document.getElementById('radar-alert-tag');
 
     this.pauseCash = document.getElementById('pause-cash');
+    this.pauseTabRow = document.getElementById('pause-tab-row');
+    this.pauseTab = document.getElementById('pause-tab');
     this.pauseRespect = document.getElementById('pause-respect');
     this.pauseBuzz = document.getElementById('pause-buzz');
     this.pauseStars = document.getElementById('pause-stars');
@@ -442,6 +446,11 @@ export class HudController {
 
     if (phase === 'paused') {
       this.pauseCash.textContent = `${stats.cash ?? 0}₾`;
+      const tab = Math.max(0, Math.round(stats.tab ?? 0));
+      if (this.pauseTabRow && this.pauseTab) {
+        this.pauseTabRow.classList.toggle('hidden', tab <= 0);
+        this.pauseTab.textContent = `${tab}₾`;
+      }
       this.pauseRespect.textContent = `${stats.respect ?? 0}`;
       this.pauseBuzz.textContent = `${Math.round(stats.buzz ?? 0)}%`;
       this.pauseStars.textContent = `${stats.starsInt ?? 0}`;
@@ -505,11 +514,12 @@ export class HudController {
     this.toasts = [];
   }
 
-  openMenu({ kicker, title, quote, options, cash }) {
+  openMenu({ kicker, title, quote, options, cash, tab }) {
     this.menuKicker.textContent = kicker;
     this.menuTitle.textContent = title;
     this.menuQuote.textContent = quote;
-    this.menuCash.textContent = `Cash: ${cash}₾`;
+    const tabAmt = Math.max(0, Math.round(tab ?? 0));
+    this.menuCash.textContent = tabAmt > 0 ? `Cash: ${cash}₾ • Tab: ${tabAmt}₾` : `Cash: ${cash}₾`;
     this.menuOptions.innerHTML = '';
     this.menuOptions.classList.toggle('compact', options.length > 6);
     this.activeMenuHandlers = [];
@@ -554,6 +564,11 @@ export class HudController {
 
   updateStats(state, trackName, zoneLabel) {
     this.cashEl.textContent = `${state.cash}₾`;
+    const tab = Math.max(0, Math.round(state.barTab ?? state.tab ?? 0));
+    if (this.tabRow && this.tabEl) {
+      this.tabRow.classList.toggle('hidden', tab <= 0);
+      this.tabEl.textContent = `${tab}₾`;
+    }
     this.respectEl.textContent = `${Math.round(state.respect)}`;
     const hp = Math.max(0, Math.min(100, Math.round(state.hp ?? 100)));
     if (this.hpPctEl && this.hpFillEl) {

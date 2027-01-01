@@ -543,6 +543,11 @@ body,
   text-shadow: 0 2px 10px rgba(105, 224, 124, 0.35);
 }
 
+.stat-value.tab {
+  color: #ffb070;
+  text-shadow: 0 2px 10px rgba(255, 140, 70, 0.35);
+}
+
 .stat-value.respect {
   color: var(--respect-gold);
   text-shadow: 0 2px 10px rgba(255, 212, 90, 0.3);

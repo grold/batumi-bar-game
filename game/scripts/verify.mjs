@@ -198,10 +198,24 @@ import {
   purchaseCosmetic,
   recordMiniGameScore,
   sanitizePlayerName,
+  sanitizeProgression,
   saveProgression,
   syncCosmeticUnlocks,
   toggleCosmetic,
 } from '../src/progression.js';
+import {
+  TAB_CREDIT_BASE,
+  TAB_CREDIT_LEGEND,
+  TAB_SETTLE_RESPECT,
+  TAB_SLIP_HEAT,
+  applyCashToTab,
+  canChargeTab,
+  chargeTab,
+  creditLimit,
+  remainingCredit,
+  settleTab,
+  slipOutUnpaid,
+} from '../src/bar_tab.js';
 import { startMultiplayerServer } from '../multiplayer-server.mjs';
 import { checkControlRequest, parseBridgeHost } from '../cliamp-stream.mjs';
 import { parseBridgeUrl, resolveAppVersion } from '../vite.config.js';
@@ -373,11 +387,17 @@ async function checkWineList() {
     const where = booth ? 'booth' : 'bar';
     const sim = makeDrinkSim();
     const openRoot = () => (booth ? sim._openBoothTableOrderMenu() : sim._openBartenderMenu());
-    const rootTitles = [...BEER_MENU.map((b) => b.name), 'Wine List →', ...(booth ? [] : ['Work a Pour Shift (+₾)'])];
+    const rootTitles = [
+      ...BEER_MENU.map((b) => b.name),
+      'Wine List →',
+      'Put it on my tab',
+      ...(booth ? [] : ['Work a Pour Shift (+₾)']),
+    ];
     openRoot();
     assert.deepEqual(sim.menu.options.map((o) => o.title), rootTitles, `${where} menu lost an existing choice`);
     pickMenuOption(sim, 'Wine List');
     assert.deepEqual(sim.menu.options.slice(0, 3).map((o) => o.title), WINE_MENU.map((w) => w.name));
+    assert.ok(sim.menu.options.some((o) => o.title === 'Put it on my tab'), `${where} wine menu missing tab option`);
     assert.ok(sim.menu.options.length <= 6, 'wine menu should fit the 6-row menu');
     pickMenuOption(sim, '← Back');
     assert.deepEqual(sim.menu.options.map((o) => o.title), rootTitles, `${where} wine menu does not lead back`);
@@ -430,7 +450,14 @@ async function checkWineList() {
 
     const broke = makeDrinkSim({ cash: wine.price - 1 });
     broke._openWineMenu();
-    assert.equal(broke.menu.options.find((o) => o.title === wine.name).disabled, true, `${wine.id} should need ${wine.price}₾`);
+    assert.equal(broke.menu.options.find((o) => o.title === wine.name).disabled, false, `${wine.id} should charge the tab when cash is short`);
+    pickMenuOption(broke, wine.name);
+    assert.equal(broke.cash, wine.price - 1, `${wine.id} tab order should leave cash untouched`);
+    assert.equal(broke.barTab, wine.price, `${wine.id} tab order should add the pour to the tab`);
+
+    const tapped = makeDrinkSim({ cash: 0, barTab: TAB_CREDIT_BASE, respect: 0 });
+    tapped._openWineMenu();
+    assert.equal(tapped.menu.options.find((o) => o.title === wine.name).disabled, true, `${wine.id} should stop at the credit limit`);
 
     const { mesh } = await createBeerInstance(wine);
     assert.equal(mesh.name, 'WineGlass', `${wine.id} should use the shared wine glass`);
@@ -1764,6 +1791,7 @@ function checkProgressionUnit() {
   const loaded = loadProgression(hostileStore);
   assert.equal(loaded.cash, 0);
   assert.equal(loaded.respect, 0);
+  assert.equal(loaded.unpaidTab, 0);
   assert.ok(!loaded.name.includes('<') && !loaded.name.includes('>'));
   assert.ok(loaded.name.length <= 20);
   assert.equal(loaded.highScores.darts, MAX_DARTS_SCORE);
@@ -1821,7 +1849,93 @@ function checkProgressionUnit() {
   assert.equal(merged[1].name, 'Valeko');
   assert.equal(merged[1].isLocal, true);
   assert.equal(merged.filter((e) => e.name.toLowerCase() === 'valeko').length, 1);
+  const legacy = sanitizeProgression({ name: 'Valeko', cash: 80, respect: 10 });
+  assert.equal(legacy.unpaidTab, 0, 'legacy saves without unpaidTab must default to 0');
+  const owing = sanitizeProgression({ cash: 40, unpaidTab: 18.4 });
+  assert.equal(owing.unpaidTab, 18);
+  const clampedTab = sanitizeProgression({ unpaidTab: 999 });
+  assert.equal(clampedTab.unpaidTab, 90);
+  const tabStore = makeMemoryStorage();
+  assert.equal(saveProgression({ ...createDefaultProgression(), unpaidTab: 24 }, tabStore), true);
+  assert.equal(loadProgression(tabStore).unpaidTab, 24);
+
   console.log('[ok] progression persistence, sanitization, cosmetics & leaderboard unit tests');
+}
+
+function checkBarTabUnit() {
+  assert.equal(creditLimit(0), TAB_CREDIT_BASE);
+  assert.equal(creditLimit(199), TAB_CREDIT_BASE);
+  assert.equal(creditLimit(200), TAB_CREDIT_LEGEND);
+  assert.equal(remainingCredit(12, 0), TAB_CREDIT_BASE - 12);
+  assert.equal(canChargeTab({ tab: 50, price: 12, respect: 0 }), false);
+  assert.equal(canChargeTab({ tab: 48, price: 12, respect: 0 }), true);
+  assert.equal(canChargeTab({ tab: 80, price: 10, respect: 200 }), true);
+  assert.equal(canChargeTab({ tab: 0, price: 0, respect: 0 }), false);
+
+  const charged = chargeTab({ tab: 10, price: 14, respect: 0 });
+  assert.equal(charged.ok, true);
+  assert.equal(charged.tab, 24);
+  const over = chargeTab({ tab: 50, price: 12, respect: 0 });
+  assert.equal(over.ok, false);
+  assert.equal(over.tab, 50);
+
+  const settled = settleTab({ tab: 24, cash: 40, slippedOut: false });
+  assert.equal(settled.ok, true);
+  assert.equal(settled.cash, 16);
+  assert.equal(settled.tab, 0);
+  assert.equal(settled.respectDelta, TAB_SETTLE_RESPECT);
+  const afterSlip = settleTab({ tab: 24, cash: 40, slippedOut: true });
+  assert.equal(afterSlip.ok, true);
+  assert.equal(afterSlip.respectDelta, 0);
+  const short = settleTab({ tab: 24, cash: 10 });
+  assert.equal(short.ok, false);
+  assert.equal(short.reason, 'insufficient');
+  assert.equal(short.shortfall, 14);
+  assert.equal(short.cash, 10);
+
+  const slipped = slipOutUnpaid({ tab: 18, heat: 0.4 });
+  assert.equal(slipped.ok, true);
+  assert.equal(slipped.unpaidTab, 18);
+  assert.equal(slipped.alertBoris, true);
+  assert.ok(Math.abs(slipped.heat - (0.4 + TAB_SLIP_HEAT)) < 1e-9);
+  assert.equal(slipOutUnpaid({ tab: 0, heat: 1 }).ok, false);
+
+  const collected = applyCashToTab({ tab: 30, cash: 12 });
+  assert.equal(collected.paid, 12);
+  assert.equal(collected.cash, 0);
+  assert.equal(collected.unpaidTab, 18);
+
+  const sim = makeDrinkSim({ cash: 200, respect: 0 });
+  sim._openBartenderMenu();
+  pickMenuOption(sim, 'Put it on my tab');
+  assert.equal(sim.payDrinksOnTab, true);
+  pickMenuOption(sim, BEER_MENU[0].name);
+  assert.equal(sim.cash, 200, 'tab-by-choice should not spend cash');
+  assert.equal(sim.barTab, BEER_MENU[0].price);
+  sim.cash = 200;
+  sim._openBartenderMenu();
+  pickMenuOption(sim, 'Settle Tab');
+  assert.equal(sim.barTab, 0);
+  assert.equal(sim.cash, 200 - BEER_MENU[0].price);
+  assert.equal(sim.respect, 8 + TAB_SETTLE_RESPECT);
+
+  const door = makeDrinkSim({ cash: 5, barTab: 18, boulevard: { doorOutsidePos: [1, 2, 3] } });
+  door.playerPos = { set() {}, x: 0, z: 0 };
+  door._openDoorMenu();
+  assert.ok(door.menu.options.some((o) => o.title === 'Slip Out Unpaid'));
+  assert.ok(door.menu.options.some((o) => o.title === 'Settle Tab with Mikhail'));
+  pickMenuOption(door, 'Slip Out Unpaid');
+  assert.equal(door.barTab, 18);
+  assert.equal(door.tabSlippedOut, true);
+  assert.ok(door.heat >= 1 + TAB_SLIP_HEAT - 0.01);
+  assert.equal(door.bouncerChasing, true);
+
+  const ko = makeDrinkSim({ cash: 10, barTab: 22 });
+  ko._collectTabOnKnockout();
+  assert.equal(ko.cash, 0);
+  assert.equal(ko.barTab, 12);
+
+  console.log('[ok] bar tab credit, settle, slip-out, and knockout collection');
 }
 
 async function checkMultiplayerLeaderboardEndpoint() {
@@ -2810,6 +2924,7 @@ checkSupraMode();
 checkMpSocial();
 await checkMultiplayerWsIntegration();
 checkProgressionUnit();
+checkBarTabUnit();
 await checkMultiplayerLeaderboardEndpoint();
 if (!staticOnly) {
   await runSmokeTest();
