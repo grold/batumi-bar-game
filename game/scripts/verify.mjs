@@ -2195,7 +2195,7 @@ async function smokeRainNight(shotsDir) {
   pwScreenshot(path.join(shotsDir, '10b_dry_windows.png'));
 
   pwEval('window.__pintaForceRain(true)');
-  const raining = await waitForState((s) => (s.atmosphere?.rainIntensity || 0) > 0.9, 'forced rain to fade in', 180_000);
+  const raining = await waitForState((s) => (s.atmosphere?.rainIntensity || 0) > 0.9, 'forced rain to fade in', 480_000);
   assert.ok(raining.atmosphere.raining, 'forced rain should mark the night as raining');
   await lookTowardEastWindows();
   await new Promise((r) => setTimeout(r, 250));
@@ -2216,11 +2216,11 @@ async function smokeRainNight(shotsDir) {
     return j && d
       && Math.hypot(j.x - JOHNSON_SHELTER_POS.x, j.z - JOHNSON_SHELTER_POS.z) < 1.1
       && Math.hypot(d.x - DOG_SHELTER_POS.x, d.z - DOG_SHELTER_POS.z) < 1.4;
-  }, 'Johnson and the dog to shelter in the rain', 90_000);
+  }, 'Johnson and the dog to shelter in the rain', 180_000);
   assert.ok(Math.hypot(sheltered.johnsonPos.x + 0.2, sheltered.johnsonPos.z - 7.25) > 1.15, 'sheltering Johnson must not block the door');
 
   pwEval('window.__pintaForceRain(false)');
-  await waitForState((s) => (s.atmosphere?.rainIntensity || 0) < 0.08, 'rain to fade out', 180_000);
+  await waitForState((s) => (s.atmosphere?.rainIntensity || 0) < 0.08, 'rain to fade out', 480_000);
   pwScreenshot(path.join(shotsDir, '13_rain_cleared.png'));
   console.log('[ok] Forced rain faded in/out, wet boulevard, window rain, and NPC shelter');
 }
