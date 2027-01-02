@@ -4815,6 +4815,8 @@ export class GameSimulation {
         sitting: Boolean(this.seatedSeat),
         dancing: Boolean(this.dancingOnBar),
         outside: isOutside,
+        cosmetics: this.progression?.equippedCosmetics || [],
+        heldDrink: this.heldDrink?.id || null,
       });
     }
 

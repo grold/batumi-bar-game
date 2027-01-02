@@ -174,20 +174,25 @@ import {
 } from '../src/supra.js';
 import {
   DUEL_GAMES,
+  HELD_DRINK_IDS,
   MAX_DUEL_BET,
   MIN_DUEL_BET,
+  MP_WORLD_BOUNDS,
   QUICK_EMOTES,
   computeArmWrestleDuelScore,
   computeDuelPayout,
   createDuelRecord,
+  sanitizeCosmetics,
   sanitizeDuelGame,
   sanitizeDuelScore,
   sanitizeEmote,
+  sanitizeHeldDrink,
   sanitizePartyEvent,
   transitionDuelState,
   validateDuelBet,
 } from '../src/mp_social.js';
 import {
+  COSMETIC_IDS,
   MAX_BEER_PONG_SCORE,
   MAX_DARTS_SCORE,
   STORAGE_KEY,
@@ -202,6 +207,7 @@ import {
   syncCosmeticUnlocks,
   toggleCosmetic,
 } from '../src/progression.js';
+import { MultiplayerClient } from '../src/multiplayer.js';
 import { startMultiplayerServer } from '../multiplayer-server.mjs';
 import { checkControlRequest, parseBridgeHost } from '../cliamp-stream.mjs';
 import { parseBridgeUrl, resolveAppVersion } from '../vite.config.js';
@@ -1557,7 +1563,103 @@ function checkMpSocial() {
   assert.equal(dCancel.status, 'expired');
   assert.equal(computeDuelPayout({ bet: 10, winnerId: 1, playerId: 1, status: 'cancelled' }).delta, 0);
 
-  console.log('[ok] mp_social emotes, party sanitizer, and PvP duel state/payouts');
+  // MP world bounds stay aligned with interior room and expanded Batumi Boulevard
+  assert.ok(MP_WORLD_BOUNDS.minX <= STREET_BOUNDS.minX, 'MP_WORLD_BOUNDS.minX must cover STREET_BOUNDS.minX');
+  assert.ok(MP_WORLD_BOUNDS.maxX >= STREET_BOUNDS.maxX, 'MP_WORLD_BOUNDS.maxX must cover STREET_BOUNDS.maxX');
+  assert.ok(MP_WORLD_BOUNDS.minX <= DEFAULT_LAYOUT.room.minX, 'MP_WORLD_BOUNDS.minX must cover room.minX');
+  assert.ok(MP_WORLD_BOUNDS.maxX >= DEFAULT_LAYOUT.room.maxX, 'MP_WORLD_BOUNDS.maxX must cover room.maxX');
+  assert.ok(MP_WORLD_BOUNDS.minZ <= DEFAULT_LAYOUT.room.minZ, 'MP_WORLD_BOUNDS.minZ must cover room.minZ');
+  assert.ok(MP_WORLD_BOUNDS.maxZ >= STREET_BOUNDS.maxZ, 'MP_WORLD_BOUNDS.maxZ must cover STREET_BOUNDS.maxZ');
+
+  // Held drink allowlist mirrors BEER_MENU + WINE_MENU with zero drift
+  const expectedDrinkIds = [...BEER_MENU, ...WINE_MENU].map((drink) => drink.id);
+  assert.deepEqual([...HELD_DRINK_IDS].sort(), expectedDrinkIds.sort(), 'HELD_DRINK_IDS drifted from BEER_MENU + WINE_MENU');
+
+  // Cosmetics sanitizer allowlists, deduplicates, caps input scan, and returns canonical order
+  assert.deepEqual(
+    sanitizeCosmetics(['goldenMug', 'hack_hat', 'papakha', 'papakha', 42, 'sunglasses', null]),
+    COSMETIC_IDS
+  );
+  assert.deepEqual(sanitizeCosmetics('sunglasses'), []);
+  assert.deepEqual(sanitizeCosmetics(Array(30).fill('bogus')), []);
+
+  // Held drink sanitizer enforces strict allowlist
+  for (const id of expectedDrinkIds) {
+    assert.equal(sanitizeHeldDrink(id), id);
+  }
+  for (const bad of ['poison', 'STOUT', '', null, undefined, 123, { id: 'stout' }]) {
+    assert.equal(sanitizeHeldDrink(bad), null);
+  }
+
+  // Headless MultiplayerClient state/event bounds + dancing/cosmetics/heldDrink round-trip
+  const sentFrames = [];
+  const mpEvents = [];
+  const client = new MultiplayerClient(null, { onEvent: (e) => mpEvents.push(e) });
+  client.connected = true;
+  client.id = 1;
+  client.ws = { readyState: 1, send: (raw) => sentFrames.push(JSON.parse(raw)), close: () => {} };
+  assert.equal(
+    client.sendState({
+      x: -11.4,
+      y: 1.08,
+      z: 8.65,
+      yaw: 0.4,
+      anim: 'HoldIdle',
+      buzz: 15,
+      sitting: false,
+      dancing: true,
+      outside: true,
+      cosmetics: ['papakha', 'invalid', 'sunglasses', 'papakha'],
+      heldDrink: 'saperavi',
+    }),
+    true
+  );
+  assert.equal(sentFrames[0].x, -11.4);
+  assert.equal(sentFrames[0].dancing, true);
+  assert.deepEqual(sentFrames[0].cosmetics, ['sunglasses', 'papakha']);
+  assert.equal(sentFrames[0].heldDrink, 'saperavi');
+
+  // Extreme coordinates clamp to MP_WORLD_BOUNDS, and cosmetics/heldDrink changes force quick send
+  client.lastSendAt = 0;
+  assert.equal(client.sendEvent('wave', { x: 14.8, z: 15.65 }), true);
+  assert.equal(sentFrames[1].x, 14.8);
+  assert.equal(client.sendEvent('wave', { x: 99, z: 15.65 }), true);
+  assert.equal(sentFrames[2].x, MP_WORLD_BOUNDS.maxX);
+
+  // Incoming players/join/event preserve expanded X and sanitize new fields
+  client._handleMessage(JSON.stringify({
+    type: 'players',
+    players: [
+      {
+        id: 2,
+        name: 'Giorgi',
+        color: '#2ec4b6',
+        x: 14.8,
+        y: 1.08,
+        z: 15.65,
+        yaw: 0,
+        anim: 'Idle',
+        buzz: 10,
+        sitting: false,
+        dancing: true,
+        outside: true,
+        cosmetics: ['goldenMug', 'bad_item'],
+        heldDrink: 'flight',
+      },
+    ],
+  }));
+  const remotes = client.getRemotePlayers();
+  assert.equal(remotes.length, 1);
+  assert.equal(remotes[0].x, 14.8);
+  assert.equal(remotes[0].y, 1.08);
+  assert.equal(remotes[0].dancing, true);
+  assert.deepEqual(remotes[0].cosmetics, ['goldenMug']);
+  assert.equal(remotes[0].heldDrink, 'flight');
+  client._handleMessage(JSON.stringify({ type: 'event', kind: 'wave', id: 2, x: -11.4, z: 8.65 }));
+  assert.equal(mpEvents[0].x, -11.4);
+  client.dispose();
+
+  console.log('[ok] mp_social bounds, cosmetics/drink sanitizers, emotes, party sanitizer, and PvP duel state/payouts');
 }
 
 function createTestWsClient(url) {
@@ -1657,6 +1759,80 @@ async function checkMultiplayerWsIntegration() {
     c2.send({ type: 'hello', name: 'Giorgi' });
     await c1.waitFor((m) => m.type === 'join' && m.player?.id === w2.id, 'c2 join');
 
+    // 0. Expanded boulevard X bounds, dancing, cosmetics, and held drink sync
+    c1.send({
+      type: 'state',
+      x: -11.4,
+      y: 0,
+      z: 8.65,
+      yaw: 0.2,
+      anim: 'HoldIdle',
+      buzz: 12,
+      sitting: false,
+      dancing: false,
+      outside: true,
+      cosmetics: ['papakha', 'sunglasses', 'hack_hat', 'papakha', 42],
+      heldDrink: 'saperavi',
+    });
+    c2.send({
+      type: 'state',
+      x: 14.8,
+      y: 1.08,
+      z: 15.65,
+      yaw: -0.5,
+      anim: 'Wave',
+      buzz: 20,
+      sitting: false,
+      dancing: true,
+      outside: true,
+      cosmetics: ['goldenMug'],
+      heldDrink: 'flight',
+    });
+    const snap = await c1.waitFor((m) => {
+      if (m.type !== 'players' || !Array.isArray(m.players)) return false;
+      const p1 = m.players.find((p) => p.id === w1.id);
+      const p2 = m.players.find((p) => p.id === w2.id);
+      return p1?.heldDrink === 'saperavi' && p2?.heldDrink === 'flight';
+    }, 'boulevard state snapshot');
+    const p1Snap = snap.players.find((p) => p.id === w1.id);
+    const p2Snap = snap.players.find((p) => p.id === w2.id);
+    assert.equal(p1Snap.x, -11.4);
+    assert.equal(p1Snap.z, 8.65);
+    assert.equal(p1Snap.dancing, false);
+    assert.deepEqual(p1Snap.cosmetics, ['sunglasses', 'papakha']);
+    assert.equal(p1Snap.heldDrink, 'saperavi');
+    assert.equal(p2Snap.x, 14.8);
+    assert.equal(p2Snap.y, 1.08);
+    assert.equal(p2Snap.z, 15.65);
+    assert.equal(p2Snap.dancing, true);
+    assert.deepEqual(p2Snap.cosmetics, ['goldenMug']);
+    assert.equal(p2Snap.heldDrink, 'flight');
+
+    // Out-of-bounds clamping, invalid drink clearing, and omitted legacy fields
+    c1.send({ type: 'state', x: -99, y: 0, z: 8.65, anim: 'Idle', heldDrink: 'poison' });
+    c2.send({ type: 'state', x: 99, y: 0, z: 8.65, anim: 'Idle' });
+    const clampedSnap = await c1.waitFor((m) => {
+      if (m.type !== 'players' || !Array.isArray(m.players)) return false;
+      const p1 = m.players.find((p) => p.id === w1.id);
+      const p2 = m.players.find((p) => p.id === w2.id);
+      return p1?.x === -19 && p2?.x === 19;
+    }, 'clamped bounds snapshot');
+    const p1Clamped = clampedSnap.players.find((p) => p.id === w1.id);
+    const p2Clamped = clampedSnap.players.find((p) => p.id === w2.id);
+    assert.equal(p1Clamped.heldDrink, null);
+    assert.deepEqual(p1Clamped.cosmetics, []);
+    assert.equal(p2Clamped.dancing, false);
+    assert.deepEqual(p2Clamped.cosmetics, []);
+    assert.equal(p2Clamped.heldDrink, null);
+
+    // Event coordinates preserve boulevard ends and clamp extremes
+    c1.send({ type: 'event', kind: 'wave', x: -11.4, z: 8.65 });
+    const waveWest = await c2.waitFor((m) => m.type === 'event' && m.kind === 'wave', 'wave west');
+    assert.equal(waveWest.x, -11.4);
+    c1.send({ type: 'event', kind: 'wave', x: 99, z: 15.65 });
+    const waveClamped = await c2.waitFor((m) => m.type === 'event' && m.kind === 'wave', 'wave clamped');
+    assert.equal(waveClamped.x, 19);
+
     // 1. Round party broadcast + cooldown drop
     c1.send({ type: 'event', kind: 'round_party', partyKind: 'chacha' });
     const partyEvt = await c2.waitFor((m) => m.type === 'event' && m.kind === 'round_party', 'round_party');
@@ -1716,7 +1892,7 @@ async function checkMultiplayerWsIntegration() {
     const cancelled = await c2.waitFor((m) => m.type === 'duel_cancelled' && m.duelId === invDisc.duelId, 'duel_cancelled disconnect');
     assert.equal(cancelled.reason, 'disconnect');
 
-    console.log('[ok] 2-client WebSocket integration (party sync, cooldown, emotes, PvP duel, bet/score guards, disconnect cleanup)');
+    console.log('[ok] 2-client WebSocket integration (boulevard bounds, cosmetics, held drinks, dance, party sync, emotes, PvP duel, disconnect cleanup)');
   } finally {
     c1.close();
     c2.close();

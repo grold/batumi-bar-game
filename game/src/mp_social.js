@@ -3,7 +3,54 @@
  * Shared by both the browser client and `game/multiplayer-server.mjs` (Node built-ins only).
  */
 
+import { COSMETIC_IDS } from './progression.js';
+
 const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F-\u009F\u2028\u2029\u202A-\u202E\u2066-\u2069]/g;
+
+// Covers both interior bar room and expanded Batumi Boulevard STREET_BOUNDS ([-18.7, 18.7], z <= 16.05).
+// Checked strictly against STREET_BOUNDS and DEFAULT_LAYOUT.room in game/scripts/verify.mjs.
+export const MP_WORLD_BOUNDS = Object.freeze({
+  minX: -19,
+  maxX: 19,
+  minY: -0.5,
+  maxY: 2.5,
+  minZ: -6,
+  maxZ: 17,
+});
+
+// Mirrors BEER_MENU and WINE_MENU ids in game/src/config.js (kept import-free for Dockerfile server runtime).
+// Verified exact match in game/scripts/verify.mjs.
+export const HELD_DRINK_IDS = Object.freeze([
+  'stout',
+  'amber',
+  'wheat',
+  'lager',
+  'flight',
+  'water',
+  'saperavi',
+  'rkatsiteli',
+  'house_wine',
+]);
+
+export const ALLOWED_COSMETIC_IDS = new Set(COSMETIC_IDS);
+export const ALLOWED_HELD_DRINK_IDS = new Set(HELD_DRINK_IDS);
+
+export function sanitizeCosmetics(raw) {
+  if (!Array.isArray(raw)) return [];
+  const picked = new Set();
+  for (let i = 0; i < raw.length && i < 16; i++) {
+    const item = raw[i];
+    if (typeof item === 'string' && ALLOWED_COSMETIC_IDS.has(item)) {
+      picked.add(item);
+    }
+  }
+  return COSMETIC_IDS.filter((id) => picked.has(id));
+}
+
+export function sanitizeHeldDrink(raw) {
+  if (typeof raw !== 'string') return null;
+  return ALLOWED_HELD_DRINK_IDS.has(raw) ? raw : null;
+}
 
 export function sanitizeSocialText(raw, maxLen = 80) {
   if (typeof raw !== 'string') return '';
