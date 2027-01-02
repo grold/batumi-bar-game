@@ -1,12 +1,17 @@
 import * as THREE from 'three';
 import {
+  MP_WORLD_BOUNDS,
   getQuickEmote,
+  sanitizeCosmetics,
   sanitizeDuelGame,
   sanitizeDuelScore,
   sanitizeEmote,
+  sanitizeHeldDrink,
   sanitizePartyEvent,
   validateDuelBet,
 } from './mp_social.js';
+import { findDrink } from './config.js';
+import { createCosmeticsController } from './cosmetics.js';
 
 const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F-\u009F\u2028\u2029\u202A-\u202E\u2066-\u2069]/g;
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
@@ -211,7 +216,10 @@ export class MultiplayerClient {
     this.lastSendAt = 0;
     this.lastSentAnim = '';
     this.lastSentSitting = false;
+    this.lastSentDancing = false;
     this.lastSentOutside = false;
+    this.lastSentCosmeticsKey = '';
+    this.lastSentHeldDrink = null;
 
     this.remotes = new Map(); // id -> remote entry
     this.rootGroup = this.scene ? new THREE.Group() : null;
@@ -239,8 +247,19 @@ export class MultiplayerClient {
       head: new THREE.SphereGeometry(0.142, 14, 12),
       eye: new THREE.SphereGeometry(0.017, 6, 6),
       hair: new THREE.SphereGeometry(0.146, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56),
-      pint: new THREE.CylinderGeometry(0.044, 0.036, 0.135, 12),
-      foam: new THREE.CylinderGeometry(0.046, 0.045, 0.032, 12),
+      pintGlass: new THREE.CylinderGeometry(0.048, 0.039, 0.148, 12),
+      pintLiquid: new THREE.CylinderGeometry(0.041, 0.034, 0.118, 12),
+      foam: new THREE.CylinderGeometry(0.045, 0.043, 0.026, 12),
+      wineBase: new THREE.CylinderGeometry(0.036, 0.036, 0.008, 10),
+      wineStem: new THREE.CylinderGeometry(0.006, 0.006, 0.075, 8),
+      wineBowl: new THREE.CylinderGeometry(0.044, 0.026, 0.088, 12),
+      wineLiquid: new THREE.CylinderGeometry(0.037, 0.023, 0.056, 12),
+      flightBoard: new THREE.BoxGeometry(0.24, 0.018, 0.12),
+      flightGlass: new THREE.CylinderGeometry(0.022, 0.018, 0.075, 10),
+      flightLiquid: new THREE.CylinderGeometry(0.019, 0.015, 0.055, 10),
+      waterBody: new THREE.CylinderGeometry(0.03, 0.032, 0.165, 12),
+      waterLabel: new THREE.CylinderGeometry(0.0325, 0.0325, 0.046, 12),
+      waterCap: new THREE.CylinderGeometry(0.018, 0.028, 0.04, 10),
       ring: new THREE.RingGeometry(0.32, 0.4, 24),
     };
     this._sharedMats = {
@@ -250,12 +269,34 @@ export class MultiplayerClient {
       hair: new THREE.MeshStandardMaterial({ color: '#4c392b', roughness: 0.9 }),
       eye: new THREE.MeshBasicMaterial({ color: '#1d242d' }),
       chestPrint: new THREE.MeshStandardMaterial({ color: '#1b1715', roughness: 0.86 }),
-      pintLiquid: new THREE.MeshStandardMaterial({
-        color: '#8f3f12',
-        roughness: 0.25,
-        metalness: 0.08,
+      clearGlass: new THREE.MeshStandardMaterial({
+        color: '#eef7ff',
+        transparent: true,
+        opacity: 0.34,
+        roughness: 0.08,
+        metalness: 0.12,
       }),
-      pintFoam: new THREE.MeshStandardMaterial({ color: '#f3e7cf', roughness: 0.92 }),
+      wineGlass: new THREE.MeshStandardMaterial({
+        color: '#e8f1fb',
+        transparent: true,
+        opacity: 0.36,
+        roughness: 0.06,
+        metalness: 0.1,
+      }),
+      pineBoard: new THREE.MeshStandardMaterial({ color: '#c8a66e', roughness: 0.72 }),
+      flightStout: new THREE.MeshStandardMaterial({ color: '#2c1208', roughness: 0.18 }),
+      flightAmber: new THREE.MeshStandardMaterial({ color: '#b95516', roughness: 0.18 }),
+      flightWheat: new THREE.MeshStandardMaterial({ color: '#e2b53b', roughness: 0.18 }),
+      flightLager: new THREE.MeshStandardMaterial({ color: '#f1c944', roughness: 0.18 }),
+      waterGlass: new THREE.MeshStandardMaterial({
+        color: '#8fd5ff',
+        transparent: true,
+        opacity: 0.68,
+        roughness: 0.12,
+        metalness: 0.06,
+      }),
+      waterLabel: new THREE.MeshStandardMaterial({ color: '#d8f3ff', roughness: 0.62 }),
+      waterCap: new THREE.MeshStandardMaterial({ color: '#3aa6e8', roughness: 0.36 }),
     };
   }
 
@@ -362,14 +403,88 @@ export class MultiplayerClient {
     rHand.position.y = -0.45;
     rightArm.add(rHand);
 
-    // Small pint glass prop shown when Drink / HoldIdle
+    // Held drink prop container shown when holding a drink or during Drink / HoldIdle
     const pintGroup = new THREE.Group();
     pintGroup.position.set(0, -0.47, -0.09);
     pintGroup.rotation.x = -0.5;
-    const cupMesh = new THREE.Mesh(g.pint, m.pintLiquid);
-    const foamMesh = new THREE.Mesh(g.foam, m.pintFoam);
-    foamMesh.position.y = 0.078;
-    pintGroup.add(cupMesh, foamMesh);
+
+    const pintLiquidMat = new THREE.MeshStandardMaterial({
+      color: '#8f3f12',
+      roughness: 0.22,
+      metalness: 0.06,
+    });
+    const pintFoamMat = new THREE.MeshStandardMaterial({
+      color: '#f3e7cf',
+      roughness: 0.92,
+    });
+    const wineLiquidMat = new THREE.MeshStandardMaterial({
+      color: '#3d0514',
+      emissive: '#3d0514',
+      emissiveIntensity: 0.12,
+      roughness: 0.36,
+    });
+    ownMats.push(pintLiquidMat, pintFoamMat, wineLiquidMat);
+
+    // 1. Beer pint (compatible with goldenMug cosmetic trim)
+    const pintVariant = new THREE.Group();
+    pintVariant.name = 'RemotePintVariant';
+    const pintLiquidMesh = new THREE.Mesh(g.pintLiquid, pintLiquidMat);
+    pintLiquidMesh.name = 'PintLiquid';
+    pintLiquidMesh.position.y = -0.012;
+    const foamMesh = new THREE.Mesh(g.foam, pintFoamMat);
+    foamMesh.name = 'PintFoam';
+    foamMesh.position.y = 0.064;
+    const cupMesh = new THREE.Mesh(g.pintGlass, m.clearGlass);
+    cupMesh.name = 'PintGlass';
+    pintVariant.add(pintLiquidMesh, foamMesh, cupMesh);
+
+    // 2. Stemmed Georgian wine glass (skip goldenMug trim, matching local createWineInstance)
+    const wineVariant = new THREE.Group();
+    wineVariant.name = 'RemoteWineVariant';
+    wineVariant.userData.skipGoldenMug = true;
+    const wineBase = new THREE.Mesh(g.wineBase, m.wineGlass);
+    wineBase.position.y = -0.078;
+    const wineStem = new THREE.Mesh(g.wineStem, m.wineGlass);
+    wineStem.position.y = -0.038;
+    const wineBowl = new THREE.Mesh(g.wineBowl, m.wineGlass);
+    wineBowl.position.y = 0.042;
+    const wineLiquid = new THREE.Mesh(g.wineLiquid, wineLiquidMat);
+    wineLiquid.position.y = 0.028;
+    wineVariant.add(wineBase, wineStem, wineBowl, wineLiquid);
+    wineVariant.visible = false;
+
+    // 3. Tasting flight board + 4 glasses (goldenMug tints glasses without mug handle)
+    const flightVariant = new THREE.Group();
+    flightVariant.name = 'RemoteFlightVariant';
+    const board = new THREE.Mesh(g.flightBoard, m.pineBoard);
+    board.position.y = -0.045;
+    flightVariant.add(board);
+    const flightMats = [m.flightStout, m.flightAmber, m.flightWheat, m.flightLager];
+    [-0.078, -0.026, 0.026, 0.078].forEach((ox, idx) => {
+      const fLiquid = new THREE.Mesh(g.flightLiquid, flightMats[idx]);
+      fLiquid.position.set(ox, -0.008, 0);
+      flightVariant.add(fLiquid);
+      const fGlass = new THREE.Mesh(g.flightGlass, m.clearGlass);
+      fGlass.name = 'FlightGlass';
+      fGlass.position.set(ox, 0.0, 0);
+      flightVariant.add(fGlass);
+    });
+    flightVariant.visible = false;
+
+    // 4. Chilled Borjomi mineral water bottle (keeps crisp aqua tint without goldenMug)
+    const waterVariant = new THREE.Group();
+    waterVariant.name = 'RemoteWaterVariant';
+    waterVariant.userData.skipGoldenMug = true;
+    const waterBody = new THREE.Mesh(g.waterBody, m.waterGlass);
+    waterBody.position.y = 0.006;
+    const waterLabel = new THREE.Mesh(g.waterLabel, m.waterLabel);
+    waterLabel.position.y = -0.005;
+    const waterCap = new THREE.Mesh(g.waterCap, m.waterCap);
+    waterCap.position.y = 0.105;
+    waterVariant.add(waterBody, waterLabel, waterCap);
+    waterVariant.visible = false;
+
+    pintGroup.add(pintVariant, wineVariant, flightVariant, waterVariant);
     pintGroup.visible = false;
     rightArm.add(pintGroup);
     body.add(rightArm);
@@ -401,7 +516,28 @@ export class MultiplayerClient {
 
     return {
       root,
-      parts: { body, leftThigh, leftShin, rightThigh, rightShin, leftArm, rightArm, headGroup, pintGroup },
+      parts: {
+        body,
+        leftThigh,
+        leftShin,
+        rightThigh,
+        rightShin,
+        leftArm,
+        rightArm,
+        headGroup,
+        pintGroup,
+        drinkVariants: {
+          pint: pintVariant,
+          wine: wineVariant,
+          flight: flightVariant,
+          water: waterVariant,
+        },
+        drinkMats: {
+          pintLiquidMat,
+          pintFoamMat,
+          wineLiquidMat,
+        },
+      },
       hoodieMat,
       trimMat,
       ownMats,
@@ -562,8 +698,8 @@ export class MultiplayerClient {
           id: p.id,
           name: sanitizeText(p.name, 18) || `Patron #${p.id}`,
           color: sanitizeColor(p.color, '#f0b429'),
-          x: clampFinite(p.x, -10, 10, 0),
-          z: clampFinite(p.z, -6, 17, 1.5),
+          x: clampFinite(p.x, MP_WORLD_BOUNDS.minX, MP_WORLD_BOUNDS.maxX, 0),
+          z: clampFinite(p.z, MP_WORLD_BOUNDS.minZ, MP_WORLD_BOUNDS.maxZ, 1.5),
         });
       }
       return;
@@ -594,8 +730,8 @@ export class MultiplayerClient {
         id: msg.id,
         name: sanitizeText(msg.name, 18) || remote?.name || `Patron #${msg.id}`,
         color: sanitizeColor(msg.color, remote?.color || '#f0b429'),
-        x: clampFinite(msg.x, -10, 10, remote?.curX ?? 0),
-        z: clampFinite(msg.z, -6, 17, remote?.curZ ?? 0),
+        x: clampFinite(msg.x, MP_WORLD_BOUNDS.minX, MP_WORLD_BOUNDS.maxX, remote?.curX ?? 0),
+        z: clampFinite(msg.z, MP_WORLD_BOUNDS.minZ, MP_WORLD_BOUNDS.maxZ, remote?.curZ ?? 0),
       };
       if (msg.kind === 'emote') {
         const emoteId = sanitizeEmote(msg.emote);
@@ -721,23 +857,58 @@ export class MultiplayerClient {
     }
   }
 
+  _applyRemoteVisuals(entry) {
+    entry.cosmeticsCtrl?.applyEquipped(entry.cosmetics);
+    const dv = entry.avatar?.parts?.drinkVariants;
+    const dm = entry.avatar?.parts?.drinkMats;
+    if (!dv || !dm) return;
+
+    const spec = entry.heldDrink ? findDrink(entry.heldDrink) : null;
+    const isFlight = entry.heldDrink === 'flight';
+    const isWine = Boolean(spec?.isWine);
+    const isWater = Boolean(spec?.isWater);
+    const isPint = !isFlight && !isWine && !isWater;
+
+    dv.pint.visible = isPint;
+    dv.wine.visible = isWine;
+    dv.flight.visible = isFlight;
+    dv.water.visible = isWater;
+
+    if (isPint) {
+      dm.pintLiquidMat.color.set(spec?.liquidColor || '#8f3f12');
+      dm.pintFoamMat.color.set(spec?.foamColor || '#f3e7cf');
+    } else if (isWine) {
+      dm.wineLiquidMat.color.set(spec.liquidColor);
+      dm.wineLiquidMat.emissive.set(spec.liquidColor);
+      dv.wine.scale.setScalar(spec.glassScale ?? 1);
+    }
+
+    entry.cosmeticsCtrl?.syncHeldDrink(dv.pint, false);
+    entry.cosmeticsCtrl?.syncHeldDrink(dv.flight, true);
+  }
+
   _upsertRemote(p, snap = false) {
     const id = p.id;
     const name = sanitizeText(p.name, 18) || `Patron #${id}`;
     const color = sanitizeColor(p.color, '#2ec4b6');
-    const x = clampFinite(p.x, -10, 10, 0);
-    const y = clampFinite(p.y, -0.5, 2.5, 0);
-    const z = clampFinite(p.z, -6, 17, 1.5);
+    const x = clampFinite(p.x, MP_WORLD_BOUNDS.minX, MP_WORLD_BOUNDS.maxX, 0);
+    const y = clampFinite(p.y, MP_WORLD_BOUNDS.minY, MP_WORLD_BOUNDS.maxY, 0);
+    const z = clampFinite(p.z, MP_WORLD_BOUNDS.minZ, MP_WORLD_BOUNDS.maxZ, 1.5);
     const yaw = typeof p.yaw === 'number' && Number.isFinite(p.yaw) ? p.yaw : 0;
     const anim = typeof p.anim === 'string' && ALLOWED_ANIMS.has(p.anim) ? p.anim : 'Idle';
     const buzz = clampFinite(p.buzz, 0, 100, 0);
     const sitting = p.sitting === true;
+    const dancing = p.dancing === true;
     const outside = p.outside === true;
+    const cosmetics = sanitizeCosmetics(p.cosmetics);
+    const cosmeticsKey = cosmetics.join(',');
+    const heldDrink = sanitizeHeldDrink(p.heldDrink);
 
     let entry = this.remotes.get(id);
     if (!entry) {
       let avatar = null;
       let tag = null;
+      let cosmeticsCtrl = null;
       if (this.rootGroup) {
         if (this.playerTemplate) {
           try {
@@ -758,6 +929,7 @@ export class MultiplayerClient {
           }
         }
         if (!avatar) avatar = this._buildDefaultAvatar(color);
+        cosmeticsCtrl = createCosmeticsController(avatar);
         tag = makeNameTagSprite(name, id, color);
         avatar.root.add(tag.sprite);
         avatar.root.position.set(x, y, z);
@@ -780,7 +952,12 @@ export class MultiplayerClient {
         anim,
         buzz,
         sitting,
+        dancing,
         outside,
+        cosmetics,
+        cosmeticsKey,
+        heldDrink,
+        cosmeticsCtrl,
         phase: (id * 1.37) % (Math.PI * 2),
         punchPulse: 0,
         drinkPulse: 0,
@@ -789,6 +966,7 @@ export class MultiplayerClient {
         avatar,
         tag,
       };
+      this._applyRemoteVisuals(entry);
       this.remotes.set(id, entry);
       return;
     }
@@ -808,7 +986,15 @@ export class MultiplayerClient {
     entry.anim = anim;
     entry.buzz = buzz;
     entry.sitting = sitting;
+    entry.dancing = dancing;
     entry.outside = outside;
+
+    if (cosmeticsKey !== entry.cosmeticsKey || heldDrink !== entry.heldDrink) {
+      entry.cosmetics = cosmetics;
+      entry.cosmeticsKey = cosmeticsKey;
+      entry.heldDrink = heldDrink;
+      this._applyRemoteVisuals(entry);
+    }
 
     if (name !== entry.name || color !== entry.color) {
       entry.name = name;
@@ -830,6 +1016,14 @@ export class MultiplayerClient {
     const entry = this.remotes.get(id);
     if (!entry) return;
     this.remotes.delete(id);
+    if (entry.cosmeticsCtrl) {
+      entry.cosmeticsCtrl.applyEquipped([]);
+      const dv = entry.avatar?.parts?.drinkVariants;
+      if (dv?.pint) entry.cosmeticsCtrl.syncHeldDrink(dv.pint, false);
+      if (dv?.flight) entry.cosmeticsCtrl.syncHeldDrink(dv.flight, true);
+      entry.cosmeticsCtrl.dispose();
+      entry.cosmeticsCtrl = null;
+    }
     if (entry.avatar?.root && this.rootGroup) {
       this.rootGroup.remove(entry.avatar.root);
     }
@@ -877,11 +1071,18 @@ export class MultiplayerClient {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const anim = typeof state.anim === 'string' && ALLOWED_ANIMS.has(state.anim) ? state.anim : 'Idle';
     const sitting = state.sitting === true;
+    const dancing = state.dancing === true;
     const outside = state.outside === true;
+    const cosmetics = sanitizeCosmetics(state.cosmetics);
+    const cosmeticsKey = cosmetics.join(',');
+    const heldDrink = sanitizeHeldDrink(state.heldDrink);
     const importantChange =
       anim !== this.lastSentAnim ||
       sitting !== this.lastSentSitting ||
-      outside !== this.lastSentOutside;
+      dancing !== this.lastSentDancing ||
+      outside !== this.lastSentOutside ||
+      cosmeticsKey !== this.lastSentCosmeticsKey ||
+      heldDrink !== this.lastSentHeldDrink;
 
     const minWait = importantChange ? STATE_FORCE_MIN_MS : STATE_SEND_MIN_MS;
     if (now - this.lastSendAt < minWait) return false;
@@ -889,18 +1090,24 @@ export class MultiplayerClient {
     this.lastSendAt = now;
     this.lastSentAnim = anim;
     this.lastSentSitting = sitting;
+    this.lastSentDancing = dancing;
     this.lastSentOutside = outside;
+    this.lastSentCosmeticsKey = cosmeticsKey;
+    this.lastSentHeldDrink = heldDrink;
 
     return this._sendJson({
       type: 'state',
-      x: clampFinite(state.x, -10, 10, 0),
-      y: clampFinite(state.y, -0.5, 2.5, 0),
-      z: clampFinite(state.z, -6, 17, 1.5),
+      x: clampFinite(state.x, MP_WORLD_BOUNDS.minX, MP_WORLD_BOUNDS.maxX, 0),
+      y: clampFinite(state.y, MP_WORLD_BOUNDS.minY, MP_WORLD_BOUNDS.maxY, 0),
+      z: clampFinite(state.z, MP_WORLD_BOUNDS.minZ, MP_WORLD_BOUNDS.maxZ, 1.5),
       yaw: typeof state.yaw === 'number' && Number.isFinite(state.yaw) ? state.yaw : 0,
       anim,
       buzz: clampFinite(state.buzz, 0, 100, 0),
       sitting,
+      dancing,
       outside,
+      cosmetics,
+      heldDrink,
     });
   }
 
@@ -934,10 +1141,10 @@ export class MultiplayerClient {
         msg.partyKind = party.partyKind;
       }
       if (typeof payload.x === 'number' && Number.isFinite(payload.x)) {
-        msg.x = clampFinite(payload.x, -10, 10, 0);
+        msg.x = clampFinite(payload.x, MP_WORLD_BOUNDS.minX, MP_WORLD_BOUNDS.maxX, 0);
       }
       if (typeof payload.z === 'number' && Number.isFinite(payload.z)) {
-        msg.z = clampFinite(payload.z, -6, 17, 1.5);
+        msg.z = clampFinite(payload.z, MP_WORLD_BOUNDS.minZ, MP_WORLD_BOUNDS.maxZ, 1.5);
       }
     }
     if (kind === 'bubble' && !msg.text) return false;
@@ -1016,8 +1223,12 @@ export class MultiplayerClient {
         name: r.name,
         color: r.color,
         x: r.curX,
+        y: r.curY,
         z: r.curZ,
         anim: r.anim,
+        dancing: r.dancing,
+        cosmetics: [...r.cosmetics],
+        heldDrink: r.heldDrink,
       });
     }
     return out;
@@ -1045,7 +1256,7 @@ export class MultiplayerClient {
 
       let activeAnim = r.anim;
       if (r.punchPulse > 0.02) activeAnim = 'Punch';
-      else if (r.dancePulse > 0.02) activeAnim = 'Dance';
+      else if ((r.dancing && !r.sitting) || r.dancePulse > 0.02) activeAnim = 'Dance';
       else if (r.wavePulse > 0.02) activeAnim = 'Wave';
       else if (r.drinkPulse > 0.02 && activeAnim !== 'Sit' && activeAnim !== 'Crawl') {
         activeAnim = 'Drink';
@@ -1084,7 +1295,7 @@ export class MultiplayerClient {
     let headX = 0;
     let headY = 0;
     let headZ = 0;
-    let showPint = false;
+    let showPint = Boolean(r.heldDrink) && anim !== 'Crawl' && anim !== 'Punch' && anim !== 'Block';
 
     const isCrawl = anim === 'Crawl';
     const isSit = anim === 'Sit' || r.sitting;

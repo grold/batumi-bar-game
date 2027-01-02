@@ -13,14 +13,17 @@ import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import {
   DUEL_TTL_MS,
+  MP_WORLD_BOUNDS,
   PARTY_COOLDOWN_MS,
   PARTY_ROOM_COOLDOWN_MS,
   createDuelRecord,
   getQuickEmote,
   isDuelActive,
+  sanitizeCosmetics,
   sanitizeDuelGame,
   sanitizeDuelScore,
   sanitizeEmote,
+  sanitizeHeldDrink,
   sanitizePartyEvent,
   transitionDuelState,
   validateDuelBet,
@@ -177,7 +180,10 @@ function publicPlayer(c) {
     anim: c.anim,
     buzz: c.buzz,
     sitting: c.sitting,
+    dancing: c.dancing,
     outside: c.outside,
+    cosmetics: c.cosmetics,
+    heldDrink: c.heldDrink,
   };
 }
 
@@ -497,14 +503,17 @@ export function startMultiplayerServer(portOverride, options = {}) {
     }
 
     if (msg.type === 'state') {
-      client.x = clampFinite(msg.x, -10, 10, client.x);
-      client.y = clampFinite(msg.y, -0.5, 2.5, client.y);
-      client.z = clampFinite(msg.z, -6, 17, client.z);
+      client.x = clampFinite(msg.x, MP_WORLD_BOUNDS.minX, MP_WORLD_BOUNDS.maxX, client.x);
+      client.y = clampFinite(msg.y, MP_WORLD_BOUNDS.minY, MP_WORLD_BOUNDS.maxY, client.y);
+      client.z = clampFinite(msg.z, MP_WORLD_BOUNDS.minZ, MP_WORLD_BOUNDS.maxZ, client.z);
       client.yaw = normalizeYaw(msg.yaw, client.yaw);
       client.anim = sanitizeAnim(msg.anim);
       client.buzz = clampFinite(msg.buzz, 0, 100, client.buzz);
       client.sitting = msg.sitting === true;
+      client.dancing = msg.dancing === true;
       client.outside = msg.outside === true;
+      client.cosmetics = sanitizeCosmetics(msg.cosmetics);
+      client.heldDrink = sanitizeHeldDrink(msg.heldDrink);
       snapshotDirty = true;
       return;
     }
@@ -518,8 +527,8 @@ export function startMultiplayerServer(portOverride, options = {}) {
         name: client.name,
         color: client.color,
         kind: msg.kind,
-        x: clampFinite(msg.x, -10, 10, client.x),
-        z: clampFinite(msg.z, -6, 17, client.z),
+        x: clampFinite(msg.x, MP_WORLD_BOUNDS.minX, MP_WORLD_BOUNDS.maxX, client.x),
+        z: clampFinite(msg.z, MP_WORLD_BOUNDS.minZ, MP_WORLD_BOUNDS.maxZ, client.z),
         ts: now,
       };
       if (msg.kind === 'emote') {
@@ -987,7 +996,10 @@ export function startMultiplayerServer(portOverride, options = {}) {
       anim: 'Idle',
       buzz: 0,
       sitting: false,
+      dancing: false,
       outside: false,
+      cosmetics: [],
+      heldDrink: null,
       socket,
       buffer: head && head.length > 0 ? Buffer.from(head) : Buffer.alloc(0),
       fragmenting: false,
