@@ -14,6 +14,7 @@ import { buildBarMiniGameProps } from './bar_props.js';
 import { buildBarStools } from './bar_stools.js';
 import { buildBoothSeating } from './booth_seating.js';
 import { buildBoothTables } from './booth_tables.js';
+import { buildHighTopTables } from './hightop_tables.js';
 import { buildSupraProps, createSupraOverlay } from './supra.js';
 import { buildBatumiBoulevard } from './boulevard.js';
 import { BrawlSystem } from './brawl.js';
@@ -382,6 +383,7 @@ async function boot() {
   const boothSeating = buildBoothSeating(scene, layout);
   const barStools = buildBarStools(layout);
   const boothTables = buildBoothTables(scene);
+  const highTopTables = buildHighTopTables(scene, layout);
   const supraProps = buildSupraProps(scene);
   const supraOverlay = createSupraOverlay(document.getElementById('game-root'));
   const npcProps = attachNpcProps(npcs);
@@ -443,6 +445,7 @@ async function boot() {
     boothSeating,
     barStools,
     boothTables,
+    highTopTables,
     supraProps,
     supraOverlay,
     brawl,

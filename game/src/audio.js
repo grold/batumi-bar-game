@@ -1035,6 +1035,49 @@ export class SoundEngine {
     osc.stop(now + 0.48);
   }
 
+  playSnackCrunch() {
+    if (!this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    if (this.noiseBuffer) {
+      [0, 0.065, 0.14].forEach((offset, idx) => {
+        const t = now + offset;
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.value = 1850 + idx * 420;
+        filter.Q.value = 1.9;
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(0.001, t);
+        gain.gain.linearRampToValueAtTime(0.11, t + 0.005);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.042);
+        src.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.sfxGain);
+        src.start(t, Math.random() * 0.4, 0.055);
+      });
+    } else {
+      this._playTone(1240, 'triangle', 0.04, 0.08, now, this.sfxGain, 2600);
+    }
+  }
+
+  playCoasterFlick(landed = true) {
+    if (!this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Crisp finger snap flick
+    this._playTone(520, 'triangle', 0.055, 0.14, now, this.sfxGain, 2200);
+    this._playTone(980, 'sine', 0.03, 0.07, now + 0.008, this.sfxGain, 3200);
+    // Soft cardboard tap when landing on the wood rim
+    const landAt = now + 0.24;
+    if (landed) {
+      this._playTone(260, 'sine', 0.06, 0.11, landAt, this.sfxGain, 900);
+      this._playTone(740, 'triangle', 0.045, 0.06, landAt + 0.015, this.sfxGain, 1800);
+    } else {
+      this._playTone(190, 'sawtooth', 0.07, 0.08, landAt, this.sfxGain, 700);
+      this._playTone(155, 'triangle', 0.06, 0.06, landAt + 0.07, this.sfxGain, 600);
+    }
+  }
+
   playCheers() {
     if (!this.ctx || this.muted) return;
     const now = this.ctx.currentTime;

@@ -189,6 +189,14 @@ Turn on Photo Mode (`P`, or **Photo Mode** in the pause menu), frame the shot, t
 - **Table Toast:** wave, pull nearby regulars over, `+3` Respect plus `+1` per guest.
 - Shared booth actions: table service, listen, slide a coaster, tips, stand up.
 
+### Standing High-Top Tables (`hightop_tables.js`)
+Walk up to any of the three round high-top pub tables (`hightop_0`, `hightop_1`, `hightop_2`) and press `E`:
+- **Set Down / Pick Up / Swap Drink:** park your held beer, wine, Borjomi, or tasting flight on the brass ring (remaining sips preserved visually on the tabletop). Swap atomically if you are already holding another glass. Leaving trouble at `>= 2★` and returning from outside lets Boris clear the unattended glass.
+- **Grab Bar Nuts / Semichki:** complimentary handful on a `28s` shared cooldown (`-6%` Buzz, `+6 HP`).
+- **Coaster Flick:** free fidget flip off the brass rim (`+2` Respect on a clean landing, `10s` cooldown) or a `5₾` even-odds friendly flip against Igor, Alexey, or Lena when they are within reach (`+3` Respect on win, `12s` cooldown).
+- **Toast Nearby Regulars:** raise a glass and wave (`+4` Respect with Igor/Alexey/Lena nearby, `+2` solo, `15s` cooldown).
+- Parked drinks and cooldowns reset cleanly on **Restart**, `WASTED`, `KO'D`, or `BUSTED`.
+
 ### Batumi Boulevard (`z > 5.55`)
 Accessible via the South Door (`-10%` Buzz and `-0.35★` on exit) or by waking up after `WASTED` / `KO'D`:
 - Stone-paved seafront promenade with cream balustrade, exterior south facade, lamp posts, silhouette palms, and animated Black Sea water.

@@ -62,6 +62,34 @@ import {
   takeParkedDrink,
   tickBoothTables,
 } from '../src/booth_tables.js';
+import {
+  COASTER_FIDGET_COOLDOWN_SEC,
+  COASTER_WAGER,
+  COASTER_WAGER_COOLDOWN_SEC,
+  HIGHTOP_INTERACT_RADIUS,
+  HIGHTOP_TABLES,
+  HIGHTOP_TABLE_IDS,
+  HIGHTOP_TOP_Y,
+  SNACK_BUZZ_DELTA,
+  SNACK_COOLDOWN_SEC,
+  SNACK_HP_DELTA,
+  TOAST_COOLDOWN_SEC,
+  buildHighTopInteractables,
+  buildHighTopTables,
+  claimHighTopSnack,
+  claimHighTopToast,
+  clearHighTopClearedFlag,
+  createHighTopTableState,
+  findNearbyHighTopRegulars,
+  getHighTopEntry,
+  getHighTopPromptLabel,
+  parkHighTopDrink,
+  resolveCoasterFlick,
+  resolveHighTopDefs,
+  swapHighTopDrink,
+  takeHighTopDrink,
+  tickHighTopTables,
+} from '../src/hightop_tables.js';
 import { createLoadingTracker } from '../src/loading.js';
 import {
   DEFAULT_JUKEBOX_POS,
@@ -2789,6 +2817,271 @@ async function checkNpcHeadLookAtNoSpin() {
   }
 }
 
+function checkHighTopTables() {
+  const layout = normalizeLayout(JSON.parse(fs.readFileSync(LAYOUT_PATH, 'utf8')));
+  const defs = resolveHighTopDefs(layout);
+  assert.deepEqual(
+    defs.map((d) => d.id),
+    HIGHTOP_TABLE_IDS,
+    'high-top definitions must cover hightop_0/1/2'
+  );
+  for (const def of defs) {
+    const rawCol = layout.colliders.find((c) => c.id === def.id);
+    const defaultCol = DEFAULT_LAYOUT.colliders.find((c) => c.id === def.id);
+    assert.ok(rawCol && defaultCol, `missing collider for ${def.id}`);
+    assert.equal(def.x, rawCol.x, `${def.id} x must match bar_layout.json`);
+    assert.equal(def.z, rawCol.z, `${def.id} z must match bar_layout.json`);
+    assert.equal(def.x, defaultCol.x, `${def.id} x must match DEFAULT_LAYOUT`);
+    assert.equal(def.z, defaultCol.z, `${def.id} z must match DEFAULT_LAYOUT`);
+    assert.ok(HIGHTOP_TOP_Y > 1.0 && HIGHTOP_TOP_Y < 1.1, 'high-top tabletop y must match Blender mesh height');
+    assert.equal(isInBarZone({ x: def.x, z: def.z }), false, `${def.id} must not overlap bar zone`);
+  }
+
+  // Interactable proximity & non-hijacking check against Beer Pong, Jukebox, Karaoke, Lena & TV
+  const interactables = buildHighTopInteractables(layout);
+  assert.equal(interactables.length, 3);
+  const neighbors = [
+    { name: 'beer_pong', x: 5.15, z: 4.55 },
+    { name: 'jukebox', x: 5.45, z: -3.95 },
+    { name: 'karaoke', x: 6.02, z: -2.42 },
+    { name: 'lena', x: 4.7, z: -3.8 },
+    { name: 'bar_tv', x: DEFAULT_TV_POS.x, z: DEFAULT_TV_POS.z },
+  ];
+  for (const nb of neighbors) {
+    for (const item of interactables) {
+      const dist = Math.hypot(nb.x - item.pos[0], nb.z - item.pos[2]);
+      assert.ok(dist > 1.15, `${item.id} too close to ${nb.name} (${dist.toFixed(2)}m)`);
+    }
+  }
+  assert.ok(HIGHTOP_INTERACT_RADIUS <= 1.4, 'high-top reach should stay compact');
+  assert.equal(HIGHTOP_TABLES.length, 3);
+
+  // Pure drink parking, swapping, wine/water/flight preservation, and Boris clear rule
+  const state = createHighTopTableState();
+  const [stout, , , , flight, water] = BEER_MENU;
+  const [saperavi] = WINE_MENU;
+  assert.equal(parkHighTopDrink(state, 'bad_id', stout).ok, false);
+  assert.equal(parkHighTopDrink(state, 'hightop_0', null).ok, false);
+  assert.equal(parkHighTopDrink(state, 'hightop_0', { ...saperavi, sipsLeft: 2, maxSips: 4 }).ok, true);
+  assert.equal(parkHighTopDrink(state, 'hightop_0', stout).reason, 'occupied');
+  assert.match(getHighTopPromptLabel(state, defs[0]), /Pick Up Saperavi/);
+
+  const swapped = swapHighTopDrink(state, 'hightop_0', { ...flight, sipsLeft: 3, maxSips: 6 });
+  assert.equal(swapped.ok, true);
+  assert.equal(swapped.pickedUp.id, 'saperavi');
+  assert.equal(swapped.pickedUp.isWine, true);
+  assert.equal(swapped.pickedUp.sipsLeft, 2);
+  assert.equal(getHighTopEntry(state, 'hightop_0').parkedDrink.isFlight, true);
+  assert.equal(getHighTopEntry(state, 'hightop_0').parkedDrink.sipsLeft, 3);
+  assert.equal(parkHighTopDrink(state, 'hightop_2', { ...stout, sipsLeft: 2, maxSips: 4 }).ok, true);
+  const takenBack = takeHighTopDrink(state, 'hightop_2');
+  assert.equal(takenBack?.id, 'stout');
+  assert.equal(takenBack?.sipsLeft, 2);
+  assert.equal(takeHighTopDrink(state, 'hightop_2'), null);
+
+  // Drinks parked on hightop_0 and hightop_1 clear only when leaving bar and returning with heat >= 2
+  assert.equal(parkHighTopDrink(state, 'hightop_1', { ...water, sipsLeft: 2, maxSips: 3 }).ok, true);
+  assert.deepEqual(tickHighTopTables(state, 1.0, { outside: true, heat: 1 }), []);
+  assert.deepEqual(tickHighTopTables(state, 1.0, { outside: false, heat: 1 }), []);
+  assert.ok(getHighTopEntry(state, 'hightop_1').parkedDrink, 'heat < 2 should keep parked drink safe');
+  tickHighTopTables(state, 1.0, { outside: true, heat: 2 });
+  const clearedEvents = tickHighTopTables(state, 1.0, { outside: false, heat: 2 });
+  assert.deepEqual(clearedEvents, [
+    { type: 'drink_cleared', tableId: 'hightop_0', drinkName: flight.name },
+    { type: 'drink_cleared', tableId: 'hightop_1', drinkName: water.name },
+  ]);
+  assert.equal(getHighTopEntry(state, 'hightop_0').parkedDrink, null);
+  assert.equal(getHighTopEntry(state, 'hightop_1').parkedDrink, null);
+  assert.equal(getHighTopEntry(state, 'hightop_1').parkedCleared, true);
+  assert.match(getHighTopPromptLabel(state, defs[1]), /Empty Ring/);
+  assert.equal(clearHighTopClearedFlag(state, 'hightop_1'), true);
+  assert.equal(clearHighTopClearedFlag(state, 'hightop_1'), false);
+
+  // Invalid dt safety and cooldowns
+  assert.deepEqual(tickHighTopTables(state, Number.NaN, { outside: false, heat: 0 }), []);
+  assert.deepEqual(tickHighTopTables(state, -5, { outside: false, heat: 0 }), []);
+
+  // Complimentary bar nuts / semichki snack clamping & shared cooldown
+  const snackRes = claimHighTopSnack(state, 'hightop_0', { buzz: 20, hp: 96, maxHp: 100, rng: () => 0.1 });
+  assert.equal(snackRes.ok, true);
+  assert.equal(snackRes.buzz, 20 + SNACK_BUZZ_DELTA);
+  assert.equal(snackRes.buzzDelta, SNACK_BUZZ_DELTA);
+  assert.equal(snackRes.hp, 100);
+  assert.equal(snackRes.hpDelta, 4);
+  assert.equal(claimHighTopSnack(state, 'hightop_2', { buzz: 20, hp: 80 }).reason, 'cooldown');
+  const clampZero = createHighTopTableState();
+  const snackLow = claimHighTopSnack(clampZero, 'hightop_0', { buzz: 2, hp: 50, maxHp: 100, rng: () => 0.5 });
+  assert.equal(snackLow.buzz, 0);
+  assert.equal(snackLow.hpDelta, SNACK_HP_DELTA);
+  tickHighTopTables(state, SNACK_COOLDOWN_SEC + 0.1);
+  assert.equal(state.snackCooldown, 0);
+
+  // Coaster flick fidget & wager payouts + guards
+  assert.equal(resolveCoasterFlick(state, 'hightop_0', { mode: 'bogus' }).reason, 'invalid_mode');
+  const fidgetWin = resolveCoasterFlick(state, 'hightop_0', { mode: 'fidget', rng: () => 0.7 });
+  assert.equal(fidgetWin.ok, true);
+  assert.equal(fidgetWin.landed, true);
+  assert.equal(fidgetWin.respectDelta, 2);
+  assert.equal(resolveCoasterFlick(state, 'hightop_0', { mode: 'fidget', rng: () => 0.7 }).reason, 'cooldown');
+  tickHighTopTables(state, COASTER_FIDGET_COOLDOWN_SEC);
+  const fidgetMiss = resolveCoasterFlick(state, 'hightop_0', { mode: 'fidget', rng: () => 0.1 });
+  assert.equal(fidgetMiss.landed, false);
+  assert.equal(fidgetMiss.respectDelta, 0);
+
+  assert.equal(resolveCoasterFlick(state, 'hightop_0', { mode: 'wager', cash: 20, nearbyPatronName: null }).reason, 'no_patron');
+  assert.equal(resolveCoasterFlick(state, 'hightop_0', { mode: 'wager', cash: 4, nearbyPatronName: 'Igor' }).reason, 'insufficient_cash');
+  const wagerWin = resolveCoasterFlick(state, 'hightop_0', { mode: 'wager', cash: 20, nearbyPatronName: 'Igor', rng: () => 0.9 });
+  assert.equal(wagerWin.won, true);
+  assert.equal(wagerWin.cashDelta, COASTER_WAGER);
+  assert.equal(wagerWin.respectDelta, 3);
+  assert.equal(resolveCoasterFlick(state, 'hightop_0', { mode: 'wager', cash: 20, nearbyPatronName: 'Igor' }).reason, 'cooldown');
+  tickHighTopTables(state, COASTER_WAGER_COOLDOWN_SEC);
+  const wagerLoss = resolveCoasterFlick(state, 'hightop_0', { mode: 'wager', cash: 20, nearbyPatronName: 'Lena', rng: () => 0.1 });
+  assert.equal(wagerLoss.won, false);
+  assert.equal(wagerLoss.cashDelta, -COASTER_WAGER);
+  assert.equal(wagerLoss.respectDelta, 0);
+
+  // Regular filtering & toast cooldown
+  const nearby = findNearbyHighTopRegulars(
+    defs[0],
+    [
+      { id: 'npc_bouncer', name: 'Boris', pos: { x: 1.8, z: 1.8 } },
+      { id: 'npc_bartender', name: 'Mikhail', pos: { x: 1.8, z: 1.7 } },
+      { id: 'npc_buddy', name: 'Alexey', pos: { x: 3.5, z: 1.6 } },
+      { id: 'npc_regular', name: 'Igor', pos: { x: 2.3, z: 1.6 } },
+      { id: 'npc_jukebox', name: 'Lena', pos: { x: 12, z: 12 } },
+    ]
+  );
+  assert.deepEqual(nearby.map((n) => n.name), ['Igor', 'Alexey']);
+  assert.equal(claimHighTopToast(state, 'hightop_0', nearby.length).respectDelta, 4);
+  assert.equal(claimHighTopToast(state, 'hightop_0', 0).reason, 'cooldown');
+  tickHighTopTables(state, TOAST_COOLDOWN_SEC);
+  assert.equal(claimHighTopToast(state, 'hightop_0', 0).respectDelta, 2);
+
+  // 3D prop builder & update/reset/dispose without WebGL
+  const propRig = buildHighTopTables(null, layout);
+  assert.equal(propRig.interactables.length, 3);
+  parkHighTopDrink(propRig.state, 'hightop_0', { ...stout, sipsLeft: 2, maxSips: 4 });
+  parkHighTopDrink(propRig.state, 'hightop_1', { ...saperavi, sipsLeft: 3, maxSips: 4 });
+  parkHighTopDrink(propRig.state, 'hightop_2', { ...flight, sipsLeft: 4, maxSips: 6 });
+  propRig.update(1, 0.016, propRig.state);
+  assert.equal(propRig.group.getObjectByName('hightop_0_ParkedPint').visible, true);
+  assert.equal(propRig.group.getObjectByName('hightop_1_ParkedWine').visible, true);
+  assert.equal(propRig.group.getObjectByName('hightop_2_ParkedFlight').visible, true);
+  propRig.reset();
+  assert.equal(propRig.group.getObjectByName('hightop_0_ParkedPint').visible, false);
+  propRig.dispose();
+
+  // GameSimulation menu flow + reset across Restart / WASTED / KO / BUSTED
+  const makeSimWithTables = () => {
+    const rig = buildHighTopTables(null, layout);
+    const noop = () => {};
+    let healed = 0;
+    const sim = makeDrinkSim({
+      layout,
+      highTopTables: rig,
+      npcs: [{ id: 'npc_regular', name: 'Igor', pos: new THREE.Vector3(2.2, 0, 1.6), homePos: new THREE.Vector3(2.2, 0, 1.6), homeYaw: 0, talkingTimer: 0 }],
+      playerPos: new THREE.Vector3(1.8, 0, 0.65),
+      keys: new Set(),
+      bumpCooldown: new Map(),
+      boulevard: { wakePos: [0, 0, 8], wakeYaw: 0, isOutside: () => false },
+      atmosphereScheduler: { reset: () => ({}) },
+      brawl: {
+        getState: () => ({ health: 90, maxHealth: 100 }),
+        heal: (n) => { healed += n; },
+        reset: noop,
+      },
+      progression: { cash: 100, respect: 0, highScores: {}, unlockedCosmetics: [], equippedCosmetics: [] },
+      standUp: noop,
+      setBlocking: noop,
+      spawnBubble: noop,
+      _cancelSupra: noop,
+      _refundAndClearMatchWatch: noop,
+      _syncProgression: noop,
+      addRespect(n) { this.respect += n; },
+    });
+    sim.hud = new Proxy(
+      { setPhase: noop, pushToast: noop, openMenu: (menu) => { sim.menu = menu; } },
+      { get: (target, prop) => (prop in target ? target[prop] : noop) }
+    );
+    sim.closeMenu = () => { sim.phase = 'playing'; };
+    return { sim, rig, getHealed: () => healed };
+  };
+
+  {
+    const { sim, rig, getHealed } = makeSimWithTables();
+    const prompt = sim._findClosestPrompt();
+    assert.equal(prompt?.type, 'hightop_table');
+    assert.equal(prompt?.tableId, 'hightop_0');
+
+    sim.equipDrink(stout);
+    sim.drinkSip();
+    sim._openHighTopMenu('hightop_0');
+    assert.equal(sim.menu.options.length, 4);
+    pickMenuOption(sim, `Set Down ${stout.name}`);
+    assert.equal(sim.heldDrink, null);
+    assert.equal(getHighTopEntry(rig.state, 'hightop_0').parkedDrink.sipsLeft, stout.sips - 1);
+
+    // Swap a held Saperavi with the parked stout while preserving both sip counts
+    sim.equipDrink(saperavi);
+    sim.drinkTimer = 0;
+    sim.drinkSip();
+    sim._openHighTopMenu('hightop_0');
+    pickMenuOption(sim, `Swap Drinks (Take ${stout.name})`);
+    assert.equal(sim.heldDrink?.id, stout.id);
+    assert.equal(sim.heldDrink.sipsLeft, stout.sips - 1);
+    assert.equal(getHighTopEntry(rig.state, 'hightop_0').parkedDrink.id, 'saperavi');
+    assert.equal(getHighTopEntry(rig.state, 'hightop_0').parkedDrink.isWine, true);
+    assert.equal(getHighTopEntry(rig.state, 'hightop_0').parkedDrink.sipsLeft, saperavi.sips - 1);
+
+    sim.buzz = 18;
+    sim._openHighTopMenu('hightop_0');
+    pickMenuOption(sim, 'Grab Bar Nuts / Semichki');
+    assert.equal(sim.buzz, 12);
+    assert.equal(getHealed(), SNACK_HP_DELTA);
+
+    // Pick back up into empty hand
+    sim.clearHeldDrink();
+    sim._openHighTopMenu('hightop_0');
+    pickMenuOption(sim, `Pick Up ${saperavi.name}`);
+    assert.equal(sim.heldDrink?.id, 'saperavi');
+    assert.equal(sim.heldDrink.sipsLeft, saperavi.sips - 1);
+
+    // Coaster flick submenu & back navigation + toast
+    sim._openHighTopMenu('hightop_0');
+    pickMenuOption(sim, 'Coaster Flick');
+    assert.equal(sim.menu.options.length, 3);
+    pickMenuOption(sim, 'Back to Table');
+    assert.equal(sim.menu.options.length, 4);
+    pickMenuOption(sim, 'Toast Igor');
+    assert.ok(sim.respect > 0);
+
+    // WASTED, KO, BUSTED & Restart must clear parked drinks
+    const prevDoc = globalThis.document;
+    globalThis.document = { pointerLockElement: null, exitPointerLock: () => {} };
+    try {
+      for (const resetFn of [
+        (s) => s.restartGame(),
+        (s) => s.triggerWastedSequence('wasted'),
+        (s) => s.triggerWastedSequence('ko', 'Boris'),
+        (s) => s.wakeUpOnBoulevard(),
+        (s) => s.triggerEnd('busted'),
+      ]) {
+        sim.phase = 'playing';
+        parkHighTopDrink(rig.state, 'hightop_0', stout);
+        resetFn(sim);
+        assert.equal(getHighTopEntry(rig.state, 'hightop_0').parkedDrink, null, 'end/reset path must clear parked drink');
+      }
+    } finally {
+      if (prevDoc === undefined) delete globalThis.document;
+      else globalThis.document = prevDoc;
+    }
+    rig.dispose();
+  }
+
+  console.log('[ok] standing high-top tables (park/swap drink, nuts, coaster flick, toast, clearance, resets)');
+}
+
 checkStaticContracts();
 checkNpcPipelineRegressions();
 await checkNpcHeadLookAtNoSpin();
@@ -2796,6 +3089,7 @@ checkCliampControlGuard();
 await checkWineList();
 checkTbcAtm();
 checkHeroBoothPrompt();
+checkHighTopTables();
 checkBarStoolsAndDance();
 checkLoadingTracker();
 checkSpatialAudio();

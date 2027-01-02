@@ -98,6 +98,24 @@ import {
   takeParkedDrink,
   tickBoothTables,
 } from './booth_tables.js';
+import {
+  COASTER_WAGER,
+  HIGHTOP_TABLE_IDS,
+  HIGHTOP_TOP_Y,
+  SNACK_BUZZ_DELTA,
+  SNACK_HP_DELTA,
+  claimHighTopSnack,
+  claimHighTopToast,
+  clearHighTopClearedFlag,
+  findNearbyHighTopRegulars,
+  getHighTopEntry,
+  getHighTopPromptLabel,
+  parkHighTopDrink,
+  resolveCoasterFlick,
+  swapHighTopDrink,
+  takeHighTopDrink,
+  tickHighTopTables,
+} from './hightop_tables.js';
 import { pickCrowdLine } from './karaoke.js';
 import {
   SUPRA_COST,
@@ -146,6 +164,7 @@ export class GameSimulation {
     boothSeating = null,
     barStools = null,
     boothTables = null,
+    highTopTables = null,
     supraProps = null,
     supraOverlay = null,
     brawl = null,
@@ -170,6 +189,7 @@ export class GameSimulation {
     this.boothSeating = boothSeating;
     this.barStools = barStools;
     this.boothTables = boothTables;
+    this.highTopTables = highTopTables;
     this.supraProps = supraProps;
     this.supraOverlay = supraOverlay;
     this.activeSupra = null;
@@ -309,6 +329,18 @@ export class GameSimulation {
             quietSitRewarded: Boolean(this.boothTables.state.quietSitRewarded),
           }
         : null,
+      highTopTables: this.highTopTables
+        ? {
+            snackCooldown: Number((this.highTopTables.state.snackCooldown || 0).toFixed(1)),
+            parked: Object.fromEntries(
+              HIGHTOP_TABLE_IDS.map((id) => {
+                const entry = getHighTopEntry(this.highTopTables.state, id);
+                return [id, entry?.parkedDrink ? { id: entry.parkedDrink.id, sipsLeft: entry.parkedDrink.sipsLeft } : null];
+              })
+            ),
+            cleared: HIGHTOP_TABLE_IDS.filter((id) => Boolean(getHighTopEntry(this.highTopTables.state, id)?.parkedCleared)),
+          }
+        : null,
       mpPlayers: this.multiplayer ? this.multiplayer.getRemotePlayers().length : 0,
       outside: this.boulevard ? this.boulevard.isOutside(this.playerPos) : false,
       atmosphere: this.atmosphereState
@@ -434,6 +466,7 @@ export class GameSimulation {
     this.karaokeProp?.reset?.();
     this._cancelSupra('restart', true);
     this.boothTables?.reset();
+    this.highTopTables?.reset();
     this.brawl?.reset();
     this.wastingKind = 'wasted';
     this.koBy = '';
@@ -1480,6 +1513,7 @@ export class GameSimulation {
     this.karaoke?.close();
     this._cancelSupra('ko', true);
     this._refundAndClearMatchWatch();
+    this.highTopTables?.reset?.();
     this.standUp(true);
     this.setBlocking(false);
     this.clearHeldDrink();
@@ -1511,6 +1545,7 @@ export class GameSimulation {
     this.sound.unlock();
     this.sound.restoreMusic();
     this.standUp(true);
+    this.highTopTables?.reset?.();
     this.brawl?.reset();
     this.partyTimer = 0;
     for (const npc of this.npcs) {
@@ -1556,6 +1591,7 @@ export class GameSimulation {
     this.karaoke?.close();
     this._cancelSupra(kind, true);
     this._refundAndClearMatchWatch();
+    this.highTopTables?.reset?.();
     this.standUp(true);
     this.setBlocking(false);
     this.partyTimer = 0;
@@ -1941,6 +1977,19 @@ export class GameSimulation {
       }
     }
 
+    // Standing high-top round pub tables (hightop_0/1/2)
+    for (const item of this.highTopTables?.interactables || []) {
+      const dx = this.playerPos.x - item.pos[0];
+      const dz = this.playerPos.z - item.pos[2];
+      const d = Math.hypot(dx, dz);
+      const r = item.radius || 1.35;
+      if (d <= r && d < bestDist) {
+        const label = getHighTopPromptLabel(this.highTopTables.state, item);
+        best = { ...item, label, dist: d };
+        bestDist = d;
+      }
+    }
+
     // Special wide bar-ordering zone along front of bar counter (x in [-4.5, 3.5], z in [-2.35, -1.0])
     if (
       this.playerPos.x >= -4.5 &&
@@ -2124,6 +2173,8 @@ export class GameSimulation {
       this._openBoothTableMenu();
     } else if (p.type === 'booth3_parked') {
       this._handleParkedDrinkPrompt();
+    } else if (p.type === 'hightop_table') {
+      this._openHighTopMenu(p.tableId);
     } else if (p.type === 'lena' && p.npc) {
       this._openLenaMenu(p.npc);
     } else if (p.type === 'npc' && p.npc) {
@@ -3541,6 +3592,370 @@ export class GameSimulation {
     this.closeMenu();
   }
 
+  _highTopTableState() {
+    return this.highTopTables?.state || null;
+  }
+
+  _getHighTopDef(tableId) {
+    return this.highTopTables?.defs?.find((d) => d.id === tableId) || null;
+  }
+
+  _openHighTopMenu(tableId) {
+    const state = this._highTopTableState();
+    const def = this._getHighTopDef(tableId);
+    const entry = getHighTopEntry(state, tableId);
+    if (!state || !def || !entry) return;
+
+    this.phase = 'menu';
+    this.hud.setPhase('menu');
+    const parked = entry.parkedDrink;
+    const held = this.heldDrink;
+    const nearbyRegulars = findNearbyHighTopRegulars(def, this.npcs);
+    const snackWait = Math.ceil(state.snackCooldown || 0);
+    const fidgetWait = Math.ceil(state.coasterFidgetCooldown || 0);
+    const wagerWait = Math.ceil(state.coasterWagerCooldown || 0);
+    const toastWait = Math.ceil(state.toastCooldown || 0);
+
+    let drinkOption;
+    if (parked && held) {
+      drinkOption = {
+        title: `Swap Drinks (Take ${parked.name})`,
+        subtitle: `Park ${held.name} (${held.sipsLeft}/${held.maxSips} sips) • pick up ${parked.name} (${parked.sipsLeft}/${parked.maxSips} sips)`,
+        swatch: parked.liquidColor || '#b95516',
+        badge: 'SWAP',
+        badgeClass: 'gold',
+        onSelect: () => this._parkOrPickHighTopDrink(tableId),
+      };
+    } else if (parked) {
+      drinkOption = {
+        title: `Pick Up ${parked.name}`,
+        subtitle: `${parked.sipsLeft}/${parked.maxSips} sips left waiting on the brass coaster`,
+        swatch: parked.liquidColor || '#b95516',
+        badge: 'TAKE',
+        badgeClass: 'gold',
+        onSelect: () => this._parkOrPickHighTopDrink(tableId),
+      };
+    } else if (held) {
+      drinkOption = {
+        title: `Set Down ${held.name}`,
+        subtitle: `Keep ${held.sipsLeft}/${held.maxSips} sips here while you throw darts, dance, or step out`,
+        swatch: held.liquidColor || '#2c1208',
+        badge: 'PARK',
+        onSelect: () => this._parkOrPickHighTopDrink(tableId),
+      };
+    } else if (entry.parkedCleared) {
+      drinkOption = {
+        title: 'Check the Empty Ring',
+        subtitle: 'Boris cleared your unattended glass after trouble hit 2★',
+        swatch: '#8c9aa8',
+        badge: 'CLEARED',
+        badgeClass: 'danger',
+        onSelect: () => this._parkOrPickHighTopDrink(tableId),
+      };
+    } else {
+      drinkOption = {
+        title: 'Set Down Drink',
+        subtitle: 'Order a pint or wine first, then park it between games',
+        swatch: '#5b341d',
+        badge: 'EMPTY',
+        disabled: true,
+        onSelect: () => {},
+      };
+    }
+
+    const coasterReady = fidgetWait <= 0 || (nearbyRegulars.length > 0 && wagerWait <= 0 && this.cash >= COASTER_WAGER);
+    const toastBadge = toastWait > 0 ? `${toastWait}S` : nearbyRegulars.length > 0 ? '+4 REP' : '+2 REP';
+    const quoteParts = [
+      parked ? `${parked.name} parked (${parked.sipsLeft}/${parked.maxSips} sips)` : 'Salted nuts bowl & brass drink ring',
+      nearbyRegulars.length
+        ? `${nearbyRegulars.map((n) => n.name).join(', ')} within toast reach`
+        : 'Regulars out of reach — wave anyway',
+    ];
+
+    this.hud.openMenu({
+      kicker: `${def.name.toUpperCase()} • STANDING TABLE`,
+      title: 'Park Drink, Nuts & Coaster',
+      quote: quoteParts.join(' • '),
+      options: [
+        drinkOption,
+        {
+          title: 'Grab Bar Nuts / Semichki',
+          subtitle:
+            snackWait > 0
+              ? `Bowl refilling — fresh handful ready in ${snackWait}s`
+              : `Complimentary handful • ${SNACK_BUZZ_DELTA}% Buzz, +${SNACK_HP_DELTA} HP`,
+          swatch: '#c48f48',
+          badge: snackWait > 0 ? `${snackWait}S` : 'FREE',
+          badgeClass: snackWait > 0 ? '' : 'gold',
+          disabled: snackWait > 0,
+          onSelect: () => this._grabHighTopSnack(tableId),
+        },
+        {
+          title: 'Coaster Flick',
+          subtitle: nearbyRegulars.length
+            ? `Fidget flip (+2 REP) or ${COASTER_WAGER}₾ friendly toss vs ${nearbyRegulars[0].name}`
+            : 'Quick flick off the rim for +2 Respect (no patrons close for wager)',
+          swatch: '#1b2636',
+          badge: coasterReady ? 'FLICK' : `${Math.max(1, fidgetWait)}S`,
+          onSelect: () => this._openHighTopCoasterMenu(tableId),
+        },
+        {
+          title: nearbyRegulars.length
+            ? `Toast ${nearbyRegulars.map((n) => n.name).join(' & ')}`
+            : 'Raise a Toast',
+          subtitle:
+            toastWait > 0
+              ? `Catch your breath — ready again in ${toastWait}s`
+              : nearbyRegulars.length
+                ? 'Wave & clink with nearby regulars passing the table'
+                : 'Clink the air and keep spirits high',
+          swatch: '#f2be60',
+          badge: toastBadge,
+          badgeClass: toastWait > 0 ? '' : 'gold',
+          disabled: toastWait > 0,
+          onSelect: () => this._toastHighTopRegulars(tableId),
+        },
+      ],
+      cash: this.cash,
+    });
+    this.focusOverride = new THREE.Vector3(def.x, HIGHTOP_TOP_Y + 0.06, def.z);
+  }
+
+  _parkOrPickHighTopDrink(tableId) {
+    const state = this._highTopTableState();
+    const def = this._getHighTopDef(tableId);
+    const entry = getHighTopEntry(state, tableId);
+    if (!state || !def || !entry) return;
+
+    if (entry.parkedDrink && this.heldDrink) {
+      const res = swapHighTopDrink(state, tableId, this.heldDrink);
+      if (!res.ok) return;
+      const beer = findDrink(res.pickedUp.id) || {
+        ...res.pickedUp,
+        sips: res.pickedUp.maxSips,
+        price: 0,
+      };
+      this.equipDrink(beer, res.pickedUp);
+      this.sound?.playGlassClink?.(0.75);
+      this.hud.pushToast(`SWAPPED FOR ${String(res.pickedUp.name).toUpperCase()}`, 'success', 2.2);
+      this.spawnPlayerBubble(`Parked ${res.parked.name}, back on ${res.pickedUp.name}.`, 2.4);
+      this.closeMenu();
+      return;
+    }
+
+    if (entry.parkedDrink) {
+      const parked = takeHighTopDrink(state, tableId);
+      if (!parked) return;
+      const beer = findDrink(parked.id) || {
+        ...parked,
+        sips: parked.maxSips,
+        price: 0,
+      };
+      this.equipDrink(beer, parked);
+      this.sound?.playGlassClink?.(0.7);
+      this.hud.pushToast(`PICKED UP ${String(parked.name).toUpperCase()}`, 'success', 2.0);
+      this.spawnPlayerBubble(`Still cold (${parked.sipsLeft}/${parked.maxSips} sips left).`, 2.2);
+      this.closeMenu();
+      return;
+    }
+
+    if (this.heldDrink) {
+      const res = parkHighTopDrink(state, tableId, this.heldDrink);
+      if (!res.ok) return;
+      this.clearHeldDrink();
+      this.sound?.playGlassClink?.(0.55);
+      this.hud.pushToast(`${String(res.drink.name).toUpperCase()} PARKED ON ${def.name.toUpperCase()}`, 'default', 2.2);
+      this.spawnPlayerBubble('Setting this down right beside the candle.', 2.2);
+      this.closeMenu();
+      return;
+    }
+
+    if (clearHighTopClearedFlag(state, tableId)) {
+      this.hud.pushToast('BORIS CLEARED YOUR DRINK', 'warning', 2.2);
+      this.spawnPlayerBubble('Only a wet ring left. Should have kept under two stars.', 2.6);
+      this.closeMenu();
+    }
+  }
+
+  _grabHighTopSnack(tableId) {
+    const state = this._highTopTableState();
+    if (!state) return;
+    const bs = this.brawl?.getState?.();
+    const res = claimHighTopSnack(state, tableId, {
+      buzz: this.buzz,
+      hp: bs ? bs.health : 100,
+      maxHp: bs ? bs.maxHealth : 100,
+    });
+    if (!res.ok) {
+      this.hud.pushToast(
+        res.reason === 'cooldown' ? `NUTS BOWL REFILLING (${res.waitSec}S)` : 'NO SNACK BOWL HERE',
+        'default',
+        2.0
+      );
+      this.closeMenu();
+      return;
+    }
+    this.buzz = res.buzz;
+    if (res.hpDelta > 0) this.brawl?.heal?.(res.hpDelta);
+    this.sound?.playSnackCrunch?.();
+    const parts = [];
+    const buzzDrop = Math.round(Math.abs(res.buzzDelta));
+    const hpGain = Math.round(res.hpDelta);
+    if (res.buzzDelta < 0) parts.push(buzzDrop > 0 ? `-${buzzDrop}% BUZZ` : 'BUZZ EASED');
+    if (hpGain > 0) parts.push(`+${hpGain} HP`);
+    this.hud.pushToast(`BAR NUTS • ${parts.length ? parts.join(' • ') : 'SALTY & CRISP'}`, 'success', 2.3);
+    this.spawnPlayerBubble(res.line, 2.5);
+    this.closeMenu();
+  }
+
+  _openHighTopCoasterMenu(tableId) {
+    const state = this._highTopTableState();
+    const def = this._getHighTopDef(tableId);
+    if (!state || !def) return;
+    const nearbyRegulars = findNearbyHighTopRegulars(def, this.npcs);
+    const opponent = nearbyRegulars[0] || null;
+    const fidgetWait = Math.ceil(state.coasterFidgetCooldown || 0);
+    const wagerWait = Math.ceil(state.coasterWagerCooldown || 0);
+
+    const wagerDisabled = !opponent || this.cash < COASTER_WAGER || wagerWait > 0;
+    const wagerSubtitle = !opponent
+      ? 'Wait for Igor, Alexey, or Lena to pass within reach'
+      : this.cash < COASTER_WAGER
+        ? `Need ${COASTER_WAGER}₾ for a friendly flip`
+        : wagerWait > 0
+          ? `Ready for another wager in ${wagerWait}s`
+          : `Even-odds rim flip vs ${opponent.name} • win +${COASTER_WAGER}₾ & +3 REP`;
+
+    this.hud.openMenu({
+      kicker: `${def.name.toUpperCase()} • COASTER FLICK`,
+      title: 'Flick a Pinta Coaster',
+      quote: 'Catch the brass rim clean — or challenge a passing regular for a friendly fiver.',
+      options: [
+        {
+          title: 'Quick Fidget Flip',
+          subtitle:
+            fidgetWait > 0
+              ? `Resetting the stack — ready in ${fidgetWait}s`
+              : 'Free flick toward the rim for +2 Respect on a clean landing',
+          swatch: '#1b2636',
+          badge: fidgetWait > 0 ? `${fidgetWait}S` : 'FREE',
+          badgeClass: fidgetWait > 0 ? '' : 'gold',
+          disabled: fidgetWait > 0,
+          onSelect: () => this._flickHighTopCoaster(tableId, 'fidget'),
+        },
+        {
+          title: opponent ? `${COASTER_WAGER}₾ Friendly Flip vs ${opponent.name}` : `${COASTER_WAGER}₾ Friendly Flip`,
+          subtitle: wagerSubtitle,
+          swatch: '#d4a64a',
+          badge: wagerWait > 0 ? `${wagerWait}S` : `${COASTER_WAGER}₾`,
+          badgeClass: wagerDisabled ? '' : 'gold',
+          disabled: wagerDisabled,
+          onSelect: () => this._flickHighTopCoaster(tableId, 'wager'),
+        },
+        {
+          title: 'Back to Table',
+          subtitle: 'Return to drink, snacks, and toast options',
+          swatch: '#5b341d',
+          badge: 'BACK',
+          onSelect: () => this._openHighTopMenu(tableId),
+        },
+      ],
+      cash: this.cash,
+    });
+  }
+
+  _flickHighTopCoaster(tableId, mode) {
+    const state = this._highTopTableState();
+    const def = this._getHighTopDef(tableId);
+    if (!state || !def) return;
+    const nearbyRegulars = findNearbyHighTopRegulars(def, this.npcs);
+    const opponent = mode === 'wager' ? nearbyRegulars[0] || null : null;
+    const res = resolveCoasterFlick(state, tableId, {
+      mode,
+      cash: this.cash,
+      nearbyPatronName: opponent ? opponent.name : null,
+    });
+    if (!res.ok) {
+      const msg =
+        res.reason === 'no_patron'
+          ? 'NO REGULAR CLOSE ENOUGH FOR A WAGER'
+          : res.reason === 'insufficient_cash'
+            ? `NEED ${COASTER_WAGER}₾ TO FLIP`
+            : `COASTER READY IN ${res.waitSec}S`;
+      this.hud.pushToast(msg, 'warning', 2.0);
+      this.closeMenu();
+      return;
+    }
+
+    this.sound?.playCoasterFlick?.(res.landed);
+    if (res.cashDelta !== 0) {
+      this.cash = Math.max(0, this.cash + res.cashDelta);
+      if (res.cashDelta > 0) this.sound?.playCashDing?.();
+    }
+    if (res.respectDelta > 0) this.addRespect(res.respectDelta);
+
+    if (mode === 'fidget') {
+      if (res.landed) {
+        this.hud.pushToast(`CLEAN RIM LANDING! +${res.respectDelta} RESPECT`, 'success', 2.2);
+        this.spawnPlayerBubble('Right on the brass rim. Wrist still works.', 2.2);
+      } else {
+        this.hud.pushToast('COASTER WOBBLED OFF THE RIM', 'default', 2.0);
+        this.spawnPlayerBubble('Draft from the window got that one.', 2.1);
+      }
+    } else if (res.won) {
+      this.hud.pushToast(`COASTER WIN vs ${opponent.name.toUpperCase()} • +${COASTER_WAGER}₾`, 'success', 2.4);
+      this.spawnPlayerBubble(`Clean flip, ${opponent.name}! Hand over the fiver.`, 2.4);
+      if (opponent) {
+        opponent.talkingTimer = 2.0;
+        this.spawnBubble(opponent, opponent.name, 'Fair flick, Valeko. Next round is mine.', 'npc', 2.4);
+      }
+    } else {
+      this.hud.pushToast(`COASTER MISS vs ${opponent.name.toUpperCase()} • -${COASTER_WAGER}₾`, 'warning', 2.4);
+      this.spawnPlayerBubble('Rims are slippery tonight...', 2.2);
+      if (opponent) {
+        opponent.talkingTimer = 2.0;
+        this.spawnBubble(opponent, opponent.name, 'Easy five lari! Watch the brass edge.', 'npc', 2.4);
+      }
+    }
+    this.closeMenu();
+  }
+
+  _toastHighTopRegulars(tableId) {
+    const state = this._highTopTableState();
+    const def = this._getHighTopDef(tableId);
+    if (!state || !def) return;
+    const nearbyRegulars = findNearbyHighTopRegulars(def, this.npcs);
+    const res = claimHighTopToast(state, tableId, nearbyRegulars.length);
+    if (!res.ok) {
+      this.hud.pushToast(`TOAST READY IN ${res.waitSec}S`, 'default', 1.8);
+      this.closeMenu();
+      return;
+    }
+
+    this.waveTimer = 1.2;
+    this.multiplayer?.sendEvent('wave', { x: this.playerPos.x, z: this.playerPos.z });
+    this.sound?.playGlassClink?.(0.9);
+    for (const npc of nearbyRegulars) {
+      npc.talkingTimer = 2.0;
+      this.spawnBubble(npc, npc.name, 'Gaumarjos, Valeko!', 'npc', 2.4);
+    }
+    this.addRespect(res.respectDelta);
+    this.spawnPlayerBubble(
+      nearbyRegulars.length
+        ? `Gaumarjos, ${nearbyRegulars.map((n) => n.name).join(' & ')}!`
+        : 'To the Batumi night — gaumarjos!',
+      2.4
+    );
+    this.hud.pushToast(
+      nearbyRegulars.length
+        ? `HIGH-TOP TOAST • ${nearbyRegulars.length} CHEERED • +${res.respectDelta} REP`
+        : `HIGH-TOP TOAST • +${res.respectDelta} REP`,
+      'success',
+      2.3
+    );
+    this.closeMenu();
+  }
+
   _openBoothLeaveMenu() {
     this._openBoothChillMenu(false);
   }
@@ -4733,6 +5148,21 @@ export class GameSimulation {
         this.spawnPlayerBubble('The glass is gone. Should have stayed under two stars.', 2.8);
       }
     }
+    if (this.highTopTables && (this.phase === 'playing' || this.phase === 'menu')) {
+      const highTopEvents = tickHighTopTables(this.highTopTables.state, dt, {
+        outside: isOutside,
+        heat: this.heat,
+      });
+      for (const ev of highTopEvents) {
+        if (ev.type === 'drink_cleared') {
+          const def = this._getHighTopDef(ev.tableId);
+          const tableLabel = def ? def.name.toUpperCase() : 'THE HIGH-TOP';
+          this.hud.pushToast(`BORIS CLEARED YOUR DRINK FROM ${tableLabel}`, 'warning', 2.8);
+          this.spawnPlayerBubble('Left my glass too long with two stars. Gone.', 2.8);
+        }
+      }
+    }
+    this.highTopTables?.update(this.time, dt, this.highTopTables.state);
     this.boulevard?.update(this.time, isOutside, this.hangover / 100, this.atmosphereState, dt, this.playerPos);
     if (isOutside && this.phase === 'playing' && this.boulevard?.getJohnsonState) {
       const johnson = this.boulevard.getJohnsonState();
