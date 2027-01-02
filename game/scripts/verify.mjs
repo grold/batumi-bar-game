@@ -2858,7 +2858,7 @@ function checkHighTopTables() {
 
   // Pure drink parking, swapping, wine/water/flight preservation, and Boris clear rule
   const state = createHighTopTableState();
-  const [stout, , , , flight, water] = BEER_MENU;
+  const [stout, amber, wheat, lager, flight, water] = BEER_MENU;
   const [saperavi] = WINE_MENU;
   assert.equal(parkHighTopDrink(state, 'bad_id', stout).ok, false);
   assert.equal(parkHighTopDrink(state, 'hightop_0', null).ok, false);
@@ -2882,8 +2882,11 @@ function checkHighTopTables() {
   // Drinks parked on hightop_0 and hightop_1 clear only when leaving bar and returning with heat >= 2
   assert.equal(parkHighTopDrink(state, 'hightop_1', { ...water, sipsLeft: 2, maxSips: 3 }).ok, true);
   assert.deepEqual(tickHighTopTables(state, 1.0, { outside: true, heat: 1 }), []);
+  assert.equal(getHighTopEntry(state, 'hightop_1').leftBarWithParked, true);
   assert.deepEqual(tickHighTopTables(state, 1.0, { outside: false, heat: 1 }), []);
-  assert.ok(getHighTopEntry(state, 'hightop_1').parkedDrink, 'heat < 2 should keep parked drink safe');
+  assert.equal(getHighTopEntry(state, 'hightop_1').leftBarWithParked, false, 'safe return must clear leftBarWithParked');
+  assert.deepEqual(tickHighTopTables(state, 1.0, { outside: false, heat: 3 }), [], 'gaining heat indoors after a safe return must not clear parked drinks');
+  assert.ok(getHighTopEntry(state, 'hightop_1').parkedDrink, 'safe return followed by indoor heat should keep parked drink safe');
   tickHighTopTables(state, 1.0, { outside: true, heat: 2 });
   const clearedEvents = tickHighTopTables(state, 1.0, { outside: false, heat: 2 });
   assert.deepEqual(clearedEvents, [
@@ -3055,6 +3058,30 @@ function checkHighTopTables() {
     assert.equal(sim.menu.options.length, 4);
     pickMenuOption(sim, 'Toast Igor');
     assert.ok(sim.respect > 0);
+
+    // Real equipDrink -> park/swap path must preserve foamColor for non-stout beers
+    sim.clearHeldDrink();
+    sim.equipDrink(amber);
+    sim._openHighTopMenu('hightop_1');
+    pickMenuOption(sim, `Set Down ${amber.name}`);
+    assert.equal(getHighTopEntry(rig.state, 'hightop_1').parkedDrink.foamColor, amber.foamColor);
+
+    sim.equipDrink(lager);
+    sim._openHighTopMenu('hightop_1');
+    pickMenuOption(sim, `Swap Drinks (Take ${amber.name})`);
+    assert.equal(sim.heldDrink?.foamColor, amber.foamColor);
+    assert.equal(getHighTopEntry(rig.state, 'hightop_1').parkedDrink.foamColor, lager.foamColor);
+
+    sim.equipDrink(wheat);
+    sim._openHighTopMenu('hightop_1');
+    pickMenuOption(sim, `Swap Drinks (Take ${lager.name})`);
+    assert.equal(sim.heldDrink?.foamColor, lager.foamColor);
+    assert.equal(getHighTopEntry(rig.state, 'hightop_1').parkedDrink.foamColor, wheat.foamColor);
+    rig.update(0, 0.016, rig.state);
+    assert.equal(
+      rig.group.getObjectByName('hightop_1_ParkedPint').children[2].material.color.getHexString(),
+      wheat.foamColor.slice(1).toLowerCase()
+    );
 
     // WASTED, KO, BUSTED & Restart must clear parked drinks
     const prevDoc = globalThis.document;

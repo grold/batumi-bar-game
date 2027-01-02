@@ -1383,6 +1383,7 @@ export class GameSimulation {
       buzzPerSip: beer.buzzPerSip,
       respectPerSip: beer.respectPerSip,
       liquidColor: beer.liquidColor,
+      foamColor: restore?.foamColor ?? beer.foamColor,
       starsDelta: beer.starsDelta,
       isWater: !!beer.isWater,
       isWine: !!beer.isWine,

@@ -202,13 +202,14 @@ export function tickHighTopTables(state, dt, { outside = false, heat = 0 } = {})
     }
     if (entry.parkedDrink && outside) {
       entry.leftBarWithParked = true;
-    }
-    if (entry.parkedDrink && entry.leftBarWithParked && !outside && safeHeat >= 2) {
-      const drinkName = entry.parkedDrink.name;
-      entry.parkedDrink = null;
+    } else if (entry.parkedDrink && entry.leftBarWithParked && !outside) {
       entry.leftBarWithParked = false;
-      entry.parkedCleared = true;
-      events.push({ type: 'drink_cleared', tableId: id, drinkName });
+      if (safeHeat >= 2) {
+        const drinkName = entry.parkedDrink.name;
+        entry.parkedDrink = null;
+        entry.parkedCleared = true;
+        events.push({ type: 'drink_cleared', tableId: id, drinkName });
+      }
     }
   }
 
